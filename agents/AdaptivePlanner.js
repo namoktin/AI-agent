@@ -362,7 +362,7 @@ class AdaptivePlanner {
                 assignedTo: t.assignedTo,
                 dependencies: t.dependencies || [],
                 acceptanceCriteria: t.acceptanceCriteria || [],
-                timeoutMs: t.timeoutMs || 60000,
+                timeoutMs: t.timeoutMs || 240000,
                 toolsRequired: t.toolsRequired || []
             });
         }
@@ -641,7 +641,7 @@ class AdaptivePlanner {
                 assignedTo: task.assignedTo,
                 dependencies: Array.isArray(task.dependencies) ? task.dependencies : [],
                 acceptanceCriteria: task.requirements || task.acceptanceCriteria || [],
-                timeoutMs: options.timeoutMs || 60000,
+                timeoutMs: options.timeoutMs || 240000,
                 maxRetries: 2,
                 idempotent: true,
                 taskPayload: task

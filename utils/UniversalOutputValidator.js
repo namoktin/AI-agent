@@ -36,10 +36,11 @@ class UniversalOutputValidator {
         if (!text || typeof text !== 'string') return '';
         let cleaned = text;
 
-        // Strip patterns like: {get_scene_heading()}")", or {func()} or ${var}
+        // Strip patterns like: {get_scene_heading()}")", or {func()} or ${var} or bare {var}
         cleaned = cleaned.replace(/\{[a-zA-Z0-9_]+\s*\([^)]*\)\s*["')}\]]*/g, '');
         cleaned = cleaned.replace(/\$\{[^}]+\}/g, '');
         cleaned = cleaned.replace(/\{\{[^}]+\}\}/g, '');
+        cleaned = cleaned.replace(/\{[a-zA-Z0-9_]+\}/g, '');
 
         // Remove trailing and leading dangling syntax characters
         cleaned = cleaned.replace(/^[,\s\-\.:;]+/g, '').replace(/["')\]}\\,;]+$/g, '').trim();
@@ -166,7 +167,107 @@ class UniversalOutputValidator {
         // 1. Clean code backticks and quotes
         answer = this.cleanMarkdownAnswerArtifacts(answer);
 
-        // 1.5 Detect and prevent code echo trap (e.g. console.log(babylonValue); or df = pd.read_excel(...))
+        // 1.05 Handle python print statement containing literal or direct result string (excluding unresolved f-strings with {variables})
+        const printLiteralMatch = answer.match(/^print\s*\(\s*(?:f?["'](?:Result:\s*|Answer:\s*)?([^"'{}\n\r]+)["']|(-?\d+(?:\.\d+)?))\s*\)$/i);
+        if (printLiteralMatch) {
+            answer = (printLiteralMatch[1] || printLiteralMatch[2]).trim();
+        }
+
+        // 1.06 Strip common preamble labels like 'Solutions: [(7, 9)]' -> '[(7, 9)]'
+        answer = answer.replace(/^(?:solutions?|pairs?|coordinates?|tuples?|values?|candidates?)\s*[:=]\s*/i, '').trim();
+
+        // 1.07 Unpack collection wrappers (e.g. [(7, 9)] -> 7, 9 or [1, 2] -> 1, 2)
+        const collectionMatch = answer.match(/^[\[\(]\s*(?:\[|\()?([^\[\]\(\)]+?)(?:\]|\))?\s*[\]\)]$/);
+        if (collectionMatch) {
+            answer = collectionMatch[1].replace(/['"`]+/g, '').replace(/\s*,\s*/g, ', ').trim();
+        }
+
+        // 1.1 Recover empty or placeholder final answer from prior context
+        const isPlaceholderAns = !answer.trim()
+            || /^[\[\(\{]?(?:your answer|answer|not found|none|tbd|pending|cannot determine|i cannot|we cannot|unable to|not publicly available|not available|data not available)[\]\)\}]?/i.test(answer.trim())
+            || /^(?:429|500|502|503|504|404|403|401)$/.test(answer.trim())
+            || /^API\s+Error\s+\d+/i.test(answer.trim())
+            || answer.trim().startsWith('[I cannot')
+            || /https?:\/\//i.test(answer)
+            || /\[.*?\]\(.*?\)/i.test(answer)
+            || /^\d+\.\s*\*\*/i.test(answer)
+            || /\*(?:DuckDuckGo|Wikipedia|Google News|Dev\.to|Local Knowledge Base|Instagram)\*/i.test(answer)
+            || /^(?:Length:\s*\d+|File exists:\s*(?:True|False)|U\+[0-9A-Fa-f]{4,6}:|Dữ liệu nghiên cứu|Thông tin tổng quan)\b/i.test(answer.trim())
+            || /^(?:PDF\s*links?|Links?|Found\s*links?|Extracted\s*links?|ORCIDs?)\s*:\s*\[?/i.test(answer.trim())
+            || /\b(?:table|data|file|page|record|information)\s+(?:not\s+found|not\s+available|missing)\b/i.test(answer.trim())
+            || /^need\s+(?:to\s+|more\s+|additional\s+|[a-zA-Z0-9_\-]+\s+)/i.test(answer.trim())
+            || /^(?:min|max|mean|std|median)\s+-?\d+(?:\.\d+)?$/i.test(answer.trim())
+            || /\[\s*$/.test(answer.trim())
+            || /\{\s*$/.test(answer.trim())
+            || /\.thought(?:s)?$/i.test(answer.trim())
+            || /^\d+\s+[A-Za-z]+.*(?:\s{2,}|\s+[A-Za-z]+\s+[A-Za-z]+\s+[A-Za-z]+)/i.test(answer.trim())
+            || /\b(?:node|task|step|execution)\s+failed\b/i.test(answer.trim())
+            || (/\b(?:title|duration|word\s+count|words\s+per\s+day)\b/i.test(answer.trim()) && (answer.match(/\b(?:title|duration|count|words?|status|date|author|name|description)\b/gi) || []).length >= 2)
+            || /\b(?:total|works|count|items|pre-\d+)\s*\w*:\s*\d+,\s*\w+.*:\s*\d+/i.test(answer.trim())
+            || /\b(?:saved\s+successfully|file\s+saved|saved\s+to|created\s+successfully)\b/i.test(answer.trim())
+            || /\*\*(?:tính\s+toán|calculation|analysis|methodology|steps?|giải\s+thích)\b/i.test(answer.trim())
+            || /\b(?:template|script\s+template)\s+(?:ready|generated|created|available)\b/i.test(answer.trim())
+            || /\bmemory usage:\s*[\d\.]+\s*[KMGT]?B\b/i.test(answer.trim())
+            || /^Found\s+['"].*['"]\s+in\s+revision/i.test(answer.trim())
+            || /\bin\s+revision\s+at\b/i.test(answer.trim())
+            || answer.includes('...')
+            || answer.includes('…')
+            || /\bno\s+(?:data|information|record|entry|result|match)s?\s+(?:found|available|present|retrieved|accessible)\b/i.test(answer.trim())
+            || ((answer.match(/\(/g) || []).length !== (answer.match(/\)/g) || []).length)
+            || ((answer.match(/\[/g) || []).length !== (answer.match(/\]/g) || []).length)
+            || /^(?:Extracted|Found|Discovered|Processed|Parsed|Collected)\s+.*:/i.test(answer.trim())
+            || /\b(?:set|dict|list|tuple)\s*\(/i.test(answer.trim())
+            || /\bfound at index\b|\bat index:\s*-?\d+|\bindex:\s*-1\b/i.test(answer.trim())
+            || /^(?:Table title|Sheet name|Column name)\b/i.test(answer.trim())
+            || (/^(?:Total|Time in|Average|Sum of|Count of|Difference between|List of)\s+[A-Za-z\s]+$/i.test(answer.trim()) && !/\d/.test(answer.trim()))
+            || /.+\s+is\s+available\b/i.test(answer.trim())
+            || /^Rows:\s*\d+[,\s]+Cols:\s*\d+/i.test(answer.trim())
+            || /^Loaded\s+.+helper\b/i.test(answer.trim())
+            || /^Row\s+\d+[,\s]+Col\s+\d+:/i.test(answer.trim())
+            || /^Table\s+\d+.*first\s+row:/i.test(answer.trim())
+            || /\bPowered by\s+[A-Za-z0-9_\-]+\b/i.test(answer.trim())
+            || /\b(?:sandbox|environment|kernel|session)\s+(?:ready|initialized|started|active)\b/i.test(answer.trim())
+            || /^(?:Directory of|Volume in drive|Volume Serial|Total Files Listed|File\(s\)|Dir\(s\)|Mode\s+LastWriteTime)\b/i.test(answer.trim())
+            || /^[A-Za-z]:[\\\/]/i.test(answer.trim())
+            || /^\.{1,2}[\\\/]/i.test(answer.trim())
+            || /^\[\d+\s+rows\s+x\s+\d+\s+columns\]/i.test(answer.trim())
+            || /^[-=_*~#:;.,|\\\/+]+$/.test(answer.trim())
+            || /^\|-/.test(answer.trim())
+            || /^(?:print|def|import|from|class|return|assert|with|raise)\b/i.test(answer.trim())
+            || /\.(?:jpg|jpeg|png|webp|gif|svg|pdf|xlsx|xls|csv|txt|docx|doc|mp3|mp4|wav|zip|tar|gz)$/i.test(answer.trim())
+            || /^\d+\.\s+[A-Za-zÀ-Ỹ]/i.test(answer.trim())
+            || /^#{1,6}\s+/i.test(answer.trim())
+            || /^(?:Found\s+|Table\s+Paper\s+|Table\s+\w+\s+(?:Reference|Header|Index)|Extracted\s+|Processing\s+|Calculating\s+)/i.test(answer.trim())
+            || (/^[\[\{\(]/.test(answer.trim()) && !/[\]\}\)]$/.test(answer.trim()));
+
+        // Structural Markdown Table Header detector:
+        // If the answer is an exact repetition of column headers from a markdown table (e.g. "Secretary University City")
+        if (!isPlaceholderAns && context?.fullText) {
+            const tableHeaders = [...context.fullText.matchAll(/\|\s*([^|\n\r]+(?:\s*\|\s*[^|\n\r]+)+)\s*\|/g)];
+            for (const th of tableHeaders) {
+                const colNames = th[1].split('|').map(c => c.trim().toLowerCase()).filter(Boolean);
+                const ansTokens = answer.trim().toLowerCase().split(/\s+/).filter(Boolean);
+                if (colNames.length >= 2 && ansTokens.length >= 2 && ansTokens.every(t => colNames.includes(t))) {
+                    isPlaceholderAns = true;
+                    break;
+                }
+            }
+        }
+
+        if (isPlaceholderAns) {
+            if (context?.fullText) {
+                const matches = [...context.fullText.matchAll(/FINAL ANSWER:\s*([^\n\r]+)/gi)];
+                for (let i = matches.length - 1; i >= 0; i--) {
+                    const cand = matches[i][1].replace(/^['"`]+|['"`]+$/g, '').trim();
+                    if (cand && !/^[-=_*~#:;.,]+$/.test(cand) && !/https?:\/\//i.test(cand) && !/\[.*?\]\(.*?\)/i.test(cand) && !/^[\[\(\{]?(?:your answer|answer|not found|none|tbd|pending|cannot determine|i cannot|we cannot|unable to|not publicly available|not available|data not available)[\]\)\}]?/i.test(cand) && !/^(?:PDF\s*links?|Links?)\s*:\s*\[?/i.test(cand) && !/\[\s*$/.test(cand) && cand.length < 200) {
+                        answer = cand;
+                        break;
+                    }
+                }
+            }
+        }
+
+// 1.5 Detect and prevent code echo trap (e.g. console.log(babylonValue); or df = pd.read_excel(...))
         const isCodeStatement = /^(?:console\.log|print\s*\(|df\s*=|pd\.read_|import\s+|from\s+|return\s+|var\s+|let\s+|const\s+|def\s+)/i.test(answer) ||
                                 (answer.includes('(') && answer.endsWith(');'));
         if (isCodeStatement) {
@@ -259,7 +360,7 @@ class UniversalOutputValidator {
             }
         }
 
-        if (finalAnswerLine) {
+        if (finalAnswerLine && finalAnswerLine.replace(/^FINAL ANSWER:\s*/i, '').trim()) {
             // Strip any trailing generic boilerplate that was appended after the final answer
             while (sanitizedLines.length > 0) {
                 const last = sanitizedLines[sanitizedLines.length - 1].trim();
@@ -285,13 +386,36 @@ class UniversalOutputValidator {
                         if (typeof outputContent === 'string' && outputContent.trim()) {
                             const subLines = outputContent.trim().split('\n').map(l => l.trim()).filter(Boolean);
                             if (subLines.length > 0) {
-                                // Tìm dòng có FINAL ANSWER: trước, nếu không lấy dòng cuối cùng
+                                // Tìm dòng có FINAL ANSWER: hoặc Answer/Result trước
                                 const faSub = subLines.find(l => /FINAL ANSWER:/i.test(l));
-                                const cand = faSub ? faSub.replace(/FINAL ANSWER:\s*/i, '').trim() : subLines[subLines.length - 1];
-                                const cleanCandidate = cand.replace(/^['"]+|['"]+$/g, '').trim();
-                                if (cleanCandidate && cleanCandidate.length < 100 && !cleanCandidate.includes('Error') && !cleanCandidate.includes('Traceback')) {
-                                    sanitizedLines.push(`FINAL ANSWER: ${cleanCandidate}`);
-                                    wasModified = true;
+                                const explicitAns = subLines.find(l => /^(?:Result|Answer|Output|Final(?:\s+Answer)?)\s*[:=]/i.test(l));
+                                let cand = null;
+                                if (faSub) {
+                                    cand = faSub.replace(/FINAL ANSWER:\s*/i, '').trim();
+                                } else if (explicitAns) {
+                                    cand = explicitAns.replace(/^(?:Result|Answer|Output|Final(?:\s+Answer)?)\s*[:=]\s*/i, '').trim();
+                                } else {
+                                    const lastLine = subLines[subLines.length - 1];
+                                    if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(lastLine) || 
+                                        (/^[A-Za-z0-9\s,\.\-'\"]{1,60}$/.test(lastLine) && !/[()={}[\]|;]/.test(lastLine) && !/\b(?:print|def|import|from|class|return|error|traceback)\b/i.test(lastLine))) {
+                                        cand = lastLine;
+                                    }
+                                }
+                                if (cand) {
+                                    const cleanCandidate = cand.replace(/^['"]+|['"]+$/g, '').trim();
+                                    const isInvalidSystemOrDir = /^(?:Directory of|Volume in drive|Volume Serial|Total Files Listed|File\(s\)|Dir\(s\)|Mode\s+LastWriteTime|Path\b|Length\b|Name\b|----)\b/i.test(cleanCandidate)
+                                        || /^[A-Za-z]:[\\\/]/i.test(cleanCandidate)
+                                        || /^\.{1,2}[\\\/]/i.test(cleanCandidate)
+                                        || /^\[\d+\s+rows\s+x\s+\d+\s+columns\]/i.test(cleanCandidate)
+                                        || /^(?:Successfully installed|Requirement already satisfied|Installing collected packages)/i.test(cleanCandidate)
+                                        || /^(?:True|False|None|NaN|null|undefined)$/i.test(cleanCandidate)
+                                        || /^[-=_*~#:;.,|\\\/+]+$/.test(cleanCandidate)
+                                        || /^\|-/.test(cleanCandidate)
+                                        || /^(?:print|def|import|from|class|return|assert|with|raise)\b/i.test(cleanCandidate);
+                                    if (cleanCandidate && cleanCandidate.length < 100 && !cleanCandidate.includes('Error') && !cleanCandidate.includes('Traceback') && !isInvalidSystemOrDir) {
+                                        sanitizedLines.push(`FINAL ANSWER: ${cleanCandidate}`);
+                                        wasModified = true;
+                                    }
                                 }
                             }
                         }

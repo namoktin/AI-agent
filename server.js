@@ -3,6 +3,7 @@ const { exec, spawn, execSync } = require('child_process');
 const fs = require('fs');
 const fsPromises = require('fs').promises;
 const path = require('path');
+const os = require('os');
 const dns = require('dns').promises;
 const net = require('net');
 const cors = require('cors');
@@ -1577,7 +1578,6 @@ app.post(['/api/search', '/api/web-search'], async (req, res) => {
         results.forEach((r, idx) => {
             md += `${idx + 1}. **[${r.title}](${r.url})** *(${r.source})*\n   - ${r.snippet}\n   - Link: \`${r.url}\`\n\n`;
         });
-        md += `\n💡 **GỢI Ý:** Để đọc chi tiết bảng số liệu, danh sách đầy đủ hoặc văn bản toàn văn của bất kỳ link nào ở trên, hãy gọi ngay công cụ \`READ_URL\` với URL tương ứng.\n`;
         res.json({ success: true, result: md, items: results, results: results });
     } else {
         res.json({ success: false, result: `Không tìm thấy kết quả nào cho "${query}". Hãy thử đổi từ khóa cụ thể hơn.`, items: [], results: [] });
@@ -1627,6 +1627,19 @@ function cleanChromeProfileLock(dir) {
     }
 }
 cleanChromeProfileLock(CHROME_PROFILE_DIR);
+
+function createIsolatedChromeProfile() {
+    const profDir = path.join(os.tmpdir(), `puppeteer_prof_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    try { fs.mkdirSync(profDir, { recursive: true }); } catch (e) {}
+    return profDir;
+}
+
+function cleanupIsolatedChromeProfile(dir) {
+    if (!dir) return;
+    try {
+        if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+    } catch (e) {}
+}
 
 
 // Phân giải Cookie từ chuỗi văn bản (chuẩn Netscape .txt hoặc mảng JSON)
@@ -2021,16 +2034,17 @@ app.post('/api/fetch-webpage', async (req, res) => {
     // =========================================================================
     if (!rawHtml) {
         let stealthBrowser = null;
+        let isolatedProf = null;
         try {
             usedEngine = 'Puppeteer Extra Stealth Headless Engine';
             const chromePath = getInstalledBrowserPath();
             if (chromePath) {
-                cleanChromeProfileLock(CHROME_PROFILE_DIR);
+                isolatedProf = createIsolatedChromeProfile();
                 stealthBrowser = await puppeteer.launch({
                     executablePath: chromePath,
                     headless: 'new',
                     ignoreHTTPSErrors: true,
-                    userDataDir: CHROME_PROFILE_DIR,
+                    userDataDir: isolatedProf,
                     args: [
                         '--no-sandbox',
                         '--disable-setuid-sandbox',
@@ -2056,6 +2070,8 @@ app.post('/api/fetch-webpage', async (req, res) => {
                 try { await stealthBrowser.close(); } catch(e) {}
             }
             console.error(`🛡️ [Anti-Bot Shield] Puppeteer Stealth gặp lỗi: ${pErr.message}`);
+        } finally {
+            cleanupIsolatedChromeProfile(isolatedProf);
         }
     }
 
@@ -3264,6 +3280,7 @@ app.post('/api/browse-web', async (req, res) => {
     }
 
     let browser = null;
+    let isolatedProf = null;
     try {
         const parsedUrl = new URL(url);
         if (!['http:', 'https:'].includes(parsedUrl.protocol) || !isUrlSafe(url)) {
@@ -3291,11 +3308,11 @@ app.post('/api/browse-web', async (req, res) => {
             }
         }
 
-        cleanChromeProfileLock(CHROME_PROFILE_DIR);
+        isolatedProf = createIsolatedChromeProfile();
         browser = await puppeteer.launch({
             executablePath: chromePath,
             headless: isHeadless,
-            userDataDir: CHROME_PROFILE_DIR,
+            userDataDir: isolatedProf,
             args: [
                 '--no-sandbox',
                 '--disable-setuid-sandbox',
@@ -3642,6 +3659,8 @@ app.post('/api/browse-web', async (req, res) => {
             try { await browser.close(); } catch (e) {}
         }
         res.json({ success: false, error: `Lỗi trình duyệt ảo: ${err.message}` });
+    } finally {
+        cleanupIsolatedChromeProfile(isolatedProf);
     }
 });
 
@@ -6236,7 +6255,7 @@ app.post('/api/run-code', (req, res) => {
                 const executionTimeMs = Date.now() - startMs;
                 res.json({
                     success: exitCode === 0,
-                    output: stdout || (exitCode === 0 ? '[Lệnh Python hoàn tất, không có đầu ra]' : ''),
+                    output: stdout || '',
                     error: stderr || (exitCode !== 0 ? `Python exited with code ${exitCode}` : ''),
                     logs: stdout ? stdout.split('\n').filter(Boolean) : [],
                     exitCode,
@@ -6472,9 +6491,10 @@ app.post('/api/v2/execute', async (req, res) => {
         try {
             console.log('🚀 Calling orchestrator.execute()...');
             const taskId = context?.taskId || `req_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+            const isBenchmarkTask = /FINAL ANSWER:|không viết lan man|ngắn gọn|GAIA/i.test(task || '') || !!context?.benchmark;
             result = await globalOrchestrator.execute(task, {
                 taskId,
-                experiences: experiences.slice(-20),
+                experiences: isBenchmarkTask ? [] : experiences.slice(-20),
                 groundingResult: groundingResult,
                 ...context,
                 signal: reqController.signal,

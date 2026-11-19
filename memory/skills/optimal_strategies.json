@@ -24,11 +24,11 @@
     ],
     "bestRoute": "Dùng SCRAPE_SOCIAL_MEDIA hoặc BROWSE_WEB trích xuất trực tiếp selector [data-e2e='browse-video-desc'], like-count và comment-count qua UniversalSocialScraper.",
     "tokensSaved": 1800,
-    "runsCount": 14,
-    "successCount": 14,
+    "runsCount": 15,
+    "successCount": 15,
     "successRate": 1,
-    "lastOutcomeAt": "2026-11-07T18:12:21.326Z",
-    "wilsonScore": 0.785
+    "lastOutcomeAt": "2026-11-13T06:57:56.653Z",
+    "wilsonScore": 0.796
   },
   "youtube_shorts": {
     "pattern": "youtube.com",
@@ -40,11 +40,11 @@
     ],
     "bestRoute": "Dùng SCRAPE_SOCIAL_MEDIA bóc tách JSON-LD Schema.org VideoObject và thẻ ytd-watch-metadata để lấy chuẩn xác 100% view, like, author.",
     "tokensSaved": 1900,
-    "runsCount": 47,
-    "successCount": 47,
+    "runsCount": 617,
+    "successCount": 617,
     "successRate": 1,
-    "lastOutcomeAt": "2026-11-07T19:47:27.122Z",
-    "wilsonScore": 0.924
+    "lastOutcomeAt": "2026-11-19T12:48:52.258Z",
+    "wilsonScore": 0.994
   },
   "batch_daemon": {
     "pattern": "tiến trình ngầm",
@@ -161,10 +161,10 @@
     ],
     "bestRoute": "Khi thu thập và làm sạch dữ liệu thành CSV: 1) BẮT BUỘC tạo file CSV có dòng Header rõ ràng và >= 1 dòng dữ liệu thực; 2) Không để sót ô NULL hoặc NaN không được chuẩn hóa; 3) Định dạng đúng chuẩn UTF-8 có dấu tiếng Việt chuẩn xác; 4) Dùng RUN_CMD python/node kiểm tra số dòng và tính toàn vẹn của bảng trước khi bàn giao.",
     "tokensSaved": 2100,
-    "runsCount": 13,
-    "successCount": 13,
+    "runsCount": 42,
+    "successCount": 42,
     "successRate": 1,
-    "wilsonScore": 0.772,
-    "lastOutcomeAt": "2026-11-07T19:50:19.624Z"
+    "wilsonScore": 0.916,
+    "lastOutcomeAt": "2026-11-14T08:32:53.636Z"
   }
 }

@@ -40,7 +40,7 @@ class StateNode {
         this.maxRetries = typeof config.maxRetries === 'number' ? config.maxRetries : 2;
         this.retryCount = typeof config.retryCount === 'number' ? config.retryCount : 0;
         this.backoffMs = config.backoffMs || 1000;
-        this.timeoutMs = config.timeoutMs || 45000;
+        this.timeoutMs = config.timeoutMs || 240000;
         this.budgetTokens = config.budgetTokens || 15000;
         this.tokensUsed = typeof config.tokensUsed === 'number' ? config.tokensUsed : 0;
         

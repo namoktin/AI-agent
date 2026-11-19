@@ -5,19 +5,18 @@
 
 class ModelRouter {
     constructor(customConfig = {}) {
-        this.defaultModel = customConfig.defaultModel || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+        this.defaultModel = customConfig.defaultModel || process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
 
         // Unified Model Registry with Distinct Tiers (Fast, Standard, Reasoning Pro)
         this.registry = {
-            FAST: customConfig.FAST || (customConfig.defaultModel ? customConfig.defaultModel : process.env.GEMINI_MODEL_FAST) || 'gemini-flash-lite-latest',
+            FAST: customConfig.FAST || (customConfig.defaultModel ? customConfig.defaultModel : process.env.GEMINI_MODEL_FAST) || 'gemini-3.1-flash-lite',
             STANDARD: customConfig.STANDARD || (customConfig.defaultModel ? customConfig.defaultModel : process.env.GEMINI_MODEL_STANDARD) || this.defaultModel,
             REASONING: customConfig.REASONING || (customConfig.defaultModel ? customConfig.defaultModel : process.env.GEMINI_MODEL_HEAVY) || 'gemini-3.1-flash-lite',
             FALLBACK_POOL: [
-                'gemini-3.5-flash',
+                'gemini-3.1-flash-lite',
                 'gemini-3-flash-preview',
                 'gemini-flash-lite-latest',
-                'gemini-3.5-flash-lite',
-                'gemini-3.1-flash-lite'
+                'gemini-3.5-flash-lite'
             ],
             ...customConfig
         };
@@ -382,6 +381,9 @@ class ModelRouter {
             if (minMatch) parsedSeconds += parseInt(minMatch[1], 10) * 60;
             if (secMatch) parsedSeconds += parseFloat(secMatch[1]);
 
+            // Kẹp trần 60s chống ngộ nhận chuỗi daily reset window thành retryDelay
+            parsedSeconds = Math.min(parsedSeconds, 60);
+
             return Math.round(parsedSeconds * 1000);
         } catch (e) {
             return 0;
@@ -420,10 +422,13 @@ class ModelRouter {
             try {
                 const parsedMs = this.parseRetryDelay(details);
                 if (parsedMs > 0) {
-                    cooldownDuration = this.calculateBackoff(model, parsedMs);
+                    cooldownDuration = this.calculateBackoff(model, Math.min(parsedMs, 60000));
                 }
             } catch (e) {}
         }
+
+        // Khống chế trần Cooldown ABS: Tuyệt đối không vượt quá 60s (60,000ms) để chống chết lâm sàng API Key
+        cooldownDuration = Math.min(Math.max(cooldownDuration, 5000), 60000);
 
         if (statusCode === 429 || statusCode === 503) {
             if (apiKey) {
@@ -531,7 +536,7 @@ class ModelRouter {
         this.cleanSlidingWindows();
 
         const pool = this.registry.FALLBACK_POOL || [];
-        if (pool.length === 0) return this.defaultModel || 'gemini-3.5-flash';
+        if (pool.length === 0) return this.defaultModel || 'gemini-3.5-flash-lite';
 
         // Ưu tiên chọn model khác model hiện tại VÀ không đang trong thời gian cooldown 429
         const viable = pool.filter(m => m !== currentModel && this.isModelAvailable(m, apiKey));
