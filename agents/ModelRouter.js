@@ -5,18 +5,21 @@
 
 class ModelRouter {
     constructor(customConfig = {}) {
-        this.defaultModel = customConfig.defaultModel || process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
+        this.defaultModel = customConfig.defaultModel || process.env.GEMINI_MODEL || 'gemini-3.5-flash';
 
-        // Unified Model Registry with Distinct Tiers (Fast, Standard, Reasoning Pro)
+        // Unified Model Registry with Distinct Tiers (v8.4 Fix: FAST tier MUST stay on fast -lite bucket, NEVER overwritten by STANDARD defaultModel!)
         this.registry = {
-            FAST: customConfig.FAST || (customConfig.defaultModel ? customConfig.defaultModel : process.env.GEMINI_MODEL_FAST) || 'gemini-3.1-flash-lite',
-            STANDARD: customConfig.STANDARD || (customConfig.defaultModel ? customConfig.defaultModel : process.env.GEMINI_MODEL_STANDARD) || this.defaultModel,
-            REASONING: customConfig.REASONING || (customConfig.defaultModel ? customConfig.defaultModel : process.env.GEMINI_MODEL_HEAVY) || 'gemini-3.1-flash-lite',
+            FAST: customConfig.FAST || process.env.GEMINI_MODEL_FAST || 'gemini-3.5-flash-lite',
+            STANDARD: customConfig.STANDARD || customConfig.defaultModel || process.env.GEMINI_MODEL_STANDARD || this.defaultModel,
+            REASONING: customConfig.REASONING || process.env.GEMINI_MODEL_HEAVY || 'gemini-3.6-flash',
             FALLBACK_POOL: [
-                'gemini-3.1-flash-lite',
+                'gemini-3.5-flash',
+                'gemini-3.6-flash',
                 'gemini-3-flash-preview',
-                'gemini-flash-lite-latest',
-                'gemini-3.5-flash-lite'
+                'gemini-3.5-flash-lite',
+                'gemini-3.1-flash-lite-preview',
+                'gemini-3.1-flash-lite',
+                'gemini-flash-lite-latest'
             ],
             ...customConfig
         };
@@ -35,6 +38,7 @@ class ModelRouter {
 
         // Circuit Breaker & Quota Tracking
         this.modelCooldowns = new Map(); // modelName -> cooldownUntilTimestamp
+        this.exhaustedKeys = new Map(); // keyId -> resetTimestamp (Daily Quota Guard)
         this.globalCooldownUntil = 0;
 
         // PROACTIVE PRE-DISPATCH SCHEDULER & CONCURRENCY THROTTLE
@@ -358,6 +362,20 @@ class ModelRouter {
     }
 
     /**
+     * Record a granular per-(model, apiKey) cooldown without poisoning the key for other models
+     */
+    recordModelKeyCooldown(model, apiKey = '', durationMs = 120000) {
+        if (!model) return;
+        const until = Date.now() + Math.max(1000, durationMs);
+        if (apiKey) {
+            const keyId = apiKey.slice(-6);
+            this.modelCooldowns.set(`${model}:${keyId}`, until);
+        } else {
+            this.modelCooldowns.set(model, until);
+        }
+    }
+
+    /**
      * Check if global circuit breaker is active
      */
     isCircuitBreakerTripped() {
@@ -368,10 +386,139 @@ class ModelRouter {
         return this.limits;
     }
 
-    parseRetryDelay(errorDetails) {
-        if (!errorDetails) return 0;
+    
+    /**
+     * P0 Granular API Error Classifier
+     */
+    classifyApiError(error, statusCode = null, headers = {}) {
+        const status = statusCode || error?.status || error?.statusCode || null;
+        const text = typeof error === 'string' ? error : (error?.message || error?.error?.message || JSON.stringify(error || ''));
+        const t = text.toLowerCase();
+
+        if (status === 429) {
+            if (/quota exceeded|resource[_\s]+(?:has[_\s]+been[_\s]+)?exhausted|daily|per-day|daily limit|rate_limit_exceeded.*day/i.test(t)) {
+                return 'DAILY_QUOTA_EXHAUSTED';
+            }
+            if (/tokens per minute|tpm|token quota/i.test(t)) {
+                return 'RATE_LIMIT_TPM';
+            }
+            return 'RATE_LIMIT_RPM';
+        }
+
+        if (status === 503) {
+            if (/overloaded|capacity|high load/i.test(t)) {
+                return 'PROVIDER_OVERLOADED';
+            }
+            return 'SERVER_ERROR';
+        }
+
+        if (status === 500 || status === 502 || status === 504) {
+            return 'SERVER_ERROR';
+        }
+
+        if (status === 400) return 'INVALID_REQUEST';
+        if (status === 401) return 'UNAUTHORIZED';
+        if (status === 403) return 'FORBIDDEN';
+        if (status === 404 || /model not found|unsupported model/i.test(t)) return 'MODEL_UNAVAILABLE';
+
+        if (/etimedout|esockettimedout|timeout|quá thời gian/i.test(t)) return 'NETWORK_TIMEOUT';
+        if (/econnreset|econnrefused|connection reset/i.test(t)) return 'CONNECTION_RESET';
+
+        return 'UNKNOWN';
+    }
+
+    /**
+     * Mark an API key as daily quota exhausted
+     */
+    markKeyExhausted(apiKey, resetTimestamp = null) {
+        if (!apiKey) return;
+        const keyId = apiKey.slice(-6);
+        const resetAt = resetTimestamp || (Date.now() + 24 * 3600 * 1000);
+        this.exhaustedKeys.set(keyId, resetAt);
+    }
+
+    /**
+     * Check if an API key has exhausted its daily quota
+     */
+    isKeyExhausted(apiKey) {
+        if (!apiKey) return false;
+        const keyId = apiKey.slice(-6);
+        const resetAt = this.exhaustedKeys.get(keyId);
+        if (!resetAt) return false;
+        if (Date.now() >= resetAt) {
+            this.exhaustedKeys.delete(keyId);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Get next available API key from pool that is NOT daily-exhausted (and optionally available for targetModel)
+     */
+    getNextViableKey(apiKeys = [], startIndex = 0, targetModel = '') {
+        if (!Array.isArray(apiKeys) || apiKeys.length === 0) return null;
+        // Pass 1: Prefer a key that is both globally viable AND not in per-(model, key) cooldown for targetModel
+        if (targetModel) {
+            for (let i = 0; i < apiKeys.length; i++) {
+                const idx = (startIndex + i) % apiKeys.length;
+                const candidate = apiKeys[idx];
+                if (!this.isKeyExhausted(candidate) && this.isModelAvailable(targetModel, candidate)) {
+                    return { key: candidate, index: idx };
+                }
+            }
+        }
+        // Pass 2: Fallback to any key not globally exhausted across all models
+        for (let i = 0; i < apiKeys.length; i++) {
+            const idx = (startIndex + i) % apiKeys.length;
+            const candidate = apiKeys[idx];
+            if (!this.isKeyExhausted(candidate)) {
+                return { key: candidate, index: idx };
+            }
+        }
+        return null; // All keys exhausted across ALL models!
+    }
+
+    parseRetryDelay(errorDetails, headers = {}) {
+        if (!errorDetails && (!headers || Object.keys(headers).length === 0)) return 0;
         try {
+            // 1. Check HTTP headers first (Retry-After, x-ratelimit-reset, retry-after-ms)
+            const headerRetryAfter = headers?.['retry-after'] || headers?.['Retry-After'];
+            if (headerRetryAfter) {
+                const numSec = parseFloat(headerRetryAfter);
+                if (!isNaN(numSec) && numSec > 0) {
+                    return Math.round(numSec * 1000); // e.g. 120s -> 120,000ms
+                }
+                const dateParsed = Date.parse(headerRetryAfter);
+                if (!isNaN(dateParsed)) {
+                    const diffMs = dateParsed - Date.now();
+                    if (diffMs > 0) return diffMs;
+                }
+            }
+
+            const resetHeader = headers?.['x-ratelimit-reset'] || headers?.['x-ratelimit-reset-requests'];
+            if (resetHeader) {
+                const resetVal = parseFloat(resetHeader);
+                if (!isNaN(resetVal)) {
+                    const resetMs = resetVal > 1e11 ? resetVal : resetVal * 1000;
+                    const diff = resetMs - Date.now();
+                    if (diff > 0) return diff;
+                }
+            }
+
+            const msHeader = headers?.['retry-after-ms'] || headers?.['x-retry-in'];
+            if (msHeader) {
+                const ms = parseFloat(msHeader);
+                if (!isNaN(ms) && ms > 0) return Math.round(ms);
+            }
+
+            // 2. Check errorDetails object or string
             const text = typeof errorDetails === 'string' ? errorDetails : JSON.stringify(errorDetails);
+
+            const metaDelayMatch = text.match(/retryDelay["']?\s*:\s*["']?(\d+(?:\.\d+)?)\s*s/i);
+            if (metaDelayMatch) {
+                return Math.round(parseFloat(metaDelayMatch[1]) * 1000);
+            }
+
             const hourMatch = text.match(/(\d+)\s*h(?:our|ours)?/i);
             const minMatch = text.match(/(\d+)\s*m(?:in|inute|inutes)?(?![a-z])/i);
             const secMatch = text.match(/(\d+(?:\.\d+)?)\s*s(?:ec|econd|econds)?(?![a-z])/i);
@@ -381,10 +528,12 @@ class ModelRouter {
             if (minMatch) parsedSeconds += parseInt(minMatch[1], 10) * 60;
             if (secMatch) parsedSeconds += parseFloat(secMatch[1]);
 
-            // Kẹp trần 60s chống ngộ nhận chuỗi daily reset window thành retryDelay
-            parsedSeconds = Math.min(parsedSeconds, 60);
+            if (parsedSeconds > 0) {
+                // DO NOT CLAMP TO 60s! Full provider wait time respected
+                return Math.round(parsedSeconds * 1000);
+            }
 
-            return Math.round(parsedSeconds * 1000);
+            return 0;
         } catch (e) {
             return 0;
         }
@@ -403,7 +552,7 @@ class ModelRouter {
      * Record quota / 429 error and update cooldowns with dynamic retryDelay parsing
      * Granular key-level tracking prevents one worker's 429 from halting other workers
      */
-    recordQuotaError(model, statusCodeOrErr = 429, errorDetails = '', apiKey = '') {
+    recordQuotaError(model, statusCodeOrErr = 429, errorDetails = '', apiKey = '', headers = {}) {
         let statusCode = 429;
         let details = errorDetails;
 
@@ -412,32 +561,81 @@ class ModelRouter {
         } else if (statusCodeOrErr && typeof statusCodeOrErr === 'object') {
             details = statusCodeOrErr;
             statusCode = statusCodeOrErr.status || statusCodeOrErr.statusCode || 429;
+            if (statusCodeOrErr.headers) headers = statusCodeOrErr.headers;
         }
 
         const now = Date.now();
-        let cooldownDuration = statusCode === 503 ? 5000 : 60000;
+        const errorType = this.classifyApiError(details, statusCode, headers);
 
-        // Bóc tách retryDelay động từ phản hồi của Gemini API
-        if (details) {
+        // True Per-Model Daily Quota Exhaustion detection (v8.1 Fix):
+        // Google Free Tier enforces SEPARATE daily RPD buckets per model family (e.g. 20/day on 3.6-flash vs high RPD on 3.5-flash-lite).
+        // Therefore, a daily limit on ONE model MUST ONLY cool down that specific (model, apiKey) pair — NEVER ban the entire key across healthy models!
+        const detailsStr = typeof details === 'string' ? details : JSON.stringify(details || '');
+        const isExplicitDailyLimit = /daily|per-day|per\s+day|PerDay|per_day|GenerateRequestsPerDay|RequestsPerDay|limit:\s*20\b/i.test(detailsStr);
+
+        // v8.6 Fix: Separate transient RPM bursts ("Resource has been exhausted") from Daily RPD exhaustion!
+        // Penalizing transient RPM bursts on high-RPD models like gemini-3.5-flash-lite with 60s froze all 9 keys at once
+        // and unnecessarily forced fallback to weak gemini-3.1-flash-lite-preview! Use 12s for transient RPM unless header specifies longer.
+        let cooldownDuration = statusCode === 503 ? 8000 : 12000;
+
+        // Dynamic retryDelay parsing: No artificial clamping when provider specifies an explicit wait!
+        if (details || headers) {
             try {
-                const parsedMs = this.parseRetryDelay(details);
+                const parsedMs = this.parseRetryDelay(details, headers);
                 if (parsedMs > 0) {
-                    cooldownDuration = this.calculateBackoff(model, Math.min(parsedMs, 60000));
+                    cooldownDuration = parsedMs + Math.floor(Math.random() * 400); // Add slight jitter
                 }
             } catch (e) {}
         }
 
-        // Khống chế trần Cooldown ABS: Tuyệt đối không vượt quá 60s (60,000ms) để chống chết lâm sàng API Key
-        cooldownDuration = Math.min(Math.max(cooldownDuration, 5000), 60000);
+        if (isExplicitDailyLimit && statusCode === 429) {
+            // Preserve long per-model cooldown (parsed retryDelay or 60 min fallback, capped at 6h) without overwriting back to 12s
+            const dailyCooldownMs = Math.min(Math.max(cooldownDuration, 3600000), 6 * 3600 * 1000);
+            cooldownDuration = dailyCooldownMs;
+            if (apiKey) {
+                this.recordModelKeyCooldown(model, apiKey, dailyCooldownMs);
+                const pool = this.registry.FALLBACK_POOL || [];
+                const allModelsDeadForKey = pool.length > 0 && pool.every(m => !this.isModelAvailable(m, apiKey));
+                if (allModelsDeadForKey) {
+                    this.markKeyExhausted(apiKey, now + dailyCooldownMs);
+                    console.warn(`🛑 [ModelRouter Daily Quota] Key (...${apiKey.slice(-6)}) cạn RPD trên TOÀN BỘ model pool -> tạm khóa ${Math.round(dailyCooldownMs / 60000)} phút.`);
+                } else {
+                    console.warn(`⏳ [ModelRouter Per-Model RPD] Model [${model}] trên Key (...${apiKey.slice(-6)}) cạn RPD ngày -> cooldown riêng model này ${Math.round(dailyCooldownMs / 60000)} phút (giữ nguyên key cho các model còn hạn mức).`);
+                }
+            } else {
+                this.modelCooldowns.set(model, now + dailyCooldownMs);
+            }
+        }
+
+        // Minimum 1000ms cooldown, respect exact provider delay even if 120s or more
+        cooldownDuration = Math.max(cooldownDuration, 1000);
 
         if (statusCode === 429 || statusCode === 503) {
-            if (apiKey) {
+            if (statusCode === 503) {
+                // HTTP 503 is a model-level provider overload/outage: apply short model-wide cooldown (8s)
+                // so all keys immediately pivot to the next healthy model in FALLBACK_POOL instead of hammering a 503 model.
+                const modelWide503Ms = Math.max(cooldownDuration, 8000);
+                this.modelCooldowns.set(model, now + modelWide503Ms);
+                if (apiKey) {
+                    const keyId = apiKey.slice(-6);
+                    this.modelCooldowns.set(`${model}:${keyId}`, now + modelWide503Ms);
+                }
+                console.warn(`⚠️ [ModelRouter 503 Fast-Pivot] Model [${model}] gặp HTTP 503 (overload). Tạm ẩn toàn cục ${Math.round(modelWide503Ms / 1000)}s để xoay tức thì sang model khỏe hơn.`);
+            } else if (apiKey) {
                 const keyId = apiKey.slice(-6);
-                this.modelCooldowns.set(`${model}:${keyId}`, now + cooldownDuration);
-                console.warn(`⚠️ [ModelRouter Quota Guard] Model [${model}] trên Key (...${keyId}) gặp lỗi ${statusCode}. Cooldown ${Math.round(cooldownDuration / 1000)}s.`);
+                const existingUntil = this.modelCooldowns.get(`${model}:${keyId}`) || 0;
+                const targetUntil = Math.max(existingUntil, now + cooldownDuration);
+                this.modelCooldowns.set(`${model}:${keyId}`, targetUntil);
+                if (!isExplicitDailyLimit) {
+                    console.warn(`⚠️ [ModelRouter Quota Guard] Model [${model}] trên Key (...${keyId}) gặp lỗi ${statusCode}. Cooldown ${Math.round((targetUntil - now) / 1000)}s.`);
+                }
             } else {
-                this.modelCooldowns.set(model, now + cooldownDuration);
-                console.warn(`⚠️ [ModelRouter Quota Guard] Model [${model}] gặp lỗi ${statusCode}. Dynamic cooldown ${Math.round(cooldownDuration / 1000)}s.`);
+                const existingUntil = this.modelCooldowns.get(model) || 0;
+                const targetUntil = Math.max(existingUntil, now + cooldownDuration);
+                this.modelCooldowns.set(model, targetUntil);
+                if (!isExplicitDailyLimit) {
+                    console.warn(`⚠️ [ModelRouter Quota Guard] Model [${model}] gặp lỗi ${statusCode}. Dynamic cooldown ${Math.round((targetUntil - now) / 1000)}s.`);
+                }
             }
 
             // Check if all models in FALLBACK_POOL are currently exhausted for this key
@@ -445,7 +643,7 @@ class ModelRouter {
             const allExhausted = pool.every(m => !this.isModelAvailable(m, apiKey));
 
             if (allExhausted && statusCode === 429 && !apiKey) {
-                this.globalCooldownUntil = now + Math.min(cooldownDuration, 30000); // Max 30s pause for circuit breaker
+                this.globalCooldownUntil = now + Math.min(cooldownDuration, 120000);
                 console.warn(`⚠️ [ModelRouter Circuit Breaker] Các model trong pool đang phục hồi nhịp độ quota...`);
             }
         }
@@ -492,35 +690,51 @@ class ModelRouter {
     }
 
     /**
-     * Resolve the optimal model based on agent role and task mode
+     * Check whether at least one key in `poolKeys` is available (not exhausted & not in per-(model,key) cooldown) for `model`.
      */
-    resolveModel(role = 'developer', mode = 'standard') {
+    isModelAvailableInPool(model, poolKeys = []) {
+        if (!model) return false;
+        if (!this.isModelAvailable(model)) return false;
+        if (!Array.isArray(poolKeys) || poolKeys.length === 0) return true;
+        return poolKeys.some(k => k && !this.isKeyExhausted(k) && this.isModelAvailable(model, k));
+    }
+
+    /**
+     * Resolve the optimal model based on agent role and task mode.
+     * v8.5 Fix: Accepts optional `apiKey` and `poolKeys` so per-(model, key) daily RPD cooldowns are respected
+     * BEFORE dispatching — eliminating 700+ wasted 429 collisions on exhausted SMART models!
+     */
+    resolveModel(role = 'developer', mode = 'standard', apiKey = '', poolKeys = null) {
         let chosenTier = 'STANDARD';
 
-        if (mode === 'fast') {
+        if (mode === 'fast' || mode === 'compaction' || role === 'summarizer' || role === 'filter') {
             chosenTier = 'FAST';
         } else if (mode === 'deep_research' || mode === 'autonomous') {
-            if (role === 'director' || role === 'critic' || role === 'consensus') {
-                chosenTier = 'REASONING';
-            } else {
-                chosenTier = 'STANDARD';
-            }
+            chosenTier = 'STANDARD';
         } else {
-            // standard mode
-            if (role === 'director' || role === 'critic') {
-                chosenTier = 'REASONING';
-            } else {
-                chosenTier = 'STANDARD';
-            }
+            // standard mode: director, coordinator, developer, critic, synthesis all use SMART_MODEL
+            chosenTier = 'STANDARD';
         }
 
         let model = this.registry[chosenTier] || this.defaultModel;
 
-        // If the chosen model is in cooldown due to 429, pick an available fallback
-        if (!this.isModelAvailable(model)) {
-            const fallback = this.getFallbackModel(model, 1);
+        // Check availability respecting both model-wide AND per-(model, apiKey) / pool cooldowns
+        const hasPool = Array.isArray(poolKeys) && poolKeys.length > 0;
+        const modelHealthy = hasPool
+            ? this.isModelAvailableInPool(model, poolKeys)
+            : this.isModelAvailable(model, apiKey);
+
+        if (!modelHealthy) {
+            let fallback = null;
+            if (hasPool) {
+                const pool = this.registry.FALLBACK_POOL || [];
+                fallback = pool.find(m => m !== model && this.isModelAvailableInPool(m, poolKeys)) || null;
+            }
+            if (!fallback) {
+                fallback = this.getFallbackModel(model, 1, apiKey);
+            }
             if (fallback) {
-                console.warn(`🔄 [ModelRouter] Model [${model}] đang trong cooldown 429, tự động định tuyến sang [${fallback}]`);
+                console.warn(`🔄 [ModelRouter] Model [${model}] đang trong cooldown 429/RPD, tự động định tuyến sang [${fallback}]`);
                 model = fallback;
             }
         }
@@ -530,25 +744,33 @@ class ModelRouter {
     }
 
     /**
-     * Get fallback model on retry with Quota & Cooldown awareness
+     * Get fallback model on retry with Quota & Pool-Level Cooldown awareness.
+     * v8.6 Fix: Accepts optional `poolKeys` so retries (`attempt > 1`) check whether ANY key in `poolKeys`
+     * is viable for each candidate model — eliminating the deadly ping-pong back into RPD-dead SMART models!
      */
-    getFallbackModel(currentModel, attempt = 1, apiKey = '') {
+    getFallbackModel(currentModel, attempt = 1, apiKey = '', poolKeys = null) {
         this.cleanSlidingWindows();
 
         const pool = this.registry.FALLBACK_POOL || [];
         if (pool.length === 0) return this.defaultModel || 'gemini-3.5-flash-lite';
 
-        // Ưu tiên chọn model khác model hiện tại VÀ không đang trong thời gian cooldown 429
-        const viable = pool.filter(m => m !== currentModel && this.isModelAvailable(m, apiKey));
+        const hasPool = Array.isArray(poolKeys) && poolKeys.length > 0;
+        const isCandidateViable = (m) => hasPool
+            ? this.isModelAvailableInPool(m, poolKeys)
+            : this.isModelAvailable(m, apiKey);
+
+        // v8.4/v8.6 Priority-Ordered Fallback: FALLBACK_POOL is ordered strongest -> weakest.
+        // Pick the STRONGEST model viable on the key/pool, NEVER bouncing back to a model dead across the entire pool!
+        const viable = pool.filter(m => m !== currentModel && isCandidateViable(m));
 
         if (viable.length > 0) {
-            const nextModel = viable[(attempt - 1) % viable.length];
-            console.log(`🔄 [ModelRouter] Fallback khả dụng (attempt ${attempt}): [${currentModel}] -> [${nextModel}]`);
+            const nextModel = viable[0];
+            console.log(`🔄 [ModelRouter] Fallback mạnh nhất khả dụng (attempt ${attempt}): [${currentModel}] -> [${nextModel}]`);
             return nextModel;
         }
 
-        // Nếu tất cả candidate khác đều cooldown, kiểm tra lại toàn bộ pool
-        const anyViable = pool.filter(m => this.isModelAvailable(m, apiKey));
+        // Check if currentModel itself is still viable on another key in the pool before declaring exhaustion
+        const anyViable = pool.filter(isCandidateViable);
         if (anyViable.length > 0) {
             return anyViable[0];
         }
@@ -558,17 +780,60 @@ class ModelRouter {
             return null;
         }
 
-        // Nếu chưa trip circuit breaker, chọn model có thời gian cooldown sắp hết nhất
+        // Pick whichever model's shortest per-key/model cooldown expires soonest (preferring -lite over daily-exhausted 3.5/3.6 when tied)
         let earliestModel = pool[0];
         let minCooldown = Infinity;
         for (const m of pool) {
-            const cd = this.modelCooldowns.get(m) || 0;
+            let cd = this.modelCooldowns.get(m) || 0;
+            if (hasPool) {
+                const keyCds = poolKeys.map(k => this.modelCooldowns.get(`${m}:${String(k).slice(-6)}`) || 0);
+                cd = Math.max(cd, Math.min(...keyCds));
+            } else if (apiKey) {
+                cd = Math.max(cd, this.modelCooldowns.get(`${m}:${apiKey.slice(-6)}`) || 0);
+            }
             if (cd < minCooldown) {
                 minCooldown = cd;
                 earliestModel = m;
             }
         }
         return earliestModel || this.defaultModel || 'gemini-3.5-flash-lite';
+    }
+
+    /**
+     * Compute shortest remaining cooldown (ms) across non-daily cooled models in `poolKeys` so callers pause ONCE
+     * for RPM window refill instead of hammering cooled keys every 400ms.
+     */
+    getPoolCooldownWaitMs(poolKeys = [], candidateModels = null) {
+        this.cleanSlidingWindows();
+        const now = Date.now();
+        const pool = Array.isArray(candidateModels) && candidateModels.length > 0
+            ? candidateModels
+            : (this.registry.FALLBACK_POOL || []);
+        const hasPool = Array.isArray(poolKeys) && poolKeys.length > 0;
+        let minRemaining = Infinity;
+        for (const m of pool) {
+            if (hasPool ? this.isModelAvailableInPool(m, poolKeys) : this.isModelAvailable(m)) {
+                return 0;
+            }
+            const modelCd = this.modelCooldowns.get(m) || 0;
+            if (hasPool) {
+                for (const k of poolKeys) {
+                    if (!k || this.isKeyExhausted(k)) continue;
+                    const until = Math.max(modelCd, this.modelCooldowns.get(`${m}:${String(k).slice(-6)}`) || 0);
+                    const rem = until - now;
+                    // Ignore multi-hour daily RPD bans; target transient RPM/503 windows (<= 90s)
+                    if (rem > 0 && rem <= 90000 && rem < minRemaining) {
+                        minRemaining = rem;
+                    }
+                }
+            } else {
+                const rem = modelCd - now;
+                if (rem > 0 && rem <= 90000 && rem < minRemaining) {
+                    minRemaining = rem;
+                }
+            }
+        }
+        return minRemaining === Infinity ? 10000 : Math.min(Math.max(minRemaining + 300, 2000), 15000);
     }
 
     logDispatch(role, mode, tier, model) {

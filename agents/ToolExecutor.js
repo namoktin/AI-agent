@@ -11,6 +11,7 @@
 const https = require('https');
 const http = require('http');
 const fs = require('fs').promises;
+const fsSync = require('fs');
 const path = require('path');
 const { URL } = require('url');
 const { MCPClientManager } = require('./MCPClientManager');
@@ -75,6 +76,7 @@ class ToolExecutor {
                 'LIST_FILES',
                 'INSPECT_MEDIA',
                 'ANALYZE_IMAGE',
+                'INSPECT_IMAGE',
                 'INSPECT_SPREADSHEET',
                 'INSPECT_DOCUMENT',
                 'GET_MEDIA_TRANSCRIPT',
@@ -118,59 +120,131 @@ class ToolExecutor {
                 'EXTRACT_VIDEO_FRAMES'
             ]
         };
+
+        // 🛡️ HITL (Human-in-the-Loop) External Side-Effect Safety Registry
+        // Tự động yêu cầu xác nhận người dùng khi chạy ngoài chế độ benchmark
+        this.toolRegistry = {
+            SEND_EMAIL: { requiresApproval: true, riskLevel: 'HIGH', reason: 'Gửi email ra bên ngoài (có tác động không thể thu hồi)' },
+            SEND_MAIL: { requiresApproval: true, riskLevel: 'HIGH', reason: 'Gửi email ra bên ngoài (có tác động không thể thu hồi)' },
+            DELETE_FILE: { requiresApproval: true, riskLevel: 'HIGH', reason: 'Xóa tệp vĩnh viễn trên hệ thống' },
+            SUBMIT_FORM: { requiresApproval: true, riskLevel: 'HIGH', reason: 'Gửi dữ liệu biểu mẫu lên trang web bên ngoài' },
+            BROWSER_SUBMIT: { requiresApproval: true, riskLevel: 'HIGH', reason: 'Gửi biểu mẫu / bấm Submit trên trình duyệt web' },
+            CLEAN_OLD_OUTPUTS: { requiresApproval: true, riskLevel: 'MEDIUM', reason: 'Dọn dẹp/xóa hàng loạt tệp đầu ra cũ' }
+        };
+        this.workspaceRoot = path.resolve(__dirname, '..');
     }
 
     /**
-     * Execute multiple tool calls with intelligent parallelization and strict deduplication
+     * 🛡️ HITL Safety Gate: Kiểm tra tool có yêu cầu xác nhận từ người dùng hay không
+     */
+    checkApprovalRequired(toolName, args = {}, context = {}) {
+        // Không chặn khi chạy chế độ benchmark tự động hoặc đã được cấp quyền tường minh
+        if (context?.benchmark || context?.autoApprove === true) {
+            return { requiresApproval: false };
+        }
+        const approvedList = Array.isArray(context?.approvedTools) ? context.approvedTools : [];
+        if (approvedList.includes(toolName) || approvedList.includes('*')) {
+            return { requiresApproval: false };
+        }
+
+        const policy = this.toolRegistry[toolName];
+        if (policy && policy.requiresApproval) {
+            return {
+                requiresApproval: true,
+                riskLevel: policy.riskLevel,
+                reason: policy.reason,
+                tool: toolName
+            };
+        }
+
+        // Kiểm tra ghi đè/xóa tệp ngoài thư mục workspace cho phép
+        if (toolName === 'WRITE_FILE' || toolName === 'SAVE_FILE') {
+            const target = args?.filePath || args?.path || args?.filename || '';
+            if (target && path.isAbsolute(target)) {
+                const resolved = path.resolve(target);
+                const geminiOut = path.resolve(process.env.OUTPUT_DIR || 'C:\\Users\\Nam\\Desktop\\gemini');
+                const inWorkspace = resolved.toLowerCase().startsWith(this.workspaceRoot.toLowerCase());
+                const inGeminiOut = resolved.toLowerCase().startsWith(geminiOut.toLowerCase());
+                if (!inWorkspace && !inGeminiOut) {
+                    return {
+                        requiresApproval: true,
+                        riskLevel: 'HIGH',
+                        reason: `Ghi/sửa tệp nằm ngoài thư mục workspace: ${resolved}`,
+                        tool: toolName
+                    };
+                }
+            }
+        }
+
+        // Kiểm tra hành động submit/post form trong BROWSER_ACTION / BROWSE_WEB
+        if (toolName === 'BROWSER_ACTION' || toolName === 'BROWSE_WEB') {
+            const actions = Array.isArray(args?.actions) ? args.actions : [];
+            const hasSubmit = actions.some(a => /submit|send_mail|checkout|purchase|delete_account/i.test(String(a?.type || a?.action || a?.selector || '')));
+            if (hasSubmit) {
+                return {
+                    requiresApproval: true,
+                    riskLevel: 'HIGH',
+                    reason: 'Chuỗi thao tác trình duyệt có chứa hành động gửi biểu mẫu / giao dịch ra ngoài',
+                    tool: toolName
+                };
+            }
+        }
+
+        return { requiresApproval: false };
+    }
+
+    /**
+     * Execute multiple tool calls with intelligent parallelization, preserving exact input call index order.
      */
     async executeTools(toolCalls, context = {}) {
         if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
             return [];
         }
 
-        // Classify each tool call into strictly ONE category (no duplicate execution)
+        // Classify each tool call into strictly ONE category while retaining original index
         const readonly = [];
         const heavy = [];
         const writes = [];
         const others = [];
 
-        for (const tool of toolCalls) {
+        toolCalls.forEach((tool, idx) => {
+            const entry = { tool, idx };
             if (this.isWrite(tool.name)) {
-                writes.push(tool);
+                writes.push(entry);
             } else if (this.isHeavy(tool.name)) {
-                heavy.push(tool);
+                heavy.push(entry);
             } else if (this.isReadOnly(tool.name)) {
-                readonly.push(tool);
+                readonly.push(entry);
             } else {
-                others.push(tool);
+                others.push(entry);
             }
-        }
+        });
 
-        const results = [];
+        const results = new Array(toolCalls.length);
 
         // PHASE 1: Execute all read-only tools and other queries in parallel
         const fastParallel = [...readonly, ...others];
         if (fastParallel.length > 0) {
             console.log(`⚡ Executing ${fastParallel.length} fast tools in parallel (read-only/query)`);
-            const readResults = await Promise.allSettled(
-                fastParallel.map(tool => this.executeSingleTool(tool, context))
+            const readSettled = await Promise.allSettled(
+                fastParallel.map(item => this.executeSingleTool(item.tool, context))
             );
-            results.push(...this.unwrapSettled(readResults));
+            const unwrapped = this.unwrapSettled(readSettled);
+            fastParallel.forEach((item, pos) => { results[item.idx] = unwrapped[pos]; });
         }
 
         // PHASE 2: Execute heavy tools with rate limiting (parallel but throttled)
         if (heavy.length > 0) {
             console.log(`🔥 Executing ${heavy.length} heavy tools with rate limiting`);
-            const heavyResults = await this.executeWithRateLimit(heavy, context);
-            results.push(...heavyResults);
+            const heavyResults = await this.executeWithRateLimit(heavy.map(item => item.tool), context);
+            heavy.forEach((item, pos) => { results[item.idx] = heavyResults[pos]; });
         }
 
         // PHASE 3: Execute write tools sequentially to avoid conflicts
         if (writes.length > 0) {
             console.log(`📝 Executing ${writes.length} write tools sequentially`);
-            for (const tool of writes) {
-                const result = await this.executeSingleTool(tool, context);
-                results.push(result);
+            for (const item of writes) {
+                results[item.idx] = await this.executeSingleTool(item.tool, context);
             }
         }
 
@@ -189,12 +263,166 @@ class ToolExecutor {
     }
 
     /**
+     * 📦 STANDARDIZED TOOL OUTPUT ENVELOPE
+     * Bọc mọi kết quả công cụ theo một JSON Envelope chuẩn duy nhất.
+     * Tự động thu gọn nếu > 4000 ký tự (lưu full ra artifacts).
+     * Tách log kỹ thuật sang debug_log, không để rò rỉ vào context LLM.
+     */
+    wrapToolEnvelope(toolName, args, rawResult, context = {}) {
+        const artifacts = [];
+        let status = 'ok';
+        let error = null;
+        let summary = '';
+        let data = '';
+        let pagination = null;
+
+        try {
+            const artifactsDir = path.join(__dirname, '..', 'output', 'artifacts');
+            if (!fsSync.existsSync(artifactsDir)) fsSync.mkdirSync(artifactsDir, { recursive: true });
+            const logsDir = path.join(__dirname, '..', 'output', 'logs');
+            if (!fsSync.existsSync(logsDir)) fsSync.mkdirSync(logsDir, { recursive: true });
+
+            if (!rawResult || rawResult.success === false) {
+                status = 'error';
+                error = rawResult?.error || 'Tool execution failed';
+                summary = `Công cụ ${toolName} thất bại: ${String(error).slice(0, 200)}`;
+                data = rawResult?.output || rawResult?.data || rawResult?.result || '';
+            } else {
+                status = 'ok';
+            }
+
+            // Phân loại xử lý theo từng nhóm công cụ
+            if (toolName === 'RUN_CODE' || toolName === 'PYTHON' || toolName === 'CODE_INTERPRETER') {
+                const stdout = rawResult.output !== undefined ? rawResult.output : (rawResult.stdout !== undefined ? rawResult.stdout : '');
+                const stderr = rawResult.error || rawResult.stderr || '';
+                const execTime = rawResult.executionTimeMs || 0;
+                const lang = rawResult.language || args?.language || 'python';
+
+                // Tách toàn bộ log hạ tầng/pip/timing + stderr vào file debug_log riêng (disk only)
+                const debugLogPath = path.join(logsDir, `exec_${Date.now()}_${Math.random().toString(36).substr(2, 6)}.log`);
+                const debugContent = `[TOOL: ${toolName}]\nLang: ${lang} | Time: ${execTime}ms | ExitCode: ${rawResult.exitCode}\n=== STDERR ===\n${stderr}\n=== STDOUT ===\n${stdout}`;
+                try { fsSync.writeFileSync(debugLogPath, debugContent, 'utf8'); } catch(e) {}
+
+                if (rawResult.success === false || (rawResult.exitCode !== undefined && rawResult.exitCode !== 0)) {
+                    status = 'error';
+                    error = stderr || `Exit code ${rawResult.exitCode}`;
+                    summary = `Chạy mã ${lang} lỗi (${execTime}ms): ${String(error).slice(0, 200)}`;
+                    data = stdout || String(error);
+                } else {
+                    summary = `Thực thi mã ${lang} thành công (${execTime}ms). Độ dài đầu ra: ${stdout.length} ký tự.`;
+                    // Giữ nguyên stdout thô vào data — tuyệt đối không dùng regex đoán đáp án ở ToolExecutor
+                    data = stdout;
+                }
+            } else if (toolName === 'WEB_SEARCH' || toolName === 'SEARCH') {
+                const results = rawResult.results || rawResult.data || rawResult;
+                const count = Array.isArray(results) ? results.length : (results?.count || (results ? 1 : 0));
+                summary = `Tìm kiếm thành công với ${count} kết quả.`;
+                data = results;
+                pagination = {
+                    returned_count: count,
+                    total_available: rawResult.total !== undefined ? rawResult.total : count,
+                    has_next_page: Boolean(rawResult.hasNextPage || rawResult.has_next),
+                    next_cursor: rawResult.nextPage || rawResult.next_cursor || null
+                };
+            } else if (toolName === 'READ_FILE' || toolName === 'READ_URL' || toolName === 'BROWSE_WEB' || toolName === 'SCRAPE_URL') {
+                data = rawResult.content !== undefined ? rawResult.content : (rawResult.text !== undefined ? rawResult.text : (rawResult.data !== undefined ? rawResult.data : rawResult));
+                const len = typeof data === 'string' ? data.length : JSON.stringify(data).length;
+                summary = `Đã đọc thành công nội dung (${len} ký tự).`;
+            } else if (toolName === 'SEARCH_ARTIFACT') {
+                data = rawResult.snippets !== undefined ? rawResult.snippets : (rawResult.data !== undefined ? rawResult.data : rawResult);
+                const targetPath = args?.file_path || args?.filePath || rawResult.filePath || 'artifact';
+                artifacts.push(targetPath);
+                const matches = rawResult.matchesCount !== undefined ? rawResult.matchesCount : (Array.isArray(data) ? data.length : 1);
+                const totalNote = rawResult.totalMatches && rawResult.totalMatches > matches ? ` (tổng ${rawResult.totalMatches} vị trí, mode=${rawResult.matchMode || 'exact'})` : (rawResult.matchMode ? ` (mode=${rawResult.matchMode})` : '');
+                summary = `Tìm kiếm trong artifact [${path.basename(targetPath)}]: tìm thấy ${matches} đoạn trích ngữ cảnh${totalNote} với từ khóa '${args?.keywords || ''}'.`;
+            } else if (toolName === 'WRITE_FILE') {
+                const targetPath = args?.path || args?.filePath || rawResult.path || 'file';
+                artifacts.push(targetPath);
+                summary = `Đã ghi tệp thành công tại ${targetPath}.`;
+                data = { path: targetPath, size: rawResult.size || 0 };
+            } else {
+                data = rawResult.result !== undefined ? rawResult.result : (rawResult.data !== undefined ? rawResult.data : rawResult);
+                summary = `Hoàn thành thao tác ${toolName}.`;
+            }
+
+            // TOOL OUTPUT COMPACTION: Bảo toàn tối đa 14,000 ký tự cho các công cụ mật độ dữ liệu cao (Code/Doc/URL), 4,000 cho Search list
+            const HIGH_FIDELITY_TOOLS = new Set([
+                'RUN_CODE', 'PYTHON', 'CODE_INTERPRETER', 'RUN_CMD',
+                'READ_URL', 'FETCH_WEBPAGE', 'BROWSE_WEB', 'SCRAPE_URL',
+                'READ_FILE', 'INSPECT_SPREADSHEET', 'INSPECT_DOCUMENT', 'SEARCH_ARTIFACT'
+            ]);
+            const compactLimit = HIGH_FIDELITY_TOOLS.has(toolName) ? 14000 : 4000;
+            let stringifiedData = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+            if (stringifiedData && stringifiedData.length > compactLimit) {
+                const totalChars = stringifiedData.length;
+                const artifactFile = path.join(artifactsDir, `artifact_${toolName}_${Date.now()}_${Math.random().toString(36).substr(2, 6)}.txt`);
+                try {
+                    fsSync.writeFileSync(artifactFile, stringifiedData, 'utf8');
+                    artifacts.push(artifactFile);
+                } catch(e) {}
+
+                summary = `Nội dung đã bị cắt (tổng ${totalChars} ký tự). Đã lưu toàn văn tại ${artifactFile}. Hãy gọi SEARCH_ARTIFACT(file_path='${artifactFile}', keywords='...') để tra chi tiết trước khi kết luận.`;
+                const headLen = Math.floor(compactLimit * 0.4);
+                const tailLen = compactLimit - headLen;
+                const head = stringifiedData.slice(0, headLen);
+                const tail = stringifiedData.slice(-tailLen);
+                const truncatedCount = totalChars - compactLimit;
+                stringifiedData = `${head}\n\n... [TRUNCATED ${truncatedCount} CHARACTERS — FULL DATA SAVED TO ARTIFACT: ${artifactFile}\nSummary: ${summary}] ...\n\n${tail}`;
+                data = stringifiedData;
+            }
+
+        } catch (envelopeErr) {
+            status = 'error';
+            error = envelopeErr.message;
+            summary = `Lỗi đóng gói Tool Envelope: ${envelopeErr.message}`;
+        }
+
+        return {
+            status,
+            success: status === 'ok',
+            tool: toolName,
+            summary: summary.slice(0, 300),
+            data,
+            result: data,
+            pagination,
+            artifacts,
+            error
+        };
+    }
+
+    /**
      * Execute single tool with caching and retry
      */
     async executeSingleTool(tool, context = {}, attempt = 1) {
         const rawName = tool.name;
         const name = this._normalizeToolName(rawName);
         const args = tool.args;
+
+        // 🛡️ HITL Safety Gate: Chặn hành động tác động ngoài nếu chưa được người dùng duyệt
+        const approvalCheck = this.checkApprovalRequired(name, args, context);
+        if (approvalCheck.requiresApproval) {
+            console.warn(`🛡️ [HITL Gate] Tạm dừng công cụ [${name}] chờ người dùng phê duyệt: ${approvalCheck.reason}`);
+            return {
+                status: 'waiting_approval',
+                success: false,
+                requiresApproval: true,
+                riskLevel: approvalCheck.riskLevel,
+                tool: name,
+                args,
+                summary: `Hành động [${name}] yêu cầu xác nhận từ người dùng trước khi thực thi: ${approvalCheck.reason}`,
+                data: {
+                    waitingApproval: true,
+                    tool: name,
+                    riskLevel: approvalCheck.riskLevel,
+                    reason: approvalCheck.reason,
+                    args
+                },
+                result: null,
+                artifacts: [],
+                error: `WAITING_APPROVAL: ${approvalCheck.reason}`,
+                attempt
+            };
+        }
 
         // Bỏ qua cache hoàn toàn nếu:
         // 1. Agent là Critic (Quality Gate bắt buộc phải kiểm tra dữ liệu sống trên đĩa)
@@ -208,11 +436,9 @@ class ToolExecutor {
             const cacheKey = this.getCacheKey(name, args);
             if (this.executionCache.has(cacheKey)) {
                 console.log(`💾 Cache hit for ${name}`);
-                const cachedResult = this.executionCache.get(cacheKey);
+                const cachedEnvelope = this.executionCache.get(cacheKey);
                 return {
-                    tool: name,
-                    success: true,
-                    result: cachedResult,
+                    ...cachedEnvelope,
                     cached: true,
                     attempt: attempt
                 };
@@ -220,7 +446,7 @@ class ToolExecutor {
         }
 
         try {
-            const result = await this.callToolAPI(name, args, context);
+            const rawResult = await this.callToolAPI(name, args, context);
 
             // Khi có thao tác ghi hoặc chạy lệnh (WRITE_FILE, RUN_CMD, RUN_CODE, DELETE_FILE),
             // bắt buộc xóa sạch cache file để Critic và các bước sau luôn thấy dữ liệu mới nhất
@@ -228,19 +454,19 @@ class ToolExecutor {
                 this.invalidateFileCache();
             }
 
+            const envelope = this.wrapToolEnvelope(name, args, rawResult, context);
+
             // Cache successful read-only results (ngoại trừ LIST_FILES)
-            if (!shouldBypassCache && this.isReadOnly(name) && name !== 'LIST_FILES' && result && result.success) {
+            if (!shouldBypassCache && this.isReadOnly(name) && name !== 'LIST_FILES' && envelope.status === 'ok') {
                 const cacheKey = this.getCacheKey(name, args);
-                this.executionCache.set(cacheKey, result);
+                this.executionCache.set(cacheKey, envelope);
 
                 // Expire cache after 2 minutes
                 setTimeout(() => this.executionCache.delete(cacheKey), 120000);
             }
 
             return {
-                tool: name,
-                success: true,
-                result: result,
+                ...envelope,
                 attempt: attempt
             };
 
@@ -254,9 +480,7 @@ class ToolExecutor {
             }
 
             return {
-                tool: name,
-                success: false,
-                error: error.message,
+                ...this.wrapToolEnvelope(name, args, { success: false, error: error.message }, context),
                 attempt: attempt
             };
         }
@@ -312,13 +536,17 @@ class ToolExecutor {
                 : context.signal)
             : AbortSignal.timeout(90000);
 
+        const requestBodyPayload = (context?.attachment && args && typeof args === 'object' && !Array.isArray(args))
+            ? { ...args, __attachment: context.attachment }
+            : args;
+
         const response = await fetch(`${this.serverUrl}${endpoint}`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'Authorization': context.authToken ? `Bearer ${context.authToken}` : ''
             },
-            body: JSON.stringify(args),
+            body: JSON.stringify(requestBodyPayload),
             signal: reqSignal
         });
 
@@ -349,6 +577,7 @@ class ToolExecutor {
             'SAVE_FILE': '/api/save-file',
             'LIST_FILES': '/api/list-files',
             'INSPECT_MEDIA': '/api/inspect-media',
+            'SEARCH_ARTIFACT': '/api/search-artifact',
             'DELETE_FILE': '/api/delete-file',
             'WEB_SEARCH': '/api/search',
             'SEARCH': '/api/search',
@@ -388,16 +617,246 @@ class ToolExecutor {
             'INSPECT_DOCUMENT': '/api/inspect-document',
             'GET_MEDIA_TRANSCRIPT': '/api/get-media-transcript',
             'EXTRACT_VIDEO_FRAMES': '/api/extract-video-frames',
-            'ANALYZE_IMAGE': '/api/analyze-image'
+            'ANALYZE_IMAGE': '/api/analyze-image',
+            'INSPECT_IMAGE': '/api/analyze-image'
         };
 
         return mapping[clean] || mapping[toolName] || `/api/${clean.toLowerCase().replace(/_/g, '-')}`;
     }
 
     /**
-     * Get Google Gemini Function Declarations for all available tools
+     * Get Google Gemini Function Declarations for all available tools.
+     * When options.focusedAnalytical === true, returns a lean 16-tool analytical/research/code/media set
+     * (cuts ~2,800 wasted schema tokens/turn and excludes unrelated side-effect/social/demo MCP tools).
      */
-    getToolDefinitions() {
+    getToolDefinitions(options = {}) {
+        if (options && options.focusedAnalytical === true) {
+            return [
+                {
+                    name: 'WEB_SEARCH',
+                    description: 'Search the live internet (DuckDuckGo, Bing, Wikipedia, OpenAlex, Semantic Scholar, arXiv, ClinicalTrials). Follow up by reading primary URLs with READ_URL.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            query: { type: 'STRING', description: 'Search query keywords' },
+                            limit: { type: 'NUMBER', description: 'Max results (default 6)' }
+                        },
+                        required: ['query']
+                    }
+                },
+                {
+                    name: 'ACADEMIC_SEARCH',
+                    description: 'Search peer-reviewed papers and preprints across PubMed, Europe PMC, Crossref, OpenAlex, Semantic Scholar, and arXiv. Pass authorName + sortBy="earliest" to get an author\'s complete chronological bibliography with exact publication dates (YYYY-MM-DD).',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            query: { type: 'STRING', description: 'Paper title, DOI, or scientific keywords' },
+                            authorName: { type: 'STRING', description: 'Optional full author name to retrieve complete chronological bibliography sorted by publication date' },
+                            sortBy: { type: 'STRING', description: '"earliest" | "latest" | "relevance" (use "earliest" with authorName to find an author\'s first paper)' },
+                            limit: { type: 'NUMBER', description: 'Max results (default 6, or 20 for author bibliography)' }
+                        },
+                        required: ['query']
+                    }
+                },
+                {
+                    name: 'READ_URL',
+                    description: 'Fetch and extract full text, tables, image URLs ([IMAGE: ... | url]), GitHub issue timelines, OpenReview reviews, museum collections, arXiv listings, or PDF content from a URL (up to 45k chars). For historical Wikipedia or Wayback pages, pass asOfDate="YYYY-MM-DD" (or "YYYY"). For exact Wikipedia total edit counts up to asOfDate, pass countRevisions=true. To find the exact date a keyword/fact was FIRST added to a Wikipedia article, pass findFirstAdded="<keyword>". When finding when a PICTURE/IMAGE of someone/something was first added, ALSO pass imageOnly=true so plain prose text is ignored.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            url: { type: 'STRING', description: 'Target https:// URL (Wikipedia, GitHub issues/PRs/releases, OpenReview forums, arXiv /list/, PDFs, webpages)' },
+                            findText: { type: 'STRING', description: 'Optional heading or keyword to focus extraction around' },
+                            asOfDate: { type: 'STRING', description: 'Optional ISO date or year (e.g. "2022-12-31", "2023-06-30", "2021-03-22") for exact historical Wikipedia revision or Wayback snapshot' },
+                            countRevisions: { type: 'BOOLEAN', description: 'Set true on a Wikipedia URL to compute the EXACT paginated edit count from inception up to asOfDate' },
+                            findFirstAdded: { type: 'STRING', description: 'Keyword or pipe-separated pattern (e.g. "Aquinas|Thomas" or "diagram|section") to binary-search the exact date it was FIRST added to a Wikipedia page' },
+                            imageOnly: { type: 'BOOLEAN', description: 'Set true with findFirstAdded on Wikipedia when searching for when an IMAGE/PICTURE/PHOTO (including template images) was first added, ignoring plain text mentions' }
+                        },
+                        required: ['url']
+                    }
+                },
+                {
+                    name: 'BROWSE_WEB',
+                    description: 'Headless Chrome browser for JS-rendered pages, interactive clicks/scrolling, accessibility snapshots, or text extraction after a keyword.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            url: { type: 'STRING', description: 'Target https:// URL' },
+                            action: { type: 'STRING', description: 'read | screenshot | accessibility_snapshot' },
+                            actions: {
+                                type: 'ARRAY',
+                                description: 'Optional UI actions (click, type, press, scroll, wait, extract)',
+                                items: {
+                                    type: 'OBJECT',
+                                    properties: {
+                                        type: { type: 'STRING' },
+                                        selector: { type: 'STRING' },
+                                        text: { type: 'STRING' },
+                                        key: { type: 'STRING' },
+                                        findAfter: { type: 'STRING' },
+                                        waitMs: { type: 'NUMBER' },
+                                        distance: { type: 'NUMBER' }
+                                    }
+                                }
+                            },
+                            findAfter: { type: 'STRING', description: 'Optional anchor keyword to extract text following it' },
+                            includeSnapshot: { type: 'BOOLEAN', description: 'Return compact YAML accessibility tree' }
+                        },
+                        required: ['url']
+                    }
+                },
+                {
+                    name: 'RUN_CODE',
+                    description: 'Execute Python (default) or JavaScript in an isolated sandbox with pandas, openpyxl, PIL, cv2, numpy, sympy, scipy, certifi SSL. For Excel colors (including Theme+Tint), import get_cell_color_hex from utils.excel_color_helper.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            code: { type: 'STRING', description: 'Executable Python or JS code' },
+                            language: { type: 'STRING', description: '"python" (default) or "javascript"' },
+                            timeout: { type: 'NUMBER', description: 'Timeout in ms (default 30000)' }
+                        },
+                        required: ['code']
+                    }
+                },
+                {
+                    name: 'RUN_CMD',
+                    description: 'Run safe shell commands (python, node, yt-dlp, dir, etc.) when CLI tooling is required.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            command: { type: 'STRING', description: 'Command string to run' }
+                        },
+                        required: ['command']
+                    }
+                },
+                {
+                    name: 'READ_FILE',
+                    description: 'Read contents of a local file.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            filePath: { type: 'STRING', description: 'Relative or absolute file path' }
+                        },
+                        required: ['filePath']
+                    }
+                },
+                {
+                    name: 'WRITE_FILE',
+                    description: 'Write text content to a local file.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            filePath: { type: 'STRING', description: 'Destination file path' },
+                            content: { type: 'STRING', description: 'Full file content' }
+                        },
+                        required: ['filePath', 'content']
+                    }
+                },
+                {
+                    name: 'LIST_FILES',
+                    description: 'List files in a directory.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            dirPath: { type: 'STRING', description: 'Directory path (default ".")' },
+                            recursive: { type: 'BOOLEAN', description: 'Scan recursively' }
+                        }
+                    }
+                },
+                {
+                    name: 'SEARCH_ARTIFACT',
+                    description: 'Search keywords inside truncated large tool output artifacts saved on disk (returns up to 12 contextual snippets across the whole file; supports multi-word co-occurrence search & printed "page N" header lookup in books/PDFs).',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            file_path: { type: 'STRING', description: 'Artifact file path' },
+                            keywords: { type: 'STRING', description: 'Exact phrase, printed page query ("page N"), or space-separated co-occurring keywords' }
+                        },
+                        required: ['file_path', 'keywords']
+                    }
+                },
+                {
+                    name: 'INSPECT_SPREADSHEET',
+                    description: 'Inspect Excel (.xlsx) or CSV sheets: summary, resolved 6-digit hex cell colors (cell_style, search_color, dump_color_grid), formulas, aggregations, or text search.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            filePath: { type: 'STRING', description: 'Path to .xlsx or .csv file' },
+                            action: { type: 'STRING', description: 'summary | cell_style | search_color | dump_color_grid | aggregate | aggregate_all_sheets | search_text' },
+                            sheetName: { type: 'STRING', description: 'Optional sheet name' },
+                            targetCell: { type: 'STRING', description: 'Cell coordinate for cell_style (e.g. "B4")' },
+                            column: { type: 'STRING', description: 'Column name for aggregation' },
+                            searchTerm: { type: 'STRING', description: 'Keyword for search_text' }
+                        },
+                        required: ['filePath']
+                    }
+                },
+                {
+                    name: 'INSPECT_DOCUMENT',
+                    description: 'Inspect PDF, DOCX, or PPTX files: count pages/slides, search keywords, or extract specific/all pages.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            filePath: { type: 'STRING', description: 'Path to .pdf, .docx, or .pptx file' },
+                            action: { type: 'STRING', description: 'summary | page_count | slide_count | search_keyword | extract_page | extract_slide | all_pages | all_slides' },
+                            keyword: { type: 'STRING', description: 'Keyword to find' },
+                            page: { type: 'INTEGER', description: '1-based page/slide number' }
+                        },
+                        required: ['filePath']
+                    }
+                },
+                {
+                    name: 'INSPECT_MEDIA',
+                    description: 'Analyze local audio (.mp3/.wav), image (.png/.jpg), or video (.mp4) files via multimodal vision/transcription.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            filePath: { type: 'STRING', description: 'Path to media file' },
+                            focus_query: { type: 'STRING', description: 'Specific detail to extract or verify' }
+                        },
+                        required: ['filePath']
+                    }
+                },
+                {
+                    name: 'ANALYZE_IMAGE',
+                    description: 'Run targeted high-detail vision/OCR analysis on a local image file OR a remote https:// image URL.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            filePath: { type: 'STRING', description: 'Local path to image file (or https:// image URL)' },
+                            url: { type: 'STRING', description: 'Remote https:// image URL (alternative to filePath)' },
+                            prompt: { type: 'STRING', description: 'Focused visual question or extraction instruction' }
+                        }
+                    }
+                },
+                {
+                    name: 'GET_MEDIA_TRANSCRIPT',
+                    description: 'Inspect YouTube videos (multimodal vision + audio + subtitles) or local audio files.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            url: { type: 'STRING', description: 'YouTube URL or video ID' },
+                            filePath: { type: 'STRING', description: 'Local audio path' },
+                            query: { type: 'STRING', description: 'Specific visual/audio question or keyword' }
+                        }
+                    }
+                },
+                {
+                    name: 'EXTRACT_VIDEO_FRAMES',
+                    description: 'Extract PNG frames from a YouTube URL or local video at specified timestamps (in seconds) and analyze them visually with Gemini Vision.',
+                    parameters: {
+                        type: 'OBJECT',
+                        properties: {
+                            url: { type: 'STRING', description: 'YouTube URL' },
+                            filePath: { type: 'STRING', description: 'Local video path' },
+                            timestamps: { type: 'ARRAY', items: { type: 'NUMBER' }, description: 'Timestamps in seconds (e.g. [30, 120])' },
+                            query: { type: 'STRING', description: 'Focused visual question to answer from the extracted frames' },
+                            maxFrames: { type: 'NUMBER', description: 'Max frames (default 5)' }
+                        }
+                    }
+                }
+            ];
+        }
+
         const nativeTools = [
             {
                 name: 'READ_FILE',
@@ -450,16 +909,38 @@ class ToolExecutor {
             },
             {
                 name: 'INSPECT_MEDIA',
-                description: 'Kiểm định kỹ thuật file đa phương tiện (âm thanh .mp3/.wav, video .mp4/.mov, hình ảnh .png/.jpg): đo chính xác thời lượng duration, streams, codec, bitrate, dung lượng bytes. Bắt buộc dùng để tự kiểm tra chất lượng file lồng tiếng TTS, khớp thời lượng audio-video và tính hợp lệ của media.',
+                description: 'Phân tích đa phương thức toàn diện file media (âm thanh .mp3/.wav/.m4a, hình ảnh .png/.jpg/.webp, video .mp4/.mov): tự động thực hiện nhận diện thị giác OCR, đọc cấu trúc bàn cờ/sơ đồ, giải mã âm thanh verbatim transcription, và bóc tách tiến trình video. Có thể gọi trên bất kỳ file media nào trong thư mục hoặc tải về giữa chừng.',
                 parameters: {
                     type: 'OBJECT',
                     properties: {
                         filePath: {
                             type: 'STRING',
-                            description: 'Đường dẫn file media cần kiểm định (tuyệt đối hoặc tương đối)'
+                            description: 'Đường dẫn file media cần phân tích (tuyệt đối hoặc tương đối)'
+                        },
+                        focus_query: {
+                            type: 'STRING',
+                            description: 'Yêu cầu phân tích cụ thể (ví dụ: bóc tách OCR chính xác từng ký tự, đọc thế cờ, đếm đối tượng, hoặc phiên âm lời thoại)'
                         }
                     },
                     required: ['filePath']
+                }
+            },
+            {
+                name: 'SEARCH_ARTIFACT',
+                description: 'Tìm kiếm từ khóa, cụm từ hoặc nhiều từ khóa đồng xuất hiện trong cùng đoạn văn của các file lớn (PDF, bảng biểu, bài báo đã lưu trên đĩa). Trả về tối đa 12 đoạn trích ngữ cảnh trải rộng toàn văn bản (±420 ký tự), hỗ trợ tìm số trang in ("page N") khi số trang PDF lệch trang sách do mục lục/lời nói đầu.',
+                parameters: {
+                    type: 'OBJECT',
+                    properties: {
+                        file_path: {
+                            type: 'STRING',
+                            description: 'Đường dẫn tệp tin cần tìm kiếm (ví dụ output/artifacts/... hoặc đường dẫn tuyệt đối)'
+                        },
+                        keywords: {
+                            type: 'STRING',
+                            description: 'Cụm từ chính xác, truy vấn trang ("page N"), hoặc nhiều từ khóa cách nhau bởi dấu cách để tìm đồng xuất hiện'
+                        }
+                    },
+                    required: ['file_path', 'keywords']
                 }
             },
             {
@@ -500,7 +981,7 @@ class ToolExecutor {
             },
             {
                 name: 'READ_URL',
-                description: 'Đọc và trích xuất nội dung toàn văn, bảng dữ liệu từ một đường link web cụ thể (hỗ trợ Wikipedia, bài báo khoa học, trang luật, bảng thống kê lên đến 45.000 ký tự). Có thể truyền thêm findText để tự động cuộn đến và trích xuất phần bảng biểu/nội dung chứa từ khóa (ví dụ: "Batting", "Roy White", "Roster", "Rule 701"). Dùng công cụ này sau WEB_SEARCH để đọc chi tiết tài liệu gốc.',
+                description: 'Đọc và trích xuất toàn văn, bảng dữ liệu, liên kết ảnh [IMAGE: ... | url], OpenReview reviews hoặc PDF từ một URL (tối đa 45.000 ký tự). Hỗ trợ findText, asOfDate (lịch sử Wikipedia/Wayback), countRevisions, findFirstAdded và imageOnly.',
                 parameters: {
                     type: 'OBJECT',
                     properties: {
@@ -510,7 +991,23 @@ class ToolExecutor {
                         },
                         findText: {
                             type: 'STRING',
-                            description: 'Từ khóa hoặc tiêu đề mục cần tìm trong trang để tự động cuộn đến và trích xuất vùng văn bản đó (ví dụ: "Batting", "Roy White", "Tamai", "Rule 701")'
+                            description: 'Từ khóa hoặc tiêu đề mục cần tìm trong trang để tự động cuộn đến và trích xuất vùng văn bản đó'
+                        },
+                        asOfDate: {
+                            type: 'STRING',
+                            description: 'Ngày lịch sử YYYY-MM-DD để đọc phiên bản Wikipedia hoặc Wayback Archive'
+                        },
+                        countRevisions: {
+                            type: 'BOOLEAN',
+                            description: 'Đặt true với Wikipedia URL để đếm tổng số lần chỉnh sửa chính xác tới asOfDate'
+                        },
+                        findFirstAdded: {
+                            type: 'STRING',
+                            description: 'Từ khóa tìm ngày đầu tiên xuất hiện trên lịch sử Wikipedia'
+                        },
+                        imageOnly: {
+                            type: 'BOOLEAN',
+                            description: 'Đặt true cùng findFirstAdded khi tìm ngày đầu tiên một HÌNH ẢNH xuất hiện'
                         }
                     },
                     required: ['url']
@@ -697,6 +1194,30 @@ class ToolExecutor {
                 }
             },
             {
+                name: 'SEND_EMAIL',
+                description: 'Gửi email ra bên ngoài tới người nhận. (Yêu cầu xác nhận HITL từ người dùng trước khi gửi).',
+                parameters: {
+                    type: 'OBJECT',
+                    properties: {
+                        to: { type: 'STRING', description: 'Địa chỉ email người nhận' },
+                        subject: { type: 'STRING', description: 'Tiêu đề email' },
+                        body: { type: 'STRING', description: 'Nội dung email' }
+                    },
+                    required: ['to', 'subject', 'body']
+                }
+            },
+            {
+                name: 'DELETE_FILE',
+                description: 'Xóa vĩnh viễn một tệp trên hệ thống. (Yêu cầu xác nhận HITL từ người dùng trước khi thực thi).',
+                parameters: {
+                    type: 'OBJECT',
+                    properties: {
+                        path: { type: 'STRING', description: 'Đường dẫn tệp cần xóa' }
+                    },
+                    required: ['path']
+                }
+            },
+            {
                 name: 'SEARCH_EXPERIENCE',
                 description: 'Tìm kiếm các bài học kinh nghiệm, giải pháp và cách giải quyết bài toán đã tích lũy trong quá khứ.',
                 parameters: {
@@ -727,7 +1248,7 @@ class ToolExecutor {
             },
             {
                 name: 'RUN_CODE',
-                description: 'Thực thi mã nguồn Python hoặc JavaScript trong môi trường Sandbox an toàn. Dùng Python cho phân tích dữ liệu pandas/openpyxl, tính toán số học chính xác, bóc tách cấu trúc file hoặc thuật toán phức tạp.',
+                description: 'Thực thi mã nguồn Python hoặc JavaScript trong môi trường Sandbox an toàn. Dùng Python cho phân tích dữ liệu pandas/openpyxl, tính toán số học chính xác, bóc tách cấu trúc file hoặc thuật toán phức tạp. Hỗ trợ sẵn helper giải mã màu ô Excel (kể cả Theme Color + Tint): "from utils.excel_color_helper import get_cell_color_hex; color = get_cell_color_hex(cell, wb)" trả về mã hex 6 ký tự.',
                 parameters: {
                     type: 'OBJECT',
                     properties: {
@@ -809,7 +1330,7 @@ class ToolExecutor {
             },
             {
                 name: 'GET_MEDIA_TRANSCRIPT',
-                description: 'Trích xuất phụ đề (captions/transcripts) kèm timestamp từ video YouTube hoặc file âm thanh cục bộ. Hỗ trợ tìm kiếm câu thoại theo từ khóa và lấy câu trả lời ngay sau đó.',
+                description: 'Xem và nghe trực tiếp video YouTube (Native Multimodal Vision + Audio + Phụ đề/Transcript). Khi truyền URL YouTube cùng câu hỏi/từ khóa (query), hệ thống vừa trích xuất phụ đề vừa tự động xem toàn bộ hình ảnh, đếm đối tượng, đọc chữ trên màn hình và nghe lời thoại trong video mà không cần tải file nặng.',
                 parameters: {
                     type: 'OBJECT',
                     properties: {
@@ -856,20 +1377,23 @@ class ToolExecutor {
             },
             {
                 name: 'ANALYZE_IMAGE',
-                description: 'Phân tích thị giác chuyên sâu (Vision / OCR) cho file ảnh cục bộ (.png, .jpg, .webp, ảnh frame trích xuất từ video). Đọc chữ, trích xuất danh sách phân số, bảng biểu, nhận diện loài động vật/chim hoặc đếm số lượng đối tượng xuất hiện trong ảnh.',
+                description: 'Phân tích thị giác chuyên sâu (Vision / OCR) cho file ảnh cục bộ hoặc URL ảnh https:// (.png, .jpg, .webp). Đọc chữ, trích xuất danh sách phân số, bảng biểu, nhận diện loài động vật hoặc đếm số lượng chi tiết xuất hiện trong ảnh.',
                 parameters: {
                     type: 'OBJECT',
                     properties: {
                         filePath: {
                             type: 'STRING',
-                            description: 'Đường dẫn file ảnh cục bộ (ví dụ: file đính kèm hoặc frame trích xuất)'
+                            description: 'Đường dẫn file ảnh cục bộ (hoặc URL https://)'
+                        },
+                        url: {
+                            type: 'STRING',
+                            description: 'Đường dẫn URL ảnh https:// từ trang web/API bảo tàng'
                         },
                         prompt: {
                             type: 'STRING',
-                            description: 'Câu hỏi hoặc chỉ thị cụ thể cho Vision Model (ví dụ: "Liệt kê tất cả phân số theo thứ tự xuất hiện", "Đếm số loài chim trong hình", "Xác định loài chim này là gì")'
+                            description: 'Câu hỏi hoặc chỉ thị cụ thể cho Vision Model (ví dụ: "Liệt kê tất cả phân số theo thứ tự xuất hiện", "Đếm số tượng có bàn tay lộ rõ")'
                         }
-                    },
-                    required: ['filePath']
+                    }
                 }
             }
         ];

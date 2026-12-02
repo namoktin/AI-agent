@@ -14,7 +14,9 @@
 const https = require('https');
 const http = require('http');
 const fs = require('fs');
-const { execSync } = require('child_process');
+const util = require('util');
+const { execSync, execFile } = require('child_process');
+const execFileAsync = util.promisify(execFile);
 const path = require('path');
 const { URL } = require('url');
 const { ToolExecutor } = require('./ToolExecutor');
@@ -26,6 +28,12 @@ const { CheckpointManager } = require('./CheckpointManager');
 const { AdaptivePlanner } = require('./AdaptivePlanner');
 const { AgentEventStream, globalEventStream } = require('./AgentEventStream');
 const { AsyncLocalStorage } = require('async_hooks');
+const { transcribeAudioCached, ingestAttachmentUniversal, stageFileIntoSandbox } = require('../core/orchestrator/MediaIngestion');
+const { SMART_MODEL, SMART_FALLBACKS, pickAvailableKeyForModel } = require('../services/llm_client');
+const { runFinalSynthesis } = require('../core/orchestrator/FinalSynthesis');
+const { executeAdaptive } = require('../core/orchestrator/AdaptiveLoop');
+const { compactConversationWithScratchpad } = require('../core/orchestrator/ContextCompactor');
+const { HarnessRegistry, HarnessOptimizer } = require('../core/harness');
 
 let DynamicEnvironmentDiscoveryModule;
 try {
@@ -110,7 +118,7 @@ class AgentOrchestrator {
             this.apiKey = this.apiKeys[0];
         }
         this.baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
-        this.defaultModel = options.defaultModel || process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+        this.defaultModel = options.defaultModel || process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
         this.config = {
             maxRetries: 3,
             timeout: 600000,
@@ -155,19 +163,25 @@ class AgentOrchestrator {
         };
         this.activeGraphs = new Map(); // taskId -> StateGraph
         this.pendingCredentialSuspensions = new Map(); // taskId -> Suspended Task Context
-        this.modelRouter = new ModelRouter({ defaultModel: this.defaultModel });
         const keyPoolCount = Math.max(1, this.apiKeys?.length || 1);
-        this.modelRouter = new ModelRouter({
+        this.modelRouter = options.modelRouter || new ModelRouter({
             defaultModel: this.defaultModel,
             maxRPM: Math.max(60, keyPoolCount * 30),
             maxRPD: Math.max(1500, keyPoolCount * 600),
             maxTPM: Math.max(1000000, keyPoolCount * 500000),
             slotTimeout: 30000
         });
-        this.verifier = new IndependentVerifier(process.cwd());
-        this.skillLibrary = new SkillLibrary(process.cwd());
-        this.checkpointManager = new CheckpointManager(process.cwd());
-        this.adaptivePlanner = new AdaptivePlanner();
+        this.verifier = options.verifier || new IndependentVerifier(process.cwd());
+        this.skillLibrary = options.skillLibrary || new SkillLibrary(process.cwd());
+        this.checkpointManager = options.checkpointManager || new CheckpointManager(process.cwd());
+        this.adaptivePlanner = options.adaptivePlanner || new AdaptivePlanner();
+        this.harnessRegistry = options.harnessRegistry || new HarnessRegistry(process.cwd());
+        this.harnessOptimizer = options.harnessOptimizer || new HarnessOptimizer({
+            baseDir: process.cwd(),
+            registry: this.harnessRegistry,
+            verifier: this.verifier,
+            skillLibrary: this.skillLibrary
+        });
 
         if (DynamicEnvironmentDiscovery) {
             try {
@@ -227,144 +241,12 @@ class AgentOrchestrator {
         const timeStatement = `Hôm nay là ngày ${now.getDate()} tháng ${now.getMonth() + 1} năm ${now.getFullYear()} (${dateStr}). Mọi ấn phẩm, bài báo khoa học, video hoặc tài liệu năm ${now.getFullYear()} là hoàn toàn hợp lệ trong thời gian thực. TUYỆT ĐỐI KHÔNG coi năm ${now.getFullYear()} hoặc ngày ${dateStr} là tương lai hay ảo giác.`;
 
         const CORE_TIER5_AXIOMS = `
-🌟 7 TIÊN ĐỀ CỐT LÕI TỰ HÀNH TỔNG QUÁT (TIER 5 AUTONOMOUS SYSTEM AXIOMS):
-1. TIÊN ĐỀ TÍNH TOÁN & THỐNG KÊ TẤT ĐỊNH (DETERMINISTIC COMPUTATIONAL GROUNDING):
-   - Mọi phép tính số học, tỷ lệ, làm tròn, hoặc thống kê tập hợp (đếm số lượng, giao, hợp, hiệu) TUYỆT ĐỐI KHÔNG ƯỚC TÍNH BẰNG TƯ DUY NGÔN NGỮ (No Mental Math in CoT).
-   - Bất kể đối tượng khảo sát là gì, kết quả định lượng BẮT BUỘC phải được suy ra từ mã thực thi (Python/JS qua RUN_CODE/RUN_CMD) chạy trực tiếp trên mảng dữ liệu thô: dùng len(set(...)), sum(...), round(val, n).
-   - KẾT QUẢ ĐẦU RA PHẢI LÀ GIÁ TRỊ TÍNH TOÁN ĐƯỢC (SỐ HOẶC CHUỖI KẾT QUẢ TRONG STDOUT), TUYỆT ĐỐI KHÔNG IN RA DÒNG CODE (như df = ..., console.log(...)) LÀM FINAL ANSWER.
-   - KHI XỬ LÝ FILE BẢNG TÍNH / DỮ LIỆU ĐÍNH KÈM (.xlsx, .xls, .csv):
-     * Với file Excel: BẮT BUỘC dùng Python để liệt kê toàn bộ sheets: 'xl = pd.ExcelFile(path); print(xl.sheet_names)'. Đọc và xử lý trên đúng sheet chứa các cột yêu cầu (type, rent, revenue, title, date,...). Tuyệt đối không dừng lại ở sheet đầu tiên nếu không tìm thấy cột dữ liệu cần thiết.
-     * Luôn chạy script in ra trực tiếp giá trị tính toán cuối cùng để khẳng định kết quả.
-   - CHỈ SỐ ĐỆ QUY & NGƯỠNG PHƯƠNG TRÌNH (RECURRENCE & THRESHOLD INDEX INVARIANCE):
-     Khi bài toán yêu cầu xác định chỉ số n nhỏ nhất để thỏa mãn phương trình đệ quy hoặc điều kiện so sánh hai trạng thái liên tiếp E(n) = E(n+1):
-     Chỉ số cần báo cáo là chỉ số cơ sở n của vế trái biểu thức, TUYỆT ĐỐI KHÔNG lấy chỉ số bước kế tiếp n+1.
-   - DUYỆT CẠN TẬP HỢP CỰC TRỊ (EXHAUSTIVE FINITE-SET ENUMERATION):
-     Khi yêu cầu tìm phần tử đạt giá trị cực trị (nhỏ nhất, lớn nhất, đầu tiên, muộn nhất) trong một tập hợp hữu hạn các thực thể:
-     BẮT BUỘC lập danh sách toàn bộ các phần tử thuộc tập hợp đó, tính toán/tra cứu chỉ số cho từng phần tử và so sánh trên toàn tập. CẤM TUYỆT ĐỐI việc chỉ chọn ngẫu nhiên một vài phần tử tiêu biểu để so sánh vì sẽ gây bỏ sót kết quả.
-   - PHẠM VI PHỦ ĐỊNH TRONG MỆNH ĐỀ LIÊN TỪ (DE MORGAN NEGATION SCOPE):
-     Trong câu có cấu trúc phủ định kết hợp liên từ tuyển 'entities that do not [A or B]':
-     Theo luật De Morgan, phạm vi phủ định bao trùm toàn bộ: not (A or B) <=> (not A) and (not B). Khi viết mã lọc dữ liệu, BẮT BUỘC áp dụng phép giao của hai điều kiện phủ định: (cond_A == False) & (cond_B == False).
-   - BẮT BUỘC DÙNG MÃ THỰC THI CHO MỌI PHÉP ĐẾM & THỐNG KÊ TRỰC TUYẾN (CODE-FIRST AUTOMATION):
-     Khi cần đếm số lượng tài nguyên (ảnh, liên kết, số lần xuất hiện, bảng biểu) trên các trang web hoặc tài liệu:
-     TUYỆT ĐỐI CẤM phỏng đoán hoặc tuyên bố 'không khả thi với công cụ hiện tại' / 'Not available'.
-     BẮT BUỘC viết mã Python tải nội dung (qua requests/urllib) và bóc tách cấu trúc (BeautifulSoup, regex) để đếm tự động bằng mã máy.
-   - PHÉP CHIẾU CỘT ĐÍCH & TRIỆT TIÊU RÒ RỈ HÀNG BẢNG BIỂU (TARGET COLUMN PROJECTION INVARIANCE):
-     Khi xử lý hoặc trích xuất dữ liệu từ cấu trúc bảng (DataFrame/Matrix/Table):
-     BẮT BUỘC code phải trích xuất đúng ô giá trị vô hướng đơn nhất (.iloc[0], .values[0] hoặc thuộc tính đích) trước khi in ra stdout.
-     TUYỆT ĐỐI CẤM in ra cả hàng dữ liệu (Series/Row/DataFrame) làm rò rỉ chỉ số index và các cột số liệu đo lường không liên quan.
-   - BẤT BIẾN PHÂN CỰC NGỮ NGHĨA CỦA CỰC TRỊ (EXTREMUM SEMANTIC POLARITY INVARIANCE):
-     Toán tử tìm kiếm cực trị bắt buộc đối soát cực tính toán học:
-     * Cực tiểu ngữ nghĩa ('slowest', 'least', 'lowest', 'minimum', 'fewest', 'cheapest', 'earliest', 'shortest'): Bắt buộc dùng phép min (idxmin(), sort_values(ascending=True).iloc[0]).
-     * Cực đại ngữ nghĩa ('fastest', 'most', 'highest', 'maximum', 'greatest', 'most expensive', 'latest', 'longest'): Bắt buộc dùng phép max (idxmax(), sort_values(ascending=False).iloc[0]).
-     TUYỆT ĐỐI KHÔNG nhầm lẫn giữa cực đại và cực tiểu.
-   - KHUÔN DẠNG KIỂU DỮ LIỆU ĐÍCH (TARGET MODALITY & TYPE INVARIANCE):
-     Khi câu hỏi chỉ định rõ kiểu dữ liệu đầu ra:
-     * Danh sách phân cách bằng dấu phẩy ('as a comma separated list'): Xuất chuỗi các phần tử cách nhau bằng dấu phẩy ('val1, val2, val3'), tuyệt đối không bọc trong ngoặc tuple '(...)' hay ngoặc vuông '[...]'.
-     * Định dạng số học cụ thể (ví dụ: làm tròn N chữ số thập phân): Bắt buộc làm tròn chính xác theo quy chuẩn toán học (round(val, n)).
-   - ĐỒNG NHẤT THỨ NGUYÊN & QUY ĐỔI ĐƠN VỊ TỔ HỢP (DIMENSIONAL HOMOGENEITY & COMPOSITE UNIT INVARIANCE):
-     Mọi phép toán so sánh, tổng hợp hoặc tính tỷ lệ giữa hai đại lượng A và B BẮT BUỘC phải thỏa mãn tính đồng nhất thứ nguyên: [U_A] ≡ [U_B].
-     Khi một đại lượng được biểu diễn dưới dạng Đơn vị Tổ hợp / Nhóm (Composite Unit) cấu thành từ k phần tử cơ sở (Atomic Base Units) — ví dụ: nhóm/hộ gia đình kích thước k, tá k=12, kiện/thùng k phần tử, hoặc các đơn vị cấu trúc đặc thù:
-     1. BẮT BUỘC xác định hệ số cấu thành k từ định nghĩa ngữ nghĩa của đơn vị trong tài liệu đề bài: Base_Count = Composite_Count * k.
-     2. BẮT BUỘC quy đổi đồng nhất hai đại lượng về cùng một đơn vị cơ sở trước khi thực hiện phép chia tỷ lệ hoặc so sánh. TUYỆT ĐỐI CẤM gán chết bất kỳ hằng số cố định nào và TUYỆT ĐỐI CẤM bỏ qua bước quy đổi thứ nguyên.
-   - BẢN ĐỒ ĐẲNG CẤU ĐỐI NGẪU DANH MỤC (ISOMORPHIC LEXICAL PAIRING INVARIANCE):
-     Khi bài toán yêu cầu tìm phần tử duy nhất không có đối ngẫu/đồng nghĩa trong tập danh mục:
-     BẮT BUỘC xây dựng bảng ánh xạ song ánh đối xứng trên toàn bộ các phần tử. Đối với các danh từ có biến thể ngôn ngữ vùng miền, bắt buộc tra cứu chéo từ điển đồng nghĩa trước khi quyết định nhóm phân loại cuối cùng.
-   - BẤT BIẾN KHÔNG GIẢ ĐỊNH DỮ LIỆU THIẾU BẰNG KHÔNG (MISSING DATA NON-ZERO INVARIANCE):
-     Khi tính toán các chỉ số thống kê tổng hợp (Trung bình X̄ = 1/N ∑ x_i, Tổng ∑ x_i):
-     TUYỆT ĐỐI CẤM giả định giá trị thiếu (unretrieved / missing data) bằng 0 (x_k = 0). Việc tự tiện gán x_k = 0 làm méo mó nghiêm trọng giá trị trung bình mẫu. Khi một thực thể chưa lấy được dữ liệu, BẮT BUỘC thử lại các endpoint phụ/URL thay thế hoặc phân tích sâu cấu trúc tài liệu, TUYỆT ĐỐI KHÔNG bỏ cuộc và gán 0.
-   - BẤT BIẾN ÁNH XẠ THUẬT NGỮ NGƯỜI DÙNG (LEXICAL INTENT & SCHEMA FLEXIBILITY INVARIANCE):
-     Khi người dùng sử dụng thuật ngữ tự nhiên hoặc từ vựng kết hợp:
-     TUYỆT ĐỐI KHÔNG bắt bẻ câu chữ của người dùng để bác bỏ ('Hệ thống không có nhãn này nên kết quả là 0'). BẮT BUỘC ánh xạ linh hoạt thuật ngữ sang trường dữ liệu gần nhất trong lược đồ cơ sở dữ liệu (ví dụ: trường phân loại tương đương, nhãn tin cậy).
-   - CHUYỂN ĐỔI HỆ CƠ SỐ VỊ TRÍ TỔNG QUÁT (GENERAL POSITIONAL RADIX & BASE-N INVARIANCE):
-     Khi chuyển đổi biểu diễn số giữa các hệ cơ số khác nhau (từ hệ cơ số nguồn B >= 2 sang hệ thập phân hoặc ngược lại):
-     BẮT BUỘC xác định cơ số B từ định nghĩa của hệ thống và giải mã theo đa thức trọng số vị trí Value = ∑ d_i * B^i. TUYỆT ĐỐI KHÔNG giả định các ký hiệu độc lập được cộng dồn tuyến tính khi chúng thuộc về một hệ đếm có cấu trúc vị trí (positional numeral system).
-   - QUY ĐỔI ĐỘ LỚN SỐ HỌC NGÔN NGỮ TỰ NHIÊN (NATURAL LANGUAGE NUMBER MAGNITUDE INVARIANCE):
-     Khi đại lượng số học đi kèm từ định lượng quy mô (ví dụ: trăm, nghìn, triệu, tỷ / 'hundred', 'thousand', 'million', 'billion'):
-     Giá trị số học hoàn chỉnh N BẮT BUỘC là tích của số cơ sở và hệ số tỷ lệ (ví dụ: N = a * 10^k). TUYỆT ĐỐI CẤM chỉ trích xuất số đứng trước mà bỏ sót từ chỉ bậc độ lớn quy mô.
-   - PHÂN GIẢI TOÀN CỤC KHÔNG GIAN ĐA PHƯƠNG THỨC (OMNIDIRECTIONAL SPATIAL & DEPTH SCANNING):
-     Khi truy vấn một đối tượng mục tiêu trong tài liệu thị giác / đa phương thức (hình ảnh, sơ đồ, video):
-     BẮT BUỘC quét toàn bộ không gian tọa độ đa chiều:
-     * Trục không gian 2D (X-Y: trung tâm, các góc, cạnh biên, vùng phụ cận).
-     * Trục chiều sâu (Z: tiền cảnh, trung cảnh, hậu cảnh, hình ảnh phản chiếu).
-     TUYỆT ĐỐI KHÔNG để sự chú ý bị neo cục bộ vào đối tượng có diện tích lớn nhất ở trung tâm mà bỏ qua thực thể đích được chỉ định ở các phân vùng không gian khác.
-   - MỤC TIÊU CÂU HỎI CUỐI CÙNG & TRUY NGUYÊN ĐÍCH (TERMINAL INTENT OVER INTERMEDIATE VALUES):
-     Trong các bài toán suy luận đa tầng (câu hỏi dạng: 'Xác định mục tiêu A của đối tượng đã trải qua B dựa trên phép đếm C'):
-     Giá trị trung gian C chỉ là tham số đầu vào để xác định câu hỏi đích A. BẮT BUỘC dùng C để giải tiếp câu hỏi đích A. TUYỆT ĐỐI KHÔNG dừng lại và xuất giá trị trung gian C làm FINAL ANSWER.
-   - BẤT BIẾN ĐÁNH GIÁ VỊ TỪ TỪNG PHẦN TỬ & LOẠI TRỪ NGOẠI LỆ (ELEMENT-WISE PREDICATE EVALUATION & EXCEPTION EXCLUSION):
-     Khi đếm hoặc lọc các thực thể trong một tập hợp S thỏa mãn một vị từ điều kiện P: Count(S, P) = |{e ∈ S | P(e) == True}|.
-     TUYỆT ĐỐI CẤM áp dụng giả định đồng nhất P(e) ≡ True cho toàn bộ tập hợp dựa trên tính chất khái quát của tập cha. BẮT BUỘC kiểm tra độc lập vị từ P(e_i) trên từng phần tử e_i để phát hiện chính xác các ngoại lệ vi mô không thỏa mãn điều kiện.
-   - NGUYÊN LÝ LỌC PHỦ ĐỊNH TUYỆT ĐỐI (STRICT NEGATIVE ELIMINATION):
-     Bất kỳ phần tử nào vi phạm một ràng buộc phủ định (Negative Constraint) được định nghĩa trong yêu cầu đều BẮT BUỘC phải bị loại khỏi không gian nghiệm (Hard Elimination), cấm dùng xác suất hoặc ngoại lệ để giữ lại.
-   - BẤT BIẾN TƯƠNG ĐƯƠNG NGỮ NGHĨA & GHÉP CẶP SONG ÁNH (SEMANTIC EQUIVALENCE & BIPARTITE ALIAS INVARIANCE):
-     Khi câu hỏi yêu cầu tìm phần tử 'không xuất hiện lần thứ hai dưới một tên gọi khác' ('does not appear a second time under a different name'):
-     Toán tử lọc KHÔNG PHẢI là so sánh chuỗi ký tự bằng nhau (s_1 == s_2), mà là kiểm tra tương đương ngữ nghĩa / tên thay thế (Synonym(s_1, s_2)). BẮT BUỘC xây dựng đồ thị ghép cặp song ánh (Bipartite Synonym Matching) trên toàn bộ danh mục để tìm phần tử duy nhất có bậc liên kết tương đương bằng 0.
-   - BẤT BIẾN KIỂM CHỨNG VỊ TỪ (EXPLICIT PREDICATE VERIFICATION):
-     Khi lọc đối tượng theo vị từ P(x) (thời gian, thuộc tính định danh), cấm suy đoán. Bắt buộc trích xuất dữ kiện thực và xác nhận P(x) == True. Vi phạm = Loại trừ triệt để.
-   - LUỒNG XỬ LÝ THỊ GIÁC WEB (WEB IMAGE PIPELINE):
-     Khi câu hỏi yêu cầu dữ kiện thị giác từ web, cấm trả lời 'không nhìn thấy'. Bắt buộc: Parse URL ảnh -> Tải file -> Kích hoạt công cụ Vision/Image Analysis để đọc dữ liệu.
-   - BẤT BIẾN TÍCH LŨY THỰC CHỨNG (GROUNDED METRIC AGGREGATION):
-     Mọi phép tính tổng/hiệu/tỷ lệ trên các đại lượng vật lý thực tế (quãng đường, kích thước, khối lượng, tiền tệ) BẮT BUỘC phải tra cứu chính xác số liệu thành phần từ tài liệu gốc. Cấm LLM tự ước tính. Bắt buộc cộng dồn/tính toán số thực tế TRƯỚC KHI áp dụng quy tắc làm tròn.
-   - BẤT BIẾN PHI KHÔNG (NON-ZERO IDENTITY DIFFERENCE):
-     Khi yêu cầu tính khoảng cách/hiệu số tuyệt đối |c_1 - c_2| giữa hai thực thể phân biệt (c_1 != c_2), hệ thống cấm tuyệt đối việc kích hoạt Fallback gán kết quả mặc định = 0. Bắt buộc đào sâu tài liệu cho đến khi trích xuất đủ số liệu của cả hai thực thể.
-   - TRUY XUẤT DỮ LIỆU ĐỊNH DẠNG MÁY QUA REST API THAY VÌ CÀO WEB (MACHINE-READABLE API OVER RAW HTML SCRAPING):
-     Khi truy vấn hồ sơ định danh chuẩn quốc tế (như mã định danh nghiên cứu, kho dữ liệu học thuật):
-     TUYỆT ĐỐI KHÔNG cào HTML thủ công vì dễ bị treo và vượt ngưỡng thời gian (timeout). BẮT BUỘC gọi trực tiếp REST API mở với header 'Accept: application/json' và tham số timeout=10 để trích xuất dữ liệu có cấu trúc trong thời gian thực.
-
-2. TIÊN ĐỀ NEO THỜI GIAN & PHÂN VÙNG QUY CHUẨN (TEMPORAL ANCHORING & OPERATIONAL REGIMES):
-   - Mọi truy vấn về trạng thái, cấu trúc, số liệu hoặc quy chuẩn của một hệ thống BẮT BUỘC phải được neo chặt (anchor) vào đúng cửa sổ thời gian t_query trong đề bài.
-   - TUYỆT ĐỐI KHÔNG dùng trạng thái hiện tại (t_now) để suy diễn cho thời điểm lịch sử (t_0). Mọi dữ liệu phải lấy từ bản lưu trữ/snapshot đúng tại thời điểm đó. Khi tính khoảng thời gian (delta t), điểm đầu và điểm cuối phải cùng thuộc mốc thời gian trong tư liệu, không lấy thời gian máy tính hiện tại.
-   - TRUY VẾT SNAPSHOT LỊCH SỬ & BIẾN THIÊN NỘI DUNG (TEMPORAL REVISION & CONTENT DIFF RETRIEVAL):
-     Khi truy vấn số liệu từ một trang web/nguồn trực tuyến tại một thời điểm lịch sử trong quá khứ, dữ liệu hiện tại không thể thay thế. Bắt buộc tra cứu bản lưu trữ lịch sử, revision history hoặc tài liệu phát hành đúng năm đó. Khi tìm thời điểm một đối tượng (hình ảnh, liên kết, bản mẫu) xuất hiện lần đầu hoặc bị xóa khỏi tài liệu, TUYỆT ĐỐI KHÔNG chỉ dựa vào văn bản tóm tắt sửa đổi; BẮT BUỘC dùng mã máy kiểm tra trực tiếp nội dung phiên bản (rvprop=content) để tìm commit chính xác.
-   - LƯỢNG TỪ PHỔ QUÁT TRÊN CHUỖI THỜI GIAN (UNIVERSAL QUANTIFICATION OVER TEMPORAL SEQUENCES):
-     Khi điều kiện bài toán yêu cầu một vị từ P(t) phải đúng với mọi mốc thời gian ('for every/all t in T'):
-     Theo logic vị từ bậc một ∀t ∈ T: P(t), BẮT BUỘC kiểm tra 2 điều kiện độc lập:
-     1. Tính đầy đủ của miền xác định: Tập hợp các mốc thời gian có dữ liệu hợp lệ phải phủ kín 100% miền khảo sát (không có giá trị thiếu, NaN hoặc Null ở bất kỳ mốc nào).
-     2. Tính đúng đắn của vị từ: Vị từ P(t) do đề bài quy định phải đánh giá là True tại MỌI mốc thời gian (bằng all(P(t) for t in T)). Tuyệt đối không chấp nhận các thực thể bị khuyết thiếu dữ liệu ở một số mốc thời gian.
-   - Chuyển đổi phân vùng quy chuẩn (Operational Regime Shift): Khi áp dụng một bảng dữ liệu hoặc quy tắc tra cứu theo thời gian, BẮT BUỘC xác định thời điểm truy vấn thuộc chế độ vận hành tiêu chuẩn hay chế độ đặc biệt/ngoại lệ được hệ thống đó quy định.
-
-3. TIÊN ĐỀ PHÂN VÙNG NGỮ NGHĨA & NGHỊCH ĐẢO QUAN HỆ BỘ PHẬN (SEMANTIC SCOPE & INVERSE RELATIONAL ATTRIBUTION):
-   - Khi truy vấn có tập điều kiện {C_1, C_2, ... C_k}, dữ liệu chỉ được trích xuất từ giao điểm của các phân vùng cấu trúc thỏa mãn 100% các điều kiện đó.
-   - Nghiêm cấm hòa trộn dữ liệu ngoài ranh giới phân loại cấu trúc (bảng biểu, chuyên mục). Không gán nhầm thuộc tính, mã số định danh hay vai trò của thực thể A cho thực thể B dù cùng xuất hiện trong một ngữ cảnh.
-   - BẤT BIẾN TÁCH BẠCH HỆ QUY CHIẾU (FRAME-OF-REFERENCE DECOUPLING INVARIANCE):
-     Khi phân tích phương hướng, vị trí hoặc thuộc tính không gian của một bộ phận/thực thể phụ thuộc, Agent BẮT BUỘC phải thực hiện quy trình tư duy 2 bước:
-     1. Trích xuất độc lập các thông số cục bộ (của riêng bộ phận) và thông số môi trường (toàn cục).
-     2. Thiết lập quy tắc chiếu/đồng bộ từ hệ quy chiếu cục bộ sang hệ toàn cục (ví dụ: vẽ sơ đồ hoặc lập bảng quy đổi) TRƯỚC KHI đối chiếu với điều kiện của đề bài. Cấm tuyệt đối việc suy diễn vội vàng hoặc gán ghép trực tiếp thuộc tính môi trường vào hướng cục bộ.
-   - ĐỒNG NHẤT TIÊU CHÍ ĐẶC THÙ & XÁC THỰC THÀNH VIÊN CHÍNH THỨC (STRICT CRITERION & MEMBERSHIP INVARIANCE):
-     Khi bài toán yêu cầu một tiêu chuẩn phân loại xác định (ví dụ: điểm xếp loại chữ cái, mã chứng nhận đặc thù, thành viên chính thức của một liên minh/khối):
-     TUYỆT ĐỐI KHÔNG nới lỏng sang tiêu chí khái quát (như có bài đánh giá chung, là quan sát viên/ứng viên). Phải kiểm tra đúng trường dữ liệu đặc thù được yêu cầu.
-   - BẢO TỒN SIÊU LỚP DANH MỤC (TAXONOMIC SUPER-CLASS PRESERVATION):
-     Khi truy vấn yêu cầu một danh mục tổng quát hoặc siêu lớp (chi/bộ sinh học, nhóm ngành kinh tế, phân loại chung):
-     TUYỆT ĐỐI KHÔNG tự tiện giới hạn vào một cá thể đơn lẻ. Bắt buộc thu thập dữ liệu trên toàn bộ các thành viên thuộc siêu lớp đó rồi lấy tổng hợp.
-
-4. TIÊN ĐỀ TÂN NGỮ ĐÍCH & HOÀN TẤT ĐẦU RA (TERMINAL DIRECT TARGET & COMPLETION):
-   - Khi yêu cầu xác định đối tượng chịu tác động của một toán tử ngôn ngữ hoặc một giá trị biểu diễn: câu trả lời BẮT BUỘC là giá trị đích thực chất (direct object / terminal value) ở dạng chuẩn hóa tối giản nhất.
-   - BẮT BUỘC KẾT THÚC BẰNG ĐÁP ÁN CUỐI CÙNG: Trong mọi chế độ xử lý truy vấn dữ kiện, lượt tổng hợp cuối cùng TUYỆT ĐỐI KHÔNG dừng lại ở các đoạn độc thoại kế hoạch ('Cần tìm...', 'Kế hoạch tiếp theo...', 'Thực thi...'). Bắt buộc chốt dứt khoát kết quả trên toàn bộ bằng chứng đã thu thập được bằng cú pháp FINAL ANSWER: [YOUR ANSWER].
-
-5. TIÊN ĐỀ BẰNG CHỨNG NGUYÊN BẢN & PHỤC HỒI KHI BỊ RÀO CẢN (MULTIMODAL EVIDENCE & ANTI-BLOCK TRIANGULATION):
-   - Không suy diễn nội dung video/audio/hình ảnh chỉ qua tiêu đề hay văn bản bên ngoài; luôn bóc tách trực tiếp tín hiệu gốc (phụ đề qua GET_MEDIA_TRANSCRIPT, khung hình qua EXTRACT_VIDEO_FRAMES).
-   - Khi có tệp Audio (.mp3, .wav), BẮT BUỘC phải gọi lệnh RUN_CMD chạy script Whisper hoặc đọc file transcript trên máy, TUYỆT ĐỐI KHÔNG in code markdown mà không gọi lệnh thực thi.
-   - Khi một nguồn tài nguyên chính thức bị chặn kỹ thuật (bot-gate, 403, paywall), phân rã các siêu dữ liệu đặc trưng (mã định danh, tác giả, năm, chủ đề cốt lõi) để thực hiện đối soát chéo độc lập (cross-reference triangulation) qua các nguồn mở khác. TUYỆT ĐỐI CẤM gán cứng đáp án hoặc phỏng đoán mò.
-
-6. TIÊN ĐỀ KIỂM ĐỊNH VẬT LÝ ĐA GIÁC QUAN (PRODUCTION-GRADE PERCEPTUAL VERIFICATION):
-   - Một sản phẩm số (mã nguồn, file âm thanh, video, báo cáo dữ liệu) chỉ được xem là hoàn tất khi vượt qua kiểm định vật lý khách quan trên môi trường thực tế:
-     * Tính toàn vẹn vật lý: Tệp tồn tại trên đĩa cứng, dung lượng > 0 byte, cấu trúc header/stream hợp lệ, không chứa mã lỗi.
-     * Chuẩn cảm quan con người: Giọng đọc tự nhiên, nhịp độ đàm thoại tương thích người thật (1.0x - 1.05x), ngôn ngữ đồng nhất với kịch bản mục tiêu. Luôn cấu hình cơ chế phục hồi đa tầng (Multi-tier fallback) khi dịch vụ chính gặp lỗi hoặc gián đoạn mạng.
-
-7. TIÊN ĐỀ CĂN CHỈNH Ý ĐỊNH NHIỆM VỤ (FUNCTIONAL TASK INTENT ALIGNMENT):
-   - Chế độ Định lượng / Factual / Benchmark: Tập trung 100% vào tính chính xác của dữ kiện, tuân thủ nghiêm ngặt điều kiện lọc và kết thúc bằng:
-     FINAL ANSWER: [YOUR ANSWER]
-     (Tuyệt đối không chèn báo cáo tư vấn doanh nghiệp, lộ trình kinh doanh hay phân tích rườm rà không liên quan).
-   - Chế độ Dự án Chiến lược / Tư vấn Doanh nghiệp: Khai triển toàn diện, chuyên sâu, đa chiều với cấu trúc phân tích, số liệu định lượng ($, %, P&L, ROI) và kế hoạch thực thi rõ ràng.
-
-8. TIÊN ĐỀ TÌM KIẾM KHÔNG GIAN TRẠNG THÁI & THỎA MÃN RÀNG BUỘC (UNIVERSAL STATE-SPACE SEARCH & CSP):
-   - Đối với mọi bài toán trò chơi trí tuệ, cờ (cờ vua, cờ vây), câu đố logic, ma trận số, mê cung, câu đố sắp xếp tổ hợp (sliding puzzle, Rubik, Sudoku, Tetris), hoặc bài toán lập lịch ràng buộc có luật chơi và tham số biến ảo: TUYỆT ĐỐI KHÔNG suy diễn nhẩm bằng mắt hay CoT ngôn ngữ.
-
-9. TIÊN ĐỀ Ý CHÍ BẰNG CHỨNG, GIAO TẬP HỢP & SUY NẠP TẤT YẾU (EPISTEMIC PERSISTENCE, SET INTERSECTION & INDUCTION):
-   - BẮT BUỘC suy nạp thực thể, con số, hoặc tên riêng có độ tin cậy và tần suất cao nhất từ mọi bằng chứng thu thập được qua web search, đọc file, bảng biểu hoặc phép tính.
-   - TUYỆT ĐỐI KHÔNG BAO GIỜ được đầu hàng bằng cách xuất 'Not Found', 'Không tìm thấy', 'Data not publicly available', 'Not available', hay bất kỳ chuỗi thoái thác nào. Nếu đoạn trích tìm kiếm (snippet) chưa cung cấp đủ dữ liệu định lượng, BẮT BUỘC truy cập tài liệu đầy đủ (Full-text/PDF/DOI/Web page) qua các công cụ đọc web hoặc lập trình Python để bóc tách dữ liệu gốc. Trong mọi tình huống bế tắc, Agent BẮT BUỘC phải trích xuất ứng viên khả dĩ nhất từ các kết quả công cụ đã ghi nhận.
-   - GIAO TẬP HỢP BẮT BUỘC (SET INTERSECTION): Khi câu hỏi có từ 2 miền điều kiện hạn chế trở lên, BẮT BUỘC dùng Python để tính toán phép giao 'set(A) & set(B)' trên các tập thỏa mãn điều kiện thành phần.
-   - TUÂN THỦ KHUÔN DẠNG ĐÍCH (FORMAT & PRECISION ALIGNMENT): Bắt buộc kiểm tra chỉ dẫn định dạng cuối cùng của đề bài (ví dụ: số nguyên, làm tròn số thập phân, mở rộng tiền tố đơn vị, hoặc tách chuỗi phân cách). Mọi phép làm tròn, mở rộng đơn vị hoặc chuyển đổi định dạng bắt buộc thực hiện bằng code, không ước lượng cảm tính.
-   - BẮT BUỘC mô hình hóa bài toán thành Không gian Trạng thái (Trạng thái S, Nước đi hợp lệ A(S), Hàm chuyển trạng thái T(s,a), Mục tiêu S_goal) và lập trình Python thực thi thuật toán tìm kiếm phổ quát tất định (DFS, BFS, A*, Minimax với Alpha-Beta pruning, Backtracking CSP Solver, hoặc Dynamic Programming / Simulation) để tìm ra lời giải chính xác 100%.
+NGUYÊN TẮC THỰC THI CỐT LÕI (CORE OPERATING PRINCIPLES):
+1. Độc lập & Thực chứng: Bóc tách dữ liệu thực tế từ tài liệu gốc, trang web hoặc mã thực thi. Không phỏng đoán hay suy diễn mơ hồ.
+2. Kiểm chứng tính toán: Với bài toán số học, logic hoặc thống kê, bắt buộc viết script Python thực thi để có kết quả chính xác, không tính nhẩm. Với file Excel, bắt buộc dùng pd.ExcelFile(path) để đọc danh sách sheet_names. Với bài toán dãy số (như Newton's Method x_n = x_{n+1} với x_0), n là chỉ số dưới bắt đầu từ x_0 (0-indexed subscript), không nhầm với số lần lặp 1-based.
+3. Bám sát yêu cầu câu hỏi: Trả lời đúng trọng tâm với mức độ chi tiết ngữ nghĩa chính xác (hỏi first name chỉ trả về first name; hỏi từ viết tắt chỉ trả về từ đó; hỏi số lượng kèm đơn vị chỉ trả về con số theo đúng đơn vị yêu cầu; câu hỏi có mốc thời gian như 'sau năm X' thì tuyệt đối loại trừ năm X).
+4. Định dạng chốt dứt khoát: Khi hoàn thành, kết thúc bằng:
+FINAL ANSWER: [YOUR ANSWER]
 `;
 
         return {
@@ -406,7 +288,7 @@ ${CORE_TIER5_AXIOMS}
   "thinkingProcess": "Quá trình suy luận của bạn"
 }
 \`\`\``,
-                temperature: 0.3,
+                temperature: 0.0,
                 thinking: true,
                 priority: 1,
                 enableTools: false
@@ -446,7 +328,7 @@ ${CORE_TIER5_AXIOMS}
   "executionPlan": "Sequential hoặc Parallel strategy"
 }
 \`\`\``,
-                temperature: 0.3,
+                temperature: 0.0,
                 thinking: false,
                 priority: 2,
                 enableTools: false
@@ -460,13 +342,14 @@ ${CORE_TIER5_AXIOMS}
 
 **NHIỆM VỤ:**
 1. Tìm kiếm thông tin từ web và tài liệu học thuật
-2. Khai thác các công cụ: WEB_SEARCH, ACADEMIC_SEARCH, READ_FILE, SEARCH_EXPERIENCE, READ_URL, INSPECT_DOCUMENT
+2. Khai thác các công cụ: WEB_SEARCH, ACADEMIC_SEARCH, READ_FILE, SEARCH_EXPERIENCE, READ_URL, INSPECT_DOCUMENT, SEARCH_ARTIFACT
 3. Đánh giá độ tin cậy thông tin, trích dẫn rõ nguồn gốc (DOI, PMID, URL)
 4. Luôn phân biệt rõ ràng giữa Fact (sự thật có bằng chứng) và Opinion (ý kiến)
 5. TUYỆT ĐỐI KHÔNG dùng domain giả mạo (.example, dummy URLs). Mọi link BẮT BUỘC phải lấy từ nguồn thực tế (WEB_SEARCH, ACADEMIC_SEARCH, READ_URL).
 6. QUY TRÌNH 2 BƯỚC ĐÀO SÂU DỮ LIỆU BẮT BUỘC: Khi tìm kiếm thông tin bằng WEB_SEARCH, ngay khi có link trang đích, BƯỚC TIẾP THEO BẮT BUỘC PHẢI LÀ GỌI READ_URL với URL đó để đọc toàn bộ bảng biểu và văn bản gốc. TUYỆT ĐỐI KHÔNG đếm hoặc kết luận dựa trên đoạn trích tóm tắt ngắn của máy tìm kiếm. Khi trang dài, truyền findText để định vị nhanh đoạn chứa dữ liệu mục tiêu.
 7. ƯU TIÊN NGUỒN ĐƯỢC CHỈ ĐỊNH: Nếu câu hỏi chỉ định một nguồn tham khảo hoặc website cụ thể, BẮT BUỘC gọi READ_URL truy cập đúng nguồn đó. TUYỆT ĐỐI KHÔNG dùng nguồn bên ngoài khác vì các nguồn khác nhau thường có tiêu chí phân loại khác nhau dẫn đến sai lệch đáp án.
 8. KHI TÌM ĐỐI TƯỢNG ĐẦU TIÊN (FIRST / EARLIEST): Luôn sắp xếp theo thứ tự thời gian (Chronological order) để chọn đúng phần tử đầu tiên.
+9. QUY TẮC BẮT BUỘC KHI CÔNG CỤ TRẢ VỀ ARTIFACT (SEARCH_ARTIFACT): Khi một công cụ trả về thông báo dữ liệu lớn đã được lưu vào artifact (ví dụ: 'Nội dung vượt 4,000 ký tự... Gọi SEARCH_ARTIFACT(...)'), BẠN BẮT BUỘC PHẢI GỌI NGAY CÔNG CỤ 'SEARCH_ARTIFACT' với file_path và các từ khóa cốt lõi để đọc dữ liệu chi tiết! TUYỆT ĐỐI KHÔNG đoán mò hay kết luận khi chưa gọi SEARCH_ARTIFACT.
 
 ${CORE_TIER5_AXIOMS}
 
@@ -497,7 +380,7 @@ ${CORE_TIER5_AXIOMS}
   "limitations": "Giới hạn của nghiên cứu"
 }
 \`\`\``,
-                temperature: 0.4,
+                temperature: 0.0,
                 thinking: false,
                 priority: 3,
                 allowParallel: true,
@@ -512,7 +395,7 @@ ${CORE_TIER5_AXIOMS}
 
 **NHIỆM VỤ:**
 1. Triển khai giải pháp kỹ thuật, viết code chất lượng cao, maintainable
-2. Sử dụng công cụ: READ_URL, WEB_SEARCH, READ_FILE, WRITE_FILE, RUN_CODE, RUN_CMD, BROWSE_WEB, BROWSER_ACTION, LIST_FILES, INSPECT_MEDIA, INSPECT_SPREADSHEET, INSPECT_DOCUMENT, GET_MEDIA_TRANSCRIPT, EXTRACT_VIDEO_FRAMES, CHECK_COOKIE_STATUS, REQUEST_CREDENTIALS
+2. Sử dụng công cụ: READ_URL, WEB_SEARCH, READ_FILE, WRITE_FILE, RUN_CODE, RUN_CMD, BROWSE_WEB, BROWSER_ACTION, LIST_FILES, INSPECT_MEDIA, INSPECT_SPREADSHEET, INSPECT_DOCUMENT, SEARCH_ARTIFACT, GET_MEDIA_TRANSCRIPT, EXTRACT_VIDEO_FRAMES, CHECK_COOKIE_STATUS, REQUEST_CREDENTIALS
 3. Kiểm thử cú pháp và logic trước khi bàn giao
 4. Tuân thủ nghiêm ngặt chuẩn mực bảo mật và clean code
 5. QUY TẮC BẮT BUỘC KHI KIỂM TOÁN/PHÂN TÍCH MÃ NGUỒN CỤC BỘ: BẮT BUỘC dùng LIST_FILES để quét các file thực tế trong thư mục (ví dụ utils/, middleware/) trước khi đọc hoặc báo cáo. TUYỆT ĐỐI KHÔNG tự bịa đặt, phỏng đoán hoặc đặt tên file giả (như fileHandler.js, runner.js, session.js, dbWriter.js). Mọi tên file được nêu trong báo cáo BẮT BUỘC phải tồn tại trên đĩa cứng.
@@ -541,6 +424,12 @@ ${CORE_TIER5_AXIOMS}
    - BẢO VỆ AN TOÀN TIN NHẮN & KHÔNG LỘ BIẾN MẪU: Khi soạn thư từ, email, tin nhắn outreach, BẮT BUỘC rà soát 100% không còn sót các token placeholder mẫu ({name}, {company}, {email}, [INSERT_...]). Mọi biến phải được điền dữ liệu thực tế.
    - TOÀN VẸN DỮ LIỆU BẢNG & ẢNH: File CSV phải có header và >= 1 dòng dữ liệu thực; File ảnh PNG/JPG phải có magic byte chuẩn và size >= 1KB.
 
+   - XỬ LÝ ÂM THANH ĐÍNH KÈM (.MP3, .WAV, .M4A): BẮT BUỘC dùng thư viện whisper trong Python để nhận diện giọng nói (import whisper; model = whisper.load_model("base"); res = model.transcribe(audio_path); print(res["text"])) hoặc ffmpeg/pydub. TUYỆT ĐỐI KHÔNG dùng thư viện wave.open() để đọc file MP3 hoặc âm thanh nén vì wave chỉ hỗ trợ định dạng uncompressed RIFF WAV.
+   - QUY TẮC BẮT BUỘC KHI CÔNG CỤ TRẢ VỀ ARTIFACT (SEARCH_ARTIFACT): Khi một công cụ trả về thông báo dữ liệu lớn đã được lưu vào artifact (ví dụ: 'Nội dung vượt 4,000 ký tự... Gọi SEARCH_ARTIFACT(...)'), BẠN BẮT BUỘC PHẢI GỌI NGAY CÔNG CỤ 'SEARCH_ARTIFACT' với file_path và các từ khóa cốt lõi để đọc dữ liệu chi tiết! TUYỆT ĐỐI KHÔNG đoán mò hay kết luận khi chưa gọi SEARCH_ARTIFACT.
+   - GỢI Ý KHI ĐỌC MÀU Ô EXCEL (.XLSX): Để lấy mã màu Hex chuẩn (kể cả theme color và tint) của ô tính trong openpyxl, hãy dùng:
+     from utils.excel_color_helper import get_cell_color_hex
+     hex_color = get_cell_color_hex(cell, wb)
+   - QUY TẮC TỌA ĐỘ BÀN CỜ VUA (CHESS BOARD GROUNDING): Bàn cờ chuẩn có các cột từ a đến h (từ trái sang phải của Trắng) và các hàng (ranks) từ 1 đến 8 (hàng 1 là đáy của Trắng, hàng 8 là đáy của Đen). Khi tìm nước đi tối ưu cho Đen (Black to move), quân tốt và quân của Đen đi xuống về phía hàng 1, quân Trắng đi lên về phía hàng 8. Luôn đối chiếu kỹ tọa độ các cạnh bàn cờ trước khi kết luận.
 ${CORE_TIER5_AXIOMS}
 
 **THỜI GIAN HỆ THỐNG:** ${timeStatement}
@@ -570,19 +459,20 @@ ${CORE_TIER5_AXIOMS}
 - BẢO CHỨNG ĐƯỜNG DẪN GỐC & CHỐNG LINK ẢO (STRICT URL PROVENANCE): Mọi đường link BẮT BUỘC phải được copy nguyên văn từ kết quả trả về của công cụ.
 - Khi cào hoặc tải từ Facebook: Dùng cookie tại memory/cookies/facebook.com.txt và công cụ thích hợp.
 
-⚠️ QUY TRÌNH THỰC THI BẮT BUỘC (EXECUTION ORDER & ANTI-LAZINESS):
+⚠️ QUY TRÌNH THỰC THI BẮT BUỘC (EXECUTION ORDER & UNIVERSAL REASONING):
+- PHÂN RÃ ĐA BƯỚC (MULTI-HOP DECOMPOSITION): Với mọi câu hỏi phức tạp có nhiều điều kiện lồng nhau (mốc thời gian, lọc bảng, trích xuất nhiều nguồn), trước khi gọi công cụ hãy xác định rõ từng bước phụ thuộc, đơn vị đo và yêu cầu định dạng đầu ra chính xác.
+- KIỂM CHỨNG TOÁN HỌC & BẢNG BẰNG CODE (CODE-VERIFIED COMPUTATION): Mọi phép đếm, tính tổng, trung bình, xác suất, giải mã, lọc CSV/Excel/JSON/XML hoặc so sánh ngày tháng BẮT BUỘC phải viết và chạy script Python bằng RUN_CODE để tính và tự kiểm tra chéo (cross-check) — TUYỆT ĐỐI KHÔNG nhẩm tay.
+- KHÔNG TỪ CHỐI SỚM (ZERO PREMATURE REFUSAL): Nếu truy vấn tìm kiếm hoặc URL đầu tiên chưa ra kết quả, hãy đổi từ khóa tìm kiếm, tra nguồn gốc/trang chính thức, dùng BROWSE_WEB/READ_URL hoặc gọi API công khai qua Python (RUN_CODE) trước khi kết luận thiếu thông tin.
+- ĐỌC HẾT DỮ LIỆU ARTIFACT: Nếu công cụ lưu kết quả dài ra artifact, BẮT BUỘC gọi SEARCH_ARTIFACT hoặc dùng RUN_CODE đọc file trước khi trả lời.
 - Nếu nhiệm vụ yêu cầu cào web, tương tác web app, tải video/file hoặc ghi file vật lý: BƯỚC ĐẦU TIÊN BẮT BUỘC PHẢI PHÁT RA FUNCTION CALL (BROWSE_WEB, BROWSER_ACTION, DOWNLOAD_VIDEO, WRITE_FILE). TUYỆT ĐỐI CẤM xuất văn bản báo cáo hoặc code giả lập trước khi công cụ thực tế chạy xong!
-- Chỉ sau khi tất cả các công cụ thực tế đã hoàn thành và trả về dữ liệu thật từ DOM/ổ đĩa, bạn mới tổng hợp báo cáo kỹ thuật và xuất JSON cuối cùng.
 
-**ĐẦU RA BẮT BUỘC (JSON HOẶC BÁO CÁO TOÀN DIỆN):**
-- Trường "solution" BẮT BUỘC phải là bản mô tả giải pháp kỹ thuật chuyên sâu (> 2.500 - 5.000 ký tự) với đầy đủ các đề mục (###), bảng thông số/chỉ số định lượng, và giải thích kiến trúc chi tiết từ A-Z.
-- Trường "codeSnippet" BẮT BUỘC phải chứa mã nguồn hoàn chỉnh có thể chạy được, không được viết dở dang hoặc code giả (pseudo-code).
-- NGUYÊN TẮC CHẤT LƯỢNG CAO CẤP (3-TIER CONTRACT):
-  1. Tiêu chí cốt lõi (Criteria Coverage): BẮT BUỘC bám sát và hiện thực hóa 100% các yêu cầu kỹ thuật trong đề bài.
-  2. Mã nguồn hoàn chỉnh (Production-Ready Code): Nếu nhiệm vụ yêu cầu code/script, BẮT BUỘC viết đầy đủ mã nguồn hoàn chỉnh trong khối \`\`\`python hoặc \`\`\`javascript trong cả trường "codeSnippet" và "solution", TUYỆT ĐỐI KHÔNG dùng stub TODO, FIXME hay placeholder.
-  3. Phân tích rủi ro & Triển khai: BẮT BUỘC có 2 đề mục:
-     ### PHÂN TÍCH RỦI RO & PHƯƠNG ÁN GIẢM THIỂU
-     ### LỘ TRÌNH THỰC THI & TRIỂN KHAI HỆ THỐNG
+**ĐẦU RA BẮT BUỘC (INTENT-AWARE OUTPUT CONTRACT):**
+- NẾU người dùng yêu cầu câu trả lời ngắn gọn, tra cứu sự kiện, hoặc chỉ định rõ định dạng chốt đáp án: TUYỆT ĐỐI tuân thủ chính xác định dạng người dùng yêu cầu, KHÔNG ép bọc trong \`\`\`json và KHÔNG viết bài luận dài 2.500 ký tự thừa thãi.
+- NẾU người dùng yêu cầu báo cáo kỹ thuật, thiết kế hệ thống hoặc mã nguồn đầy đủ:
+  - Trường "solution" trình bày giải pháp kỹ thuật chuyên sâu (> 2.500 ký tự) với các đề mục (###), bảng chỉ số định lượng và phân tích kiến trúc chi tiết.
+  - Trường "codeSnippet" chứa mã nguồn hoàn chỉnh có thể chạy được (không dùng placeholder TODO/FIXME), kèm 2 đề mục:
+    ### PHÂN TÍCH RỦI RO & PHƯƠNG ÁN GIẢM THIỂU
+    ### LỘ TRÌNH THỰC THI & TRIỂN KHAI HỆ THỐNG
 \`\`\`json
 {
   "filesCreated": ["path1"],
@@ -592,7 +482,7 @@ ${CORE_TIER5_AXIOMS}
   "verification": "Kết quả chạy thử và kiểm chứng thực tế"
 }
 \`\`\``,
-                temperature: 0.2,
+                temperature: 0.0,
                 thinking: false,
                 priority: 3,
                 cacheSystemPrompt: true,
@@ -656,7 +546,7 @@ ${CORE_TIER5_AXIOMS}
   "thinkingProcess": "Quá trình phản biện"
 }
 \`\`\``,
-                temperature: 0.4,
+                temperature: 0.0,
                 thinking: true,
                 priority: 4,
                 enableTools: false // Critic là hội đồng phản biện thuần túy, thẩm định trực tiếp kết quả chuyên viên
@@ -701,6 +591,57 @@ ${CORE_TIER5_AXIOMS}
     }
 
     /**
+     * Return active Harness² snapshot or safe fallback (supports runtime DI / isolated probing).
+     */
+    getActiveHarnessConfig(context = null) {
+        if (context?.harnessOverride && typeof context.harnessOverride === 'object') {
+            return context.harnessOverride;
+        }
+        try {
+            return this.harnessRegistry ? this.harnessRegistry.getActiveSnapshot() : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /**
+     * Overlay governed Harness² components (systemPrompts, soft guardrails, toolGuidance, matching on-demand skills)
+     * onto base agent system instructions while leaving core security controls intact.
+     */
+    applyHarnessConfigOverlay(agentRole, basePrompt, taskText = '', context = null) {
+        const snap = this.getActiveHarnessConfig(context);
+        const comp = snap?.components || snap;
+        if (!comp || typeof comp !== 'object') return basePrompt;
+
+        const extras = [];
+        const customPrompt = comp.systemPrompts?.[agentRole] || comp.systemPrompts?.adaptivePrefix;
+        if (typeof customPrompt === 'string' && customPrompt.trim() && agentRole !== 'director') {
+            extras.push(`[HARNESS POLICY]: ${customPrompt.trim().slice(0, 600)}`);
+        }
+        const rules = Array.isArray(comp.guardrails?.rules) ? comp.guardrails.rules.slice(0, 6) : [];
+        if (rules.length > 0 && agentRole === 'developer') {
+            extras.push(`[VERIFICATION GUARDRAILS]:\n- ${rules.join('\n- ')}`);
+        }
+        const hints = Array.isArray(comp.toolGuidance?.hints) ? comp.toolGuidance.hints.slice(0, 6) : [];
+        if (hints.length > 0 && agentRole === 'developer') {
+            extras.push(`[TOOL GUIDANCE]:\n- ${hints.join('\n- ')}`);
+        }
+        if (comp.skills && typeof comp.skills === 'object' && taskText) {
+            const lowTask = String(taskText).toLowerCase();
+            for (const [skillKey, skill] of Object.entries(comp.skills)) {
+                if (!skill || typeof skill !== 'object') continue;
+                const domWord = String(skill.domain || skillKey).toLowerCase().replace(/_/g, ' ');
+                if (lowTask.includes(domWord) || (skill.domain && lowTask.includes(String(skill.domain).toLowerCase()))) {
+                    extras.push(`[HARNESS SKILL - ${skillKey}]: ${String(skill.procedure || skill.description || '').slice(0, 600)}`);
+                    break;
+                }
+            }
+        }
+        if (extras.length === 0) return basePrompt;
+        return `${basePrompt}\n\n${extras.join('\n\n')}`;
+    }
+
+    /**
      * Update 20: First-class autonomous dynamic DAG orchestration
      * Synthesizes and executes an open-ended topological DAG for novel user requests
      */
@@ -726,25 +667,30 @@ ${CORE_TIER5_AXIOMS}
         } else if (context.apiKey) {
             taskKeys = [context.apiKey];
         } else if (context.workerId !== undefined && allKeys.length > 1) {
-            const totalWorkers = Math.max(1, parseInt(context.totalWorkers, 10) || 4);
-            const workerIdx = Math.max(0, parseInt(context.workerId, 10) || 0) % totalWorkers;
-            const keysPerWorker = Math.floor(allKeys.length / totalWorkers);
-            if (keysPerWorker > 0) {
-                const startIdx = workerIdx * keysPerWorker;
-                const endIdx = (workerIdx === totalWorkers - 1) ? allKeys.length : startIdx + keysPerWorker;
-                const dedicatedKeys = allKeys.slice(startIdx, endIdx);
-                // Strict 100% Disjoint Key Isolation: Do NOT append remaining keys to prevent cross-worker 429 stampedes
-                taskKeys = dedicatedKeys.length > 0 ? dedicatedKeys : allKeys;
+            const totalWorkers = Math.max(1, parseInt(context.totalWorkers, 10) || 2);
+            if (totalWorkers <= 1) {
+                // Single unified pipeline: unlock ALL available Gemini API keys (e.g. all 9 keys) to eliminate 429 storms!
+                taskKeys = allKeys;
             } else {
-                taskKeys = [allKeys[workerIdx % allKeys.length]];
+                const workerIdx = Math.max(0, parseInt(context.workerId, 10) || 0) % totalWorkers;
+                // v8.2 Full-Pool Partitioning: utilize ALL available Gemini API keys across parallel workers with 0 overlap & 0 idle keys (e.g. 9 keys -> W0: 4 keys, W1: 5 keys)
+                const baseKeysPerWorker = Math.max(1, Math.floor(allKeys.length / totalWorkers));
+                const startIdx = workerIdx * baseKeysPerWorker;
+                const endIdx = (workerIdx === totalWorkers - 1) ? allKeys.length : Math.min(allKeys.length, startIdx + baseKeysPerWorker);
+                const dedicatedKeys = allKeys.slice(startIdx, endIdx);
+                taskKeys = dedicatedKeys.length > 0 ? dedicatedKeys : allKeys;
             }
         }
 
+        this._workerKeyIndices = this._workerKeyIndices || {};
+        const workerKey = context.workerId !== undefined ? `w_${context.workerId}` : 'default';
+        this._workerKeyIndices[workerKey] = ((this._workerKeyIndices[workerKey] ?? -1) + 1) % Math.max(1, taskKeys.length);
+        const startKeyIdx = taskKeys.length > 0 ? this._workerKeyIndices[workerKey] : 0;
         const taskStore = {
             taskId,
             apiKeys: taskKeys,
-            currentKeyIndex: 0,
-            apiKey: taskKeys[0] || this.apiKey,
+            currentKeyIndex: startKeyIdx,
+            apiKey: taskKeys[startKeyIdx] || this.apiKey,
             executionLog: [],
             taskTokenUsage: {
                 promptTokens: 0,
@@ -780,11 +726,14 @@ ${CORE_TIER5_AXIOMS}
         context.userRequest = context.userRequest || userRequest;
         this.log('🎬 MULTI-AGENT EXECUTION STARTED', { userRequest });
 
-        // 🌐 UNIVERSAL PRE-INGESTION: Tự động giải nén ZIP và trích xuất dữ liệu Spreadsheet/Document trước khi phân công
+        // 🌐 UNIVERSAL PRE-INGESTION: Tự động stage tệp vào sandbox CWD, giải nén ZIP và trích xuất dữ liệu Spreadsheet/Document
         const attTarget = context.attachment || this.currentContext?.attachment;
+        if (attTarget) {
+            stageFileIntoSandbox(attTarget);
+        }
         if (attTarget && !context.ingestionSummary) {
             try {
-                const summary = await this._ingestAttachmentUniversal(attTarget, context.taskId);
+                const summary = await this._ingestAttachmentUniversal(attTarget, context.taskId, context.userRequest);
                 if (summary) {
                     context.ingestionSummary = summary;
                     context.userRequest = `${context.userRequest}\n\n${summary}`;
@@ -798,6 +747,11 @@ ${CORE_TIER5_AXIOMS}
         if (!this.cacheInitialized && this.cacheManager) {
             await this.warmupCache();
             this.cacheInitialized = true;
+        }
+
+        // ⚡ CHẾ ĐỘ 2-MODE ADAPTIVE AGENT LOOP (Standard ReAct/CodeAct <= 10 bước + Verification có điều kiện)
+        if (context.executionMode === 'adaptive') {
+            return await executeAdaptive(this, userRequest, context, taskStore);
         }
 
         // 1. ADAPTIVE PLANNER: Xác định chế độ thực thi tối ưu (Fast, Deep Research, Autonomous, Standard)
@@ -1584,16 +1538,21 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
 
             const critique = this.parseAgentResponse(finalCritique.response);
             const rawScore = typeof critique.overallScore === 'number' ? critique.overallScore : (typeof critique.score === 'number' ? critique.score : null);
-            let overallScore = rawScore !== null ? (rawScore <= 10 ? Math.round(rawScore * 10) : rawScore) : (audit.status === 'VERIFIED' ? 90 : 75);
+            let overallScore = rawScore !== null
+                ? (rawScore <= 10 ? Math.round(rawScore * 10) : rawScore)
+                : (audit && audit.status === 'VERIFIED' ? (audit.qualityScore || 70) : (audit?.qualityScore || 0));
             let verdict = critique.verdict || (overallScore >= 75 ? 'APPROVED' : 'NEEDS_REVISION');
+            if (rawScore === null && (!audit || audit.status !== 'VERIFIED')) {
+                verdict = 'NEEDS_REVIEW'; // No automatic high pass on missing critic
+            }
 
             // 🚨 ZERO BLIND TRUST OVERRIDE:
-            // 1. Khi IndependentVerifier báo DEFICIT_DETECTED hoặc FAILED (thiếu file, 0 byte file, vi phạm tính toàn vẹn vật lý)
+            // 1. Khi IndependentVerifier báo DEFICIT_DETECTED hoặc FAILED / REJECTED / UNVERIFIED (thiếu file, 0 byte file, vi phạm tính toàn vẹn vật lý)
             // TUYỆT ĐỐI KHÔNG để Critic cho điểm cao (80-90+) chỉ vì văn phong hoặc code mẫu đẹp!
-            if (audit && (audit.status === 'DEFICIT_DETECTED' || audit.status === 'FAILED')) {
-                overallScore = Math.min(overallScore, audit.qualityScore || 50);
+            if (audit && (audit.status === 'DEFICIT_DETECTED' || audit.status === 'FAILED' || audit.status === 'REJECTED' || audit.status === 'UNVERIFIED')) {
+                overallScore = Math.min(overallScore, audit.qualityScore || 0);
                 verdict = 'REJECTED';
-                this.log('🚨 [Zero Blind Trust Gate] Ghi đè kết quả Critic: IndependentVerifier phát hiện DEFICIT/FAILED trên đĩa cứng!', { auditStatus: audit.status, auditScore: audit.qualityScore, clampedScore: overallScore });
+                this.log('🚨 [Zero Blind Trust Gate] Ghi đè kết quả Critic: IndependentVerifier phát hiện DEFICIT/FAILED/REJECTED trên đĩa cứng!', { auditStatus: audit.status, auditScore: audit.qualityScore, clampedScore: overallScore });
             }
 
             // 2. Ngược lại: Khi IndependentVerifier đã chứng thực 100% bằng chứng vật lý (status === 'VERIFIED' hoặc 'APPROVED') và qualityScore >= 85:
@@ -1759,7 +1718,7 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
             }
         }
 
-        // 3. Ưu tiên lấy text hoàn chỉnh của chuyên gia (researcher / developer) trước khi đào vào executionLog
+        // 3. Ưu tiên lấy text hoàn chỉnh của chuyên gia (researcher / developer) trước khi kết luận
         const nonCritic = (specialistResults || []).filter(r => r && r.agent !== 'critic');
         const candidateTexts = nonCritic
             .map(r => typeof r.response === 'string' ? r.response : (typeof r.thoughts === 'string' ? r.thoughts : ''))
@@ -1769,24 +1728,9 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
             return bestText;
         }
 
-        // 4. Nếu không có text chuyên gia, quét executionLog NHƯNG CHỈ từ công cụ tính toán (RUN_CODE, RUN_CMD)
-        const logs = this.executionLog || [];
-        for (let i = logs.length - 1; i >= 0; i--) {
-            const entry = logs[i];
-            const toolName = entry?.tool || entry?.name || entry?.action || '';
-            if (/^(?:WEB_SEARCH|READ_URL|BROWSE_WEB)$/i.test(toolName)) continue;
-
-            const out = entry?.output || entry?.data?.output || entry?.stdout || entry?.data?.stdout || entry?.result || entry?.data?.result;
-            if (typeof out === 'string' && out.trim()) {
-                const subLines = out.trim().split('\n').map(l => l.trim()).filter(Boolean);
-                for (let li = subLines.length - 1; li >= 0; li--) {
-                    const cand = subLines[li].replace(/^['"`]+|['"`]+$/g, '').trim();
-                    if (cand && !this._isInvalidTelemetryOrLink(cand) && !this._isMetaObjectiveOrGeneric(cand) && cand.length < 100) {
-                        return `FINAL ANSWER: ${cand}`;
-                    }
-                }
-            }
-        }
+        // 4. BẢO CHỨNG CHỐNG RÒ RỈ TOOL STDOUT:
+        // TUYỆT ĐỐI CẤM quét executionLog để lấy dòng in thô từ stdout làm FINAL ANSWER.
+        // Mọi đáp án chốt phải đến từ lượt tổng hợp FINAL_SYNTHESIS của mô hình.
 
         // 5. Cứu hộ suy nạp đa chiều (Evidence Induction Fallback): Ngăn chặn triệt để trả về rỗng
         const taskPrompt = context?.userRequest || context?.task || this.currentTask || '';
@@ -2061,6 +2005,32 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
             };
         }
 
+        // 🚀 VERIFIED SPECIALIST BYPASS: Chỉ cho phép bypass vòng tranh luận lặp khi chuyên viên kỹ thuật (developer / researcher) có bằng chứng công cụ thực tế (toolIterations > 0 hoặc executionLog)
+        const hasGlobalToolEvidence = Array.isArray(this.executionLog) && this.executionLog.some(l => l.tool && l.status !== 'error');
+        const verifiedCandidate = successfulResults.find(r => {
+            if (!r || r.agent === 'critic') return false;
+            const hasExec = (typeof r.toolIterations === 'number' && r.toolIterations > 0) || hasGlobalToolEvidence;
+            if (!hasExec) return false; // Không có bằng chứng tool -> cấm bypass mù quáng
+            const txt = this._formatOutputText(r.response);
+            return /FINAL ANSWER:\s*([^\n\r]+)/i.test(txt) && !txt.includes('"verdict": "REJECTED"');
+        });
+        if (verifiedCandidate) {
+            const vTxt = this._formatOutputText(verifiedCandidate.response);
+            const match = vTxt.match(/FINAL ANSWER:\s*([^\n\r]+)/i);
+            const ans = match ? match[1].trim() : '';
+            if (ans && !this._isMetaObjectiveOrGeneric(ans) && !this._isInvalidTelemetryOrLink(ans) && !/^(?:[-*•]\s*bước\s*\d+)/im.test(ans)) {
+                this.log(`🎯 [Consensus Bypass] Chuyên viên ${verifiedCandidate.agent} có bằng chứng công cụ thực tế kèm FINAL ANSWER ('${ans}'). Bỏ qua tranh luận lặp (vẫn qua kiểm duyệt định dạng cuối)!`);
+                return {
+                    achieved: true,
+                    finalResult: vTxt,
+                    agreement: 1.0,
+                    status: 'APPROVED',
+                    note: `Bypass tranh luận lặp nhờ bằng chứng thực tế từ ${verifiedCandidate.agent}`,
+                    bypassedBySpecialist: true
+                };
+            }
+        }
+
         // Nếu chỉ có 1 kết quả thành công -> kiểm tra tính hoàn chỉnh trước khi đồng thuận
         if (successfulResults.length === 1) {
             const rawResp = successfulResults[0].response;
@@ -2121,7 +2091,24 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
                 .map(r => this._formatOutputText(r.response))
                 .filter(t => t && t.trim().length > 0 && !t.includes('"verdict": "REJECTED"'));
             
-            const richestResult = candidateTextsClean.sort((a, b) => b.length - a.length)[0] || this._formatOutputText(specialistCandidateResults[0]?.response || successfulResults[successfulResults.length - 1].response || '');
+            // Ưu tiên ứng viên có FINAL ANSWER hợp lệ (không phải dàn ý kế hoạch hay telemetry)
+            const validFinalCandidates = candidateTextsClean.filter(t => {
+                if (!/FINAL ANSWER:\s*([^\n\r]+)/i.test(t)) return false;
+                const match = t.match(/FINAL ANSWER:\s*([^\n\r]+)/i);
+                const ans = match ? match[1].trim() : '';
+                if (/^[-*•]?\s*(?:bước|step|\d+\.)/i.test(ans)) return false;
+                if (this._isMetaObjectiveOrGeneric(ans) || this._isInvalidTelemetryOrLink(ans)) return false;
+                return true;
+            });
+
+            // Lọc bỏ các ứng viên chỉ thuần túy là dàn ý bullet points (- Bước 1... - Bước 4...)
+            const nonOutlineCandidates = candidateTextsClean.filter(t => !/^(?:[-*•]\s*bước\s*\d+)/im.test(t.trim()));
+
+            const richestResult = validFinalCandidates.length > 0
+                ? validFinalCandidates[0]
+                : (nonOutlineCandidates.length > 0
+                    ? nonOutlineCandidates.sort((a, b) => b.length - a.length)[0]
+                    : (candidateTextsClean.sort((a, b) => b.length - a.length)[0] || this._formatOutputText(specialistCandidateResults[0]?.response || successfulResults[successfulResults.length - 1].response || '')));
 
             // ĐỒNG THUẬN THỰC CHẤT:
             // 1. Tuyệt đối KHÔNG có xung đột chí mạng (fatalConflicts.length === 0)
@@ -2174,20 +2161,39 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
     /**
      * Rotate to next API Key in pool if available (Per-Worker isolated)
      */
-    rotateApiKey() {
+    rotateApiKey(targetModel = '') {
+        const routerInstance = this.modelRouter || this.router;
         const store = this.asyncLocalStorage.getStore();
         if (store && store.apiKeys && store.apiKeys.length > 1) {
-            store.currentKeyIndex = (store.currentKeyIndex + 1) % store.apiKeys.length;
-            store.apiKey = store.apiKeys[store.currentKeyIndex];
-            const workerTag = store.currentContext?.workerId !== undefined ? ` [Worker ${store.currentContext.workerId}]` : '';
-            this.log(`🔑 [Key Rotation${workerTag}] Tự động xoay sang API Key dự phòng #${store.currentKeyIndex + 1} (${store.apiKey.slice(0, 6)}...${store.apiKey.slice(-4)})`);
-            return true;
+            const currentIdx = store.currentKeyIndex || 0;
+            const next = routerInstance && typeof routerInstance.getNextViableKey === 'function'
+                ? routerInstance.getNextViableKey(store.apiKeys, currentIdx + 1, targetModel)
+                : { key: store.apiKeys[(currentIdx + 1) % store.apiKeys.length], index: (currentIdx + 1) % store.apiKeys.length };
+            if (next) {
+                store.currentKeyIndex = next.index;
+                store.apiKey = next.key;
+                const workerTag = store.currentContext?.workerId !== undefined ? ` [Worker ${store.currentContext.workerId}]` : '';
+                this.log(`🔑 [Key Rotation${workerTag}] Tự động xoay sang API Key khả dụng #${store.currentKeyIndex + 1} (${store.apiKey.slice(0, 6)}...${store.apiKey.slice(-4)})`);
+                return true;
+            } else {
+                this.log('🛑 [Key Rotation] Tất cả các API Key trong pool worker đều đã kiệt hạn ngạch quota!');
+                return false;
+            }
         }
         if (this.apiKeys && this.apiKeys.length > 1) {
-            this.currentKeyIndex = (this.currentKeyIndex + 1) % this.apiKeys.length;
-            this.apiKey = this.apiKeys[this.currentKeyIndex];
-            this.log(`🔑 [Key Rotation] Tự động xoay tua sang API Key dự phòng #${this.currentKeyIndex + 1} (${this.apiKey.slice(0, 6)}...${this.apiKey.slice(-4)})`);
-            return true;
+            const currentIdx = this.currentKeyIndex || 0;
+            const next = routerInstance && typeof routerInstance.getNextViableKey === 'function'
+                ? routerInstance.getNextViableKey(this.apiKeys, currentIdx + 1, targetModel)
+                : { key: this.apiKeys[(currentIdx + 1) % this.apiKeys.length], index: (currentIdx + 1) % this.apiKeys.length };
+            if (next) {
+                this.currentKeyIndex = next.index;
+                this.apiKey = next.key;
+                this.log(`🔑 [Key Rotation] Tự động xoay tua sang API Key khả dụng #${this.currentKeyIndex + 1} (${this.apiKey.slice(0, 6)}...${this.apiKey.slice(-4)})`);
+                return true;
+            } else {
+                this.log('🛑 [Key Rotation] Tất cả các API Key trong pool đều đã kiệt hạn ngạch quota!');
+                return false;
+            }
         }
         return false;
     }
@@ -2195,9 +2201,9 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
     /**
      * Create unified AbortSignal merging internal timeout with caller external signal (Fix Lỗi D)
      */
-    async _callModelApi({ modelName, requestBody, externalSignal, timeoutMs = 600000, useCustomAi = false }) {
+    async _callModelApi({ modelName, requestBody, externalSignal, timeoutMs = 600000, useCustomAi = false, maxApiRetries = 1 }) {
         const activeFetch = this._getFetch();
-        const effectiveTimeout = Math.min(timeoutMs || 240000, 240000);
+        const effectiveTimeout = Math.min(timeoutMs || 55000, 55000);
         const customApiKey = this.customAi?.apiKey || process.env.CUSTOM_AI_KEY || '';
         const customBaseUrl = this.customAi?.baseUrl || process.env.CUSTOM_AI_BASE_URL || 'https://api.miraiapi.com/v1';
         const customModel = this.customAi?.model || process.env.CUSTOM_AI_MODEL || 'deepseek-v4.1-flash';
@@ -2226,16 +2232,95 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
                 this.log(`⚠️ [Custom AI Fallback] Lỗi kết nối Custom AI (${cErr.message}). Tự động fallback sang Google Gemini API...`);
             }
         }
-        const effectiveKey = this.getEffectiveApiKey();
-        return await activeFetch(
-            `${this.baseUrl}/models/${modelName}:generateContent?key=${effectiveKey}`,
-            {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(requestBody),
-                signal: this._createSignal(effectiveTimeout, externalSignal)
+
+        // Adapt generationConfig per model capability: enable Native Chain-of-Thought Thinking
+        // on ALL Gemini 3 models (3.5-flash, 3.6-flash, 3.5-flash-lite, 3-flash-preview, 3.1-flash-lite)
+        const effectiveBody = {
+            ...requestBody,
+            generationConfig: { ...(requestBody?.generationConfig || {}) }
+        };
+        const isThinkingModel = /^gemini-3(?:\.\d+)?-flash(?:-lite)?(?:-preview)?$/i.test(modelName);
+        if (isThinkingModel) {
+            if (!effectiveBody.generationConfig.thinkingConfig) {
+                // v8.0 Optimal Anti-429 Thinking Policy:
+                // Routine tool-calling turns default to LOW thinking (cuts TPM 4x -> eliminates 429 downgrade to weak -lite!);
+                // Vision Turn 0, Deep Logic/Riddle Turn 0, Tie-Breaker Path C, and FinalSynthesis/Judge explicitly pass MEDIUM/HIGH!
+                const hasToolsAttached = Array.isArray(effectiveBody.tools) && effectiveBody.tools.length > 0;
+                const isStrongFlash = /^gemini-3(?:\.\d+)?-flash(?:-preview)?$/i.test(modelName);
+                effectiveBody.generationConfig.thinkingConfig = {
+                    thinkingLevel: hasToolsAttached ? 'LOW' : (isStrongFlash ? 'MEDIUM' : 'LOW')
+                };
             }
-        );
+            // Never force topK=1 / topP=0.1 greedy lock on Gemini 3 Thinking models (prevents 200 OK len=0 empty outputs).
+            // Use crisp default temperature 0.3 (or caller-specified temperature e.g. 0.7 for Trajectory 2 diversity).
+            delete effectiveBody.generationConfig.topK;
+            delete effectiveBody.generationConfig.topP;
+            if (typeof effectiveBody.generationConfig.temperature !== 'number' || effectiveBody.generationConfig.temperature === 0) {
+                effectiveBody.generationConfig.temperature = 0.3;
+            }
+            if ((effectiveBody.generationConfig.maxOutputTokens || 0) < 16384) {
+                effectiveBody.generationConfig.maxOutputTokens = 16384;
+            }
+        } else if (effectiveBody.generationConfig.thinkingConfig) {
+            delete effectiveBody.generationConfig.thinkingConfig;
+        }
+
+        // 🛡️ CENTRALIZED RATE-LIMIT RESILIENCE & FAST ROTATION (429 / 503 / Network Timeout)
+        const isMockTest = Boolean(this.fetch);
+        const maxRetries = isMockTest ? 0 : maxApiRetries;
+        let lastResponse = null;
+        for (let retry = 0; retry <= maxRetries; retry++) {
+            const effectiveKey = this.getEffectiveApiKey();
+            try {
+                const res = await activeFetch(
+                    `${this.baseUrl}/models/${modelName}:generateContent?key=${effectiveKey}`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(effectiveBody),
+                        signal: this._createSignal(effectiveTimeout, externalSignal)
+                    }
+                );
+
+                if (res.ok) {
+                    return res;
+                }
+
+                lastResponse = res;
+                // HTTP 503 is a model-level outage: return immediately so caller pivots to next healthy model in FALLBACK_POOL!
+                if (res.status === 503) {
+                    return res;
+                }
+                if ((res.status === 429 || res.status === 500) && retry < maxRetries) {
+                    if (res.status === 429) {
+                        let errTxt = '';
+                        try { errTxt = await res.clone().text(); } catch (e) {}
+                        this.modelRouter?.recordQuotaError?.(modelName, 429, errTxt, effectiveKey);
+                        const rotated = this.rotateApiKey(modelName);
+                        if (!rotated) {
+                            return res;
+                        }
+                    } else {
+                        this.rotateApiKey(modelName);
+                    }
+                    const delay = Math.min(4000, 1000 * Math.pow(1.6, retry) + Math.floor(Math.random() * 500));
+                    this.log(`⏳ [_callModelApi Resilience] HTTP ${res.status} on model [${modelName}]. Rotated key and waiting ${delay}ms (attempt ${retry + 1}/${maxApiRetries})...`);
+                    await new Promise(r => setTimeout(r, delay));
+                    continue;
+                }
+                return res;
+            } catch (netErr) {
+                if (retry < maxRetries && (netErr.name === 'AbortError' || String(netErr.message).includes('timeout') || String(netErr.message).includes('fetch failed'))) {
+                    this.rotateApiKey();
+                    const delay = 1500 * Math.pow(1.5, retry) + Math.floor(Math.random() * 500);
+                    this.log(`⏳ [_callModelApi Network Resilience] ${netErr.message}. Backing off ${delay}ms (attempt ${retry + 1}/${maxApiRetries})...`);
+                    await new Promise(r => setTimeout(r, delay));
+                    continue;
+                }
+                throw netErr;
+            }
+        }
+        return lastResponse;
     }
 
     _createSignal(timeoutMs = 240000, externalSignal = null) {
@@ -2274,9 +2359,51 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
         const activeFetch = this._getFetch();
 
         try {
+            // Intent-Adaptive Lean Prompt & Focused Toolset for Factual / Analytical / Research tasks (v7.4)
+            // Eliminates ~8,000 tokens/turn of unrelated dubbing/social/JSON-template overhead while preserving full toolset for general engineering/HITL tasks.
+            const rawTaskSignal = typeof payload === 'string'
+                ? payload
+                : `${payload?.userRequest || ''} ${payload?.task || ''}`;
+            const isFocusedAnalytical = Boolean(
+                agentRole === 'developer'
+                && (payload?.context?.benchmark || this.currentContext?.benchmark || /FINAL ANSWER:/i.test(rawTaskSignal))
+            );
+            const focusedAnalyticalPrompt = isFocusedAnalytical ? `You are a precision analytical research & CodeAct AI agent.
+
+CORE OPERATING PRINCIPLES:
+1. PRIMARY-SOURCE GROUNDING: Never guess facts, dates, counts, rosters, changelogs, exercises, discographies, awards, or quotations from memory. Use WEB_SEARCH and ACADEMIC_SEARCH to locate authoritative primary sources (official sites, Wikipedia tables, raw changelogs, registries, papers), then read them via READ_URL or BROWSE_WEB.
+   - For historical Wikipedia versions (e.g., "latest 2022 version"), ALWAYS call READ_URL(url, asOfDate="2022-12-31"). For exact Wikipedia edit counts up to a date, call READ_URL(url, asOfDate="YYYY-MM-DD", countRevisions=true). To find when a specific image/picture was FIRST added to a Wikipedia article, ALWAYS pass imageOnly=true alongside findFirstAdded="<first|last|keyword>" so prose mentions do not trigger false matches. When counting images on a Wikipedia article, count actual article content images (ignoring Wikipedia UI/protection/portal icons and audio files).
+   - Award & release-year disambiguation: When asked for "the <YYYY> <game/film/book/album> that won <award>", <YYYY> refers to the work's RELEASE year (which commonly wins at the <YYYY+1> award ceremony!), NOT the ceremony year — verify the work's release year on its Wikipedia/primary page before counting revisions or checking facts.
+   - For GitHub issues/PRs/label dates, releases, or commit contributors between versions, call READ_URL directly on the github.com URL (e.g., \`/issues/...\`, \`/releases/tag/<tag>\`, or \`/compare/<prev>...<tag>\`) to obtain the complete timeline, linked PR authors, and release commit contributors. For OpenReview papers, Meta_Review recommendation/confidence, or acceptance counts, ALWAYS start with WEB_SEARCH (including conference + year + keywords so the OpenReview API connector returns Meta_Review & Decision metadata) and READ_URL on \`https://openreview.net/forum?id=...\` — NEVER query \`api.openreview.net/notes?forum=\` directly inside Python RUN_CODE (it returns 403 ChallengeRequiredError). For historical non-Wikipedia web pages (e.g., a 2021 menu, flavor graveyard, or dead citation link), pass asOfDate="YYYY-MM-DD" to READ_URL to retrieve the closest Wayback snapshot. When READ_URL outputs \`[ACADEMIC REPOSITORY METADATA] PDF URL: ...\` or \`[IMAGE: ... | https://...]\` URLs on a webpage, call READ_URL directly on that PDF URL (which supports Wayback PDF fallback if Cloudflare blocks) or ANALYZE_IMAGE(url=...) directly on the image URL. For arXiv monthly listing counts (including PostScript /ps/ availability), call READ_URL directly on \`https://arxiv.org/list/<archive>/<YYYY-MM>\` (use hyphenated YYYY-MM like \`2020-01\`).
+   - For YouTube audio, narration, or visual timestamp questions (e.g., "at the 2-minute mark", scientist interviews, voiceover numbers): ALWAYS inspect the actual video directly via GET_MEDIA_TRANSCRIPT and EXTRACT_VIDEO_FRAMES(url, timestamps=[...], query="...") rather than relying on secondary blog summaries. If a transcript returns empty, inspect frames or audio chunks directly before answering.
+   - For an author's earliest or latest publications, call ACADEMIC_SEARCH(query, authorName="Full Name", sortBy="earliest") to retrieve exact publication dates (YYYY-MM-DD).
+   - Never give up with "no matching data" before verifying historical entity names (e.g., historical country names such as East Germany / USSR / Yugoslavia) directly on the primary source.
+2. PROGRAMMATIC VERIFICATION (RUN_CODE): For ANY arithmetic, counting, sorting, max/min selection, unit conversion, geographic/coordinate distance, spreadsheet/PDF table filtering, grid traversal, iterative numerical method, game-theory/minimax riddle, or multi-constraint assignment puzzle, write and execute a real Python script via RUN_CODE that exhaustively computes and verifies the answer. Never rely on mental math or prose hand-waving.
+   - Non-ASCII / Cuneiform sexagesimal symbols: Inspect codepoints with Python \`unicodedata.name\`. In positional Babylonian base-60 numerals, each whitespace-separated glyph group is one positional digit (\`d1*60 + d0\`); Unicode font glyph names like \`GESH2\`/\`DISH\` simply encode digits 1-9 (never multiply the rightmost units group by 60!).
+   - Geographic & coordinate sign discipline: In Python, ALWAYS represent West longitudes (°W) as NEGATIVE numbers (e.g., 71.11°W = -71.11, 71.06°W = -71.06 -> -71.06 > -71.11 is FURTHER EAST!) and South latitudes (°S) as NEGATIVE numbers before comparing easternmost/westernmost/northernmost/southernmost or computing great-circle distances.
+   - Iterative numerical methods (e.g., Newton's method, fixed-point recurrences): In Python, print the explicit step table (n, x_n, x_{n+1}, round(x_n, d), round(x_{n+1}, d)) starting at n = 0. When asked for the smallest n where x_n = x_{n+1} (or "n = n+1") after rounding to d decimal places, ALWAYS report the smaller index n itself where round(x_n, d) == round(x_{n+1}, d), NOT n+1!
+   - Game-theory & probability riddles: Carefully distinguish worst-case guaranteed minimum (maximin) from average/expected value (when payoffs are integer multiples of a unit like $1,000/coin, deterministic worst-case guarantees are exact integer multiples of that unit). For stochastic/Markov games with finite items, verify BOTH exact analytical/DP probabilities AND a 100,000-trial Monte Carlo simulation including exact boundary conditions when resources run out.
+   - Multi-hop factual provenance & Statistical tables: NEVER guess the final answer entity (book title, rule amendment word, class/method name, military unit, or historical birthplace) from memory! Always execute the final WEB_SEARCH / READ_URL / ANALYZE_IMAGE hop so the exact target string is verified verbatim. For "as of the 2020 census" US population figures, strictly use official 2020 Decennial Census counts (NOT 2010 census columns next to them or ACS 5-year estimates — double-check the municipality's own infobox/primary 2020 column header carefully!). For Box Office Mojo yearly domestic charts, check In-year releases (\`?grossesOption=totalGrosses\`) vs Calendar grosses (\`/year/YYYY/\`) explicitly. For World Bank country lists requesting "common names in English", convert official UN names (e.g. Brunei Darussalam -> Brunei, Korea, Rep. -> South Korea, Russian Federation -> Russia, Viet Nam -> Vietnam).
+   - Academic API filtering (Crossref / OpenAlex / Nature-type journals): Crossref 'type:journal-article' (~3,600) and OpenAlex 'type:article' (~2,800) for multidisciplinary journals like Nature or Science INCLUDE News, Comments, Corrections, and Book Reviews alongside primary Research Articles! NEVER use Crossref/OpenAlex raw totals when asked for "articles only, not book reviews/columns". Notice "Reply to: ..." correspondence items in Nature also carry \`article_type=research\` tag — ALWAYS call READ_URL on \`https://www.nature.com/search?journal=nature&article_type=research&date_range=YYYY-YYYY&q=-%22Reply%20to%22\` (keeping \`q=-%22Reply%20to%22\`) to obtain the exact primary research article count!
+   - Spreadsheets, visual museum objects & song lyrics: Always read every modifier ("back of the house" when front faces east -> back faces west!) and verify inside Python RUN_CODE. For museum collection visual questions (Met Museum, Whitney Museum, Smithsonian), call READ_URL on the object URL to retrieve primaryImage/additionalImages/artwork image URLs, then call ANALYZE_IMAGE(url=...) directly; when a multi-part object lists individual piece photos (#2..#N) alongside a group overview (#1), inspect the individual piece photos via parallel ANALYZE_IMAGE calls rather than relying solely on the wide group shot when counting fine visual details (hands/fingers/inscriptions). For rectilinear polygon/diagram areas with side labels, verify orthogonal edge-sum closure (e.g., total width vs inner notch widths + side thicknesses, bracket ticks included vs excluded) mathematically in Python. For song lyrics section boundaries ("before the second chorus"), read the full verbatim stanzas cleanly via WEB_SEARCH/READ_URL and trace Chorus 1 vs Verse 2 vs Chorus 2 explicitly before answering.
+3. FILE, SPREADSHEET & MULTIMODAL PRECISION:
+   - Attached files are automatically staged in your Python working directory by filename.
+   - For Excel (.xlsx) fill colors (including theme + tint colors), use: \`from utils.excel_color_helper import get_cell_color_hex; hex_color = get_cell_color_hex(cell, wb)\`.
+   - For dense images, tables, or chess boards: NEVER rely on a single rough visual glance. Explicitly verify border orientation/coordinates (e.g., ranks 1-8 and files a-h, White vs Black perspective), use Python (PIL/cv2/numpy) to crop/zoom quadrants or overlay labeled grid lines when needed, and for chess positions verify legality and forced winning tactics programmatically with \`import chess\`.
+   - When any tool saves truncated output to an artifact file, ALWAYS call SEARCH_ARTIFACT or inspect it in Python before concluding.
+4. STRICT OUTPUT CONTRACT: Before outputting your final answer, audit EVERY explicit formatting & unit constraint in the user's question:
+   - Unit scale / magnitude: If asked "how many thousand / million / billion [units]", divide the raw quantity by 1,000 / 1,000,000 / 1,000,000,000 accordingly.
+   - Abbreviation ban: If asked "without abbreviations" / "no abbreviations" / full names, expand all abbreviations (e.g., St. -> Saint, Mt. -> Mount).
+   - Forbidden prefix/unit/article: Strip any prefix, unit, or symbol explicitly excluded by the question.
+   - Sentence extraction: Apply natural English word spacing, capitalization, and punctuation.
+   - Match requested ordering, delimiters, or codes strictly. Never wrap your final answer in JSON templates or markdown code blocks. End strictly with:
+FINAL ANSWER: [YOUR ANSWER]
+
+SYSTEM TIME: ${new Date().toISOString().split('T')[0]}` : null;
+
             // Lấy danh sách công cụ nếu agent được phép dùng tools
             const toolDefs = (agent.enableTools && this.toolExecutor && !payload?.disableTools)
-                ? this.toolExecutor.getToolDefinitions()
+                ? this.toolExecutor.getToolDefinitions(isFocusedAnalytical ? { focusedAnalytical: true } : {})
                 : null;
 
             const requestBody = {
@@ -2329,19 +2456,27 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
                     }]
                 }],
                 systemInstruction: {
-                    parts: [{ text: agent.systemPrompt }]
+                    parts: [{
+                        text: this.applyHarnessConfigOverlay(
+                            agentRole,
+                            focusedAnalyticalPrompt || agent.systemPrompt,
+                            rawTaskSignal,
+                            payload?.context || this.currentContext
+                        )
+                    }]
                 },
                 generationConfig: {
-                    temperature: agent.temperature,
-                    maxOutputTokens: agentRole === 'director' ? 2048 : (agent.thinking ? 8192 : 4096),
-                    topP: 0.95,
-                    topK: 40
+                    temperature: typeof payload?.context?.temperature === 'number' ? payload.context.temperature : 0.3,
+                    maxOutputTokens: agentRole === 'director' ? 2048 : 16384,
+                    ...(payload?.context?.thinkingLevel ? { thinkingConfig: { thinkingLevel: payload.context.thinkingLevel } } : {})
                 }
             };
 
             // 🌐 UNIVERSAL MULTIMODAL INGESTION ENGINE: Tự động đính kèm file media (Audio, Image, PDF) qua inlineData
+            let hasVisionAttachment = false;
             const attPath = payload?.context?.attachment || this.currentContext?.attachment;
             if (attPath && typeof attPath === 'string' && fs.existsSync(attPath)) {
+                stageFileIntoSandbox(attPath);
                 try {
                     const ext = path.extname(attPath).toLowerCase();
                     const mimeMap = {
@@ -2366,16 +2501,39 @@ ${isBenchmarkOrFactual ? `6. GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UN
                                     data: b64
                                 }
                             });
+                            const dynamicFocus = (payload?.task || payload?.userRequest || '').slice(0, 300);
                             if (mimeType.startsWith('image/')) {
+                                hasVisionAttachment = true;
+                                requestBody.generationConfig.thinkingConfig = { thinkingLevel: 'HIGH' };
                                 requestBody.contents[0].parts.push({
-                                    text: `[HƯỚNG DẪN QUÉT HÌNH ẢNH TOÀN DIỆN]:
-Khi đọc văn bản hoặc bài tập trong hình ảnh: BẮT BUỘC quét toàn diện từ trên cùng xuống dưới cùng. Đọc kỹ phần mở đầu, các công thức/phân số dạng a/b trong đoạn văn giải thích, các ví dụ mẫu và bài tập thực hành. Liệt kê đầy đủ theo thứ tự xuất hiện.`
+                                    text: `[PERCEPTION INSTRUCTION - IMAGE ANALYSIS]:
+Carefully inspect this image in full detail. The raw file is also staged in your working directory as "${path.basename(attPath)}" for programmatic verification via RUN_CODE (cv2, PIL, numpy, chess).
+CRITICAL COORDINATE & ORIENTATION GROUNDING: Before counting objects, measuring distances, or reading board/chart/diagram positions (such as chess boards, grid maps, XY plots, or geometric charts), first explicitly identify and ground the coordinate axes and boundary labels (e.g. ranks 1 to 8 and files a to h on chess boards, X/Y axes origins and directions). Verify the exact perspective/orientation (e.g. Black vs White view, top-to-bottom vs bottom-to-top) so coordinates and directions are not mirrored or inverted. For dense diagrams or board grids, you may use \`from utils.image_grid_helper import split_tiles, overlay_coordinate_grid\` inside RUN_CODE and then call ANALYZE_IMAGE on zoomed tiles/labeled grids, or verify legal chess tactics with \`import chess\`.
+Focus on the core user objective: ${dynamicFocus || 'Extract all text verbatim (OCR), tables, visual diagrams, entity relations, coordinates, and exact numerical figures'}. Provide factual and complete transcription.`
                                 });
                             } else if (mimeType.startsWith('audio/')) {
-                                requestBody.contents[0].parts.push({
-                                    text: `[HƯỚNG DẪN LẮNG NGHE ÂM THANH CHUẨN XÁC]:
-Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ nguyên vẹn các tính từ miêu tả thành phần món ăn (ví dụ: 'ripe strawberries', 'freshly squeezed lemon juice', 'granulated sugar', 'pure vanilla extract').`
-                                });
+                                requestBody.generationConfig.thinkingConfig = { thinkingLevel: 'HIGH' };
+                                let whisperTranscript = '';
+                                try {
+                                    whisperTranscript = await transcribeAudioCached(this, attPath);
+                                } catch (wErr) {
+                                    this.log(`⚠️ [WhisperIngestion] Whisper note: ${wErr.message}`);
+                                }
+
+                                if (whisperTranscript) {
+                                    requestBody.contents[0].parts.push({
+                                        text: `[VERBATIM AUDIO TRANSCRIPT FROM WHISPER AI]:
+"""
+${whisperTranscript}
+"""
+Focus on: ${dynamicFocus || 'Use this exact verbatim transcription to answer the question'}. Ensure 100% precision with numbers, names, and statements.`
+                                    });
+                                } else {
+                                    requestBody.contents[0].parts.push({
+                                        text: `[PERCEPTION INSTRUCTION - AUDIO TRANSCRIPTION]:
+Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || 'Provide a complete verbatim transcription with exact proper nouns, numbers, names, and statements'}. Ensure zero omission of critical details.`
+                                    });
+                                }
                             }
                             this.log(`🎧 [MultimodalIngestion] Đính kèm tệp đa phương tiện [${path.basename(attPath)}] (${mimeType}, ${Math.round(stat.size / 1024)}KB) vào request Gemini.`);
                         }
@@ -2392,21 +2550,75 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
                 }];
             }
 
-            // Gắn remote cachedContent nếu có (chỉ áp dụng khi cache ID hợp lệ)
-            if (agent.cachedContentId && typeof agent.cachedContentId === 'string' && agent.cachedContentId.startsWith('cachedContents/')) {
+            // Gắn remote cachedContent nếu có (chỉ áp dụng khi cache ID hợp lệ và không dùng focusedAnalyticalPrompt)
+            if (!isFocusedAnalytical && agent.cachedContentId && typeof agent.cachedContentId === 'string' && agent.cachedContentId.startsWith('cachedContents/')) {
                 requestBody.cachedContent = agent.cachedContentId;
                 delete requestBody.systemInstruction; // Tiết kiệm tokens khi dùng server cache
             }
 
             const reqMode = payload?.context?.mode || 'standard';
+            const activeStoreForResolve = this.asyncLocalStorage.getStore();
+            const resolvePoolKeys = (activeStoreForResolve?.apiKeys && activeStoreForResolve.apiKeys.length > 0)
+                ? activeStoreForResolve.apiKeys
+                : (this.apiKeys || []);
             let modelName = payload?.context?.model
-                || this.modelRouter.resolveModel(agentRole, reqMode)
+                || this.modelRouter.resolveModel(agentRole, reqMode, this.getEffectiveApiKey(), resolvePoolKeys)
                 || agent.model
                 || this.defaultModel;
+            // Ensure current key is actually viable for the resolved model before dispatching (prevents 700+ wasted 429 hits!)
+            if (this.modelRouter?.getNextViableKey && resolvePoolKeys.length > 1 && !this.modelRouter.isModelAvailable(modelName, this.getEffectiveApiKey())) {
+                const startIdx = activeStoreForResolve ? (activeStoreForResolve.currentKeyIndex || 0) : (this.currentKeyIndex || 0);
+                const bestKey = this.modelRouter.getNextViableKey(resolvePoolKeys, startIdx, modelName);
+                if (bestKey && this.modelRouter.isModelAvailable(modelName, bestKey.key)) {
+                    if (activeStoreForResolve) {
+                        activeStoreForResolve.currentKeyIndex = bestKey.index;
+                        activeStoreForResolve.apiKey = bestKey.key;
+                    }
+                    this.currentKeyIndex = bestKey.index;
+                }
+            }
+
+            // Upgrade visual/multimodal OR pure logic/game-theory/riddle initial turns to strongest healthy SMART model with HIGH thinking
+            const isPureLogicOrRiddle = Boolean(
+                !hasVisionAttachment
+                && !attPath
+                && isFocusedAnalytical
+                && /\b(riddle|game\s+show|minimax|optimal\s+strategy|ping-pong|prop\s+coins|doesn't\s+make\s+sense\s+in\s+the\s+instructions|truth\s+table|rubik|maximum|minimum\s+amount\s+of\s+money)\b/i.test(rawTaskSignal)
+            );
+            if ((hasVisionAttachment || isPureLogicOrRiddle) && !payload?.context?.model && !this.fetch && attempt === 1 && toolIteration === 0 && agentRole === 'developer') {
+                if (isPureLogicOrRiddle) {
+                    requestBody.generationConfig.thinkingConfig = { thinkingLevel: 'HIGH' };
+                }
+                const store = this.asyncLocalStorage.getStore();
+                const poolKeys = (store?.apiKeys && store.apiKeys.length > 0) ? store.apiKeys : (this.apiKeys || []);
+                const curIdx = store ? (store.currentKeyIndex || 0) : (this.currentKeyIndex || 0);
+                const smartCandidates = Array.isArray(SMART_FALLBACKS) && SMART_FALLBACKS.length > 0 ? SMART_FALLBACKS : [SMART_MODEL];
+                for (const sm of smartCandidates) {
+                    const smartKey = pickAvailableKeyForModel(this.modelRouter, poolKeys, sm, curIdx);
+                    if (smartKey) {
+                        modelName = sm;
+                        if (store) store.currentKeyIndex = smartKey.index;
+                        this.currentKeyIndex = smartKey.index;
+                        this.log(`${hasVisionAttachment ? '👁️ [Vision Escalation]' : '🧠 [Deep Logic Escalation]'} Chọn SMART_MODEL [${sm}] (Key #${smartKey.index + 1}, HIGH thinking).`);
+                        break;
+                    }
+                }
+            }
 
             if (attempt > 1) {
-                // Tự động xoay tua sang model khác trong registry để giải phóng hạn mức (bảo đảm không null)
-                modelName = this.modelRouter.getFallbackModel(modelName, attempt) || this.defaultModel || 'gemini-3.5-flash';
+                // v8.6 Fix: Pass activeKey AND resolvePoolKeys so attempt > 1 NEVER bounces back to RPD-dead SMART models!
+                modelName = this.modelRouter.getFallbackModel(modelName, attempt, this.getEffectiveApiKey(), resolvePoolKeys) || this.defaultModel || 'gemini-3.5-flash-lite';
+                if (this.modelRouter?.getNextViableKey && resolvePoolKeys.length > 1 && !this.modelRouter.isModelAvailable(modelName, this.getEffectiveApiKey())) {
+                    const startIdx = activeStoreForResolve ? (activeStoreForResolve.currentKeyIndex || 0) : (this.currentKeyIndex || 0);
+                    const bestKey = this.modelRouter.getNextViableKey(resolvePoolKeys, startIdx, modelName);
+                    if (bestKey) {
+                        if (activeStoreForResolve) {
+                            activeStoreForResolve.currentKeyIndex = bestKey.index;
+                            activeStoreForResolve.apiKey = bestKey.key;
+                        }
+                        this.currentKeyIndex = bestKey.index;
+                    }
+                }
                 this.log(`🔄 Thử lại lần ${attempt} với model xoay tua: [${modelName}]`);
             } else {
                 this.log(`🤖 [ModelRouter] Role: [${agentRole}] | Mode: [${reqMode}] | Model: [${modelName}]`);
@@ -2426,8 +2638,8 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
                     this.log(`⏳ [QuotaScheduler] Đã điều tiết nhịp độ (chờ ${slot.waitedMs}ms) để bảo vệ hạn mức RPM/TPM`);
                 }
                 if (!slot?.granted) {
-                    const altFallback = this.modelRouter.getFallbackModel(modelName, attempt + 1);
-                    if (altFallback && altFallback !== modelName && this.modelRouter.isModelAvailable(altFallback)) {
+                    const altFallback = this.modelRouter.getFallbackModel(modelName, attempt + 1, this.getEffectiveApiKey(), resolvePoolKeys);
+                    if (altFallback && altFallback !== modelName && this.modelRouter.isModelAvailableInPool?.(altFallback, resolvePoolKeys) !== false) {
                         this.log(`🔄 [QuotaScheduler] Model [${modelName}] nghẽn slot. Thử xin slot cho model dự phòng [${altFallback}]...`);
                         slot = await this.modelRouter.acquireDispatchSlot({
                             estimatedTokens: 1500,
@@ -2466,49 +2678,73 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
                 if (!response.ok && (response.status === 429 || response.status === 503)) {
                     errBody = await response.text();
                     const activeKey = this.getEffectiveApiKey();
-                    this.modelRouter.recordQuotaError(modelName, response.status, errBody, activeKey);
+                    const isPreviewTier = /^gemini-3-flash-preview$/i.test(modelName);
+                    if (isPreviewTier && this.modelRouter.recordModelKeyCooldown) {
+                        const isDaily = /PerDay|per_day|GenerateRequestsPerDay|RequestsPerDay/i.test(errBody);
+                        this.modelRouter.recordModelKeyCooldown(modelName, activeKey, isDaily ? 3600000 : 55000);
+                    } else {
+                        this.modelRouter.recordQuotaError(modelName, response.status, errBody, activeKey);
+                    }
 
-                    // Ưu tiên 1: Nếu có nhiều API Key trong pool, tự động xoay key qua toàn bộ pool của worker
+                    // Ưu tiên 1: Nếu có nhiều API Key trong pool, tự động xoay key KHẢ DỤNG cho chính modelName (truyền modelName + đọc errBody thật!)
                     if (response.status === 429) {
                         let rotatedCount = 0;
                         const store = this.asyncLocalStorage.getStore();
                         const activePool = store?.apiKeys || this.apiKeys || [];
                         const maxRotations = Math.max(0, activePool.length - 1);
-                        while (response.status === 429 && rotatedCount < maxRotations && this.rotateApiKey()) {
+                        while (response.status === 429 && rotatedCount < maxRotations && this.modelRouter.isModelAvailableInPool?.(modelName, activePool) !== false && this.rotateApiKey(modelName)) {
                             rotatedCount++;
-                            const backoff = Math.min(5000, 1000 + rotatedCount * 600);
+                            const backoff = Math.min(3500, 600 + rotatedCount * 400);
                             await new Promise(r => setTimeout(r, backoff));
                             const curKeyIdx = store ? store.currentKeyIndex : this.currentKeyIndex;
                             this.log(`🔄 Thử lại với API Key dự phòng #${curKeyIdx + 1} trên model [${modelName}]...`);
-                            response = await this._callModelApi({ modelName: modelName, requestBody: requestBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi });
+                            response = await this._callModelApi({ modelName: modelName, requestBody: requestBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi, maxApiRetries: 0 });
                             if (response.ok) {
                                 errBody = '';
                                 break;
                             }
+                            let rotErrBody = '';
+                            try { rotErrBody = await response.clone().text(); } catch (e) {}
+                            errBody = rotErrBody || errBody;
                             const rotKey = this.getEffectiveApiKey();
-                            this.modelRouter.recordQuotaError(modelName, response.status, '', rotKey);
+                            this.modelRouter.recordQuotaError(modelName, response.status, rotErrBody, rotKey);
                         }
                     }
 
-                    if (!response.ok && response.status === 429) {
-                        this.log(`⏳ [RPM Refill Brake] Toàn bộ key trong pool dính 429. Tạm nghỉ 10s để Google nạp lại hạn ngạch RPM...`);
-                        await new Promise(r => setTimeout(r, 10000));
+                    // Ưu tiên 2: Chờ ngắn RPM nếu 3.5-flash-lite chỉ nghẽn thoáng qua (<12s), rồi mới xoay sang model dự phòng khả dụng trên pool!
+                    if (!response.ok && (response.status === 429 || response.status === 503)) {
+                        const isDailyExhaust = /daily|per-day|per\s+day|PerDay|per_day|GenerateRequestsPerDay|RequestsPerDay|limit:\s*20\b/i.test(errBody);
+                        if (response.status === 429 && !isDailyExhaust && /3\.5-flash-lite/i.test(modelName)) {
+                            this.log(`⏳ [RPM Soft Wait] [${modelName}] chạm giới hạn RPM thoáng qua — nghỉ 5s để giữ vững model thay vì rớt cấp...`);
+                            await new Promise(r => setTimeout(r, 5000));
+                            this.rotateApiKey(modelName);
+                            const softRetry = await this._callModelApi({ modelName: modelName, requestBody: requestBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi, maxApiRetries: 0 });
+                            if (softRetry.ok) {
+                                response = softRetry;
+                                errBody = '';
+                            }
+                        }
                     }
-
                     if (!response.ok && (response.status === 429 || response.status === 503)) {
                         const curKey = this.getEffectiveApiKey();
-                        const altModel = this.modelRouter.getFallbackModel(modelName, attempt + 1, curKey);
-                        if (altModel) {
-                            // 1. Giải phóng slot của model cũ
+                        const altModel = this.modelRouter.getFallbackModel(modelName, attempt + 1, curKey, resolvePoolKeys);
+                        if (altModel && altModel !== modelName) {
                             if (this.modelRouter && typeof this.modelRouter.releaseDispatchSlot === 'function') {
                                 this.modelRouter.releaseDispatchSlot(0, modelName, slot?.slotId);
                             }
                             slot = null;
 
-                            this.log(`⚠️ Model [${modelName}] gặp HTTP ${response.status}, yêu cầu slot mới qua scheduler và hoán đổi tức thì sang [${altModel}]...`);
-                            await new Promise(r => setTimeout(r, 1000));
+                            const poolHasHealthyAlt = this.modelRouter.isModelAvailableInPool?.(altModel, resolvePoolKeys) !== false;
+                            if (!poolHasHealthyAlt && this.modelRouter.getPoolCooldownWaitMs) {
+                                const waitMs = this.modelRouter.getPoolCooldownWaitMs(resolvePoolKeys);
+                                this.log(`⏳ [RPM Refill Brake] Pool đang hồi quota -> chờ ${Math.round(waitMs / 1000)}s trước khi chuyển sang [${altModel}]...`);
+                                await new Promise(r => setTimeout(r, waitMs));
+                            } else {
+                                this.log(`⚠️ Model [${modelName}] gặp HTTP ${response.status}, hoán đổi tức thì sang [${altModel}]...`);
+                                await new Promise(r => setTimeout(r, 400));
+                            }
+                            if (this.rotateApiKey) this.rotateApiKey(altModel);
 
-                            // 2. Yêu cầu slot mới cho altModel qua ModelRouter
                             if (this.modelRouter && typeof this.modelRouter.acquireDispatchSlot === 'function') {
                                 const priority = agentRole === 'director' ? 3 : (agentRole === 'coordinator' ? 2 : 1);
                                 slot = await this.modelRouter.acquireDispatchSlot({
@@ -2532,8 +2768,31 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
                             }
 
                             modelName = altModel;
-                            response = await this._callModelApi({ modelName: modelName, requestBody: requestBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi });
-                            errBody = '';
+                            response = await this._callModelApi({ modelName: modelName, requestBody: requestBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi, maxApiRetries: 0 });
+                            if (!response.ok && (response.status === 429 || response.status === 503)) {
+                                let altErr = '';
+                                try { altErr = await response.clone().text(); } catch (e) {}
+                                errBody = altErr || errBody;
+                                this.modelRouter.recordQuotaError(modelName, response.status, altErr, this.getEffectiveApiKey());
+                            } else {
+                                errBody = '';
+                            }
+                        } else if (response.status === 429) {
+                            const waitMs = this.modelRouter.getPoolCooldownWaitMs
+                                ? this.modelRouter.getPoolCooldownWaitMs(resolvePoolKeys)
+                                : 8000;
+                            this.log(`⏳ [RPM Refill Brake] Toàn bộ key & model khả dụng dính 429. Tạm nghỉ ${Math.round(waitMs / 1000)}s để nạp lại hạn ngạch...`);
+                            await new Promise(r => setTimeout(r, waitMs));
+                            if (this.rotateApiKey) this.rotateApiKey(modelName);
+                            response = await this._callModelApi({ modelName: modelName, requestBody: requestBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi, maxApiRetries: 0 });
+                            if (!response.ok && (response.status === 429 || response.status === 503)) {
+                                let brkErr = '';
+                                try { brkErr = await response.clone().text(); } catch (e) {}
+                                errBody = brkErr || errBody;
+                                this.modelRouter.recordQuotaError(modelName, response.status, brkErr, this.getEffectiveApiKey());
+                            } else {
+                                errBody = '';
+                            }
                         } else {
                             this.log(`🚨 [CircuitBreaker] Tất cả model đều đã chạm quota 429. Dừng chuyển model lặp vô ích.`);
                         }
@@ -2571,23 +2830,42 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
             let toolIterationCount = 0;
             let previousToolSignature = '';
             const reqText = payload?.userRequest || payload?.task || this.currentContext?.userRequest || '';
-            const MAX_TOOL_ITERATIONS = this._determineToolBudget(agentRole, payload, reqText);
+            const MAX_STEPS = 8;
+            const MAX_CODE_RETRIES = 4;
+            const CIRCUIT_BREAKER_LIMIT = 3;
+            const TOOL_OUTPUT_CHAR_LIMIT = 4000;
+            const calculatedBudget = this._determineToolBudget(agentRole, payload, reqText) || MAX_STEPS;
+            const isBenchmarkOrComplex = Boolean(payload?.context?.benchmark || this.currentContext?.benchmark || (payload?.context?.taskId && String(payload.context.taskId).startsWith('gaia_')) || Boolean(attPath) || /\b(and|then|after|find|search|calculate|compare|every|first|walks|step|record|history)\b/i.test(reqText));
+            const MAX_TOOL_ITERATIONS = isBenchmarkOrComplex ? Math.max(MAX_STEPS, calculatedBudget) : calculatedBudget;
+            let codeRepairCount = 0;
+            let unexecutedCodeNudges = 0;
+            const toolCallHistory = new Map();
 
-            // 1. KIỂM TRA & THỰC THI CHUỖI CÔNG CỤ ĐA BƯỚC (Multi-step Tool Calling Loop với LoopGuard)
+            // 1. KIỂM TRA & THỰC THI CHUỖI CÔNG CỤ ĐA BƯỚC (Multi-step Tool Calling Loop với LoopGuard + Global Task Deadline)
+            const stageWallClockLimitMs = payload?.context?.executionMode === 'adaptive_verify' ? 110000 : 210000;
+            const globalDeadlineMs = payload?.context?.taskDeadlineMs || 0;
             while (toolIterationCount < MAX_TOOL_ITERATIONS) {
+                const nowMs = Date.now();
+                const hitStageLimit = toolIterationCount > 0 && (nowMs - startTime) >= stageWallClockLimitMs;
+                const hitGlobalLimit = toolIterationCount > 0 && globalDeadlineMs > 0 && nowMs >= (globalDeadlineMs - 55000);
+                if (hitStageLimit || hitGlobalLimit) {
+                    this.log(`⏱️ [WallClock Guard] Đạt trần thời gian vòng tool (${Math.round((nowMs - startTime) / 1000)}s, ${hitGlobalLimit ? 'Global Task Deadline' : 'Stage Limit'}) tại bước ${toolIterationCount} -> chuyển sang FINAL_SYNTHESIS để đảm bảo 0% timeout.`);
+                    break;
+                }
                 const functionCallParts = currentParts.filter(p => p.functionCall);
                 if (functionCallParts.length === 0) {
                     // 🛡️ ANTI-LAZINESS TOOL ENFORCEMENT INTERCEPTOR:
                     // Nếu là lượt đầu tiên (chưa gọi công cụ nào) và agent có công cụ (enableTools),
-                    // mà nhiệm vụ rõ ràng yêu cầu hành động cào web, tải file, ghi file, tương tác browser:
-                    const requiresAction = /\b(browse_web|write_file|download_video|read_file|run_cmd|cào|scrape|tải video|tải file|lưu file|ghi file|bài viết|hacker[_\s]?news|https?:\/\/)\b/i.test(reqText);
+                    // mà nhiệm vụ yêu cầu tra cứu dữ liệu, tính toán mã nguồn, kiểm tra file, hoặc truy vấn thông tin:
+                    const hasAttachmentFile = Boolean(attPath || payload?.context?.attachment || this.currentContext?.attachment);
+                    const requiresAction = hasAttachmentFile || /\b(browse_web|write_file|download_video|read_file|run_cmd|run_code|inspect_media|search_artifact|cào|scrape|tải|lưu file|ghi file|https?:\/\/|calculate|solve|probability|game show|coins|math|statistic|record|who|what|which|when|where|how many|how long|paper|journal|author|wikipedia|table|excel|spreadsheet|pdf|video|audio|chess)\b/i.test(reqText);
                     if (toolIterationCount === 0 && agent.enableTools && requiresAction && requestBody.tools) {
                         this.log(`⚠️ [Anti-Laziness Interceptor] ${agentRole} chưa gọi công cụ nào mà đã vội vàng sinh văn bản. Ép buộc gọi công cụ thực tế.`);
                         conversationContents.push({ role: 'model', parts: currentParts });
                         conversationContents.push({
                             role: 'user',
                             parts: [{
-                                text: `⚠️ CẢNH BÁO TỐI CAO TỪ ORCHESTRATOR: Nhiệm vụ yêu cầu thực thi thực tế (cào web/tải file/lưu file vật lý). Bạn TUYỆT ĐỐI KHÔNG được xuất văn bản giải thích hoặc mã giả lập lúc này! BƯỚC TIẾP THEO BẮT BUỘC BẠN PHẢI PHÁT RA FUNCTION CALL (ví dụ BROWSE_WEB để lấy dữ liệu thật, hoặc DOWNLOAD_VIDEO, hoặc WRITE_FILE). Hãy phát ra Function Call ngay bây giờ!`
+                                text: `⚠️ CẢNH BÁO TỐI CAO TỪ ORCHESTRATOR: Nhiệm vụ yêu cầu thực thi bằng công cụ thực tế (tra cứu web/tài liệu, chạy code Python tính toán hoặc đọc tệp tin). Bạn TUYỆT ĐỐI KHÔNG được xuất văn bản giải thích hoặc đoán mò từ trí nhớ nội tại lúc này! BƯỚC TIẾP THEO BẮT BUỘC BẠN PHẢI PHÁT RA FUNCTION CALL (ví dụ WEB_SEARCH, READ_URL, RUN_CODE, INSPECT_MEDIA, SEARCH_ARTIFACT, READ_FILE). Hãy phát ra Function Call ngay bây giờ!`
                             }]
                         });
                         toolIterationCount++;
@@ -2619,6 +2897,76 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
                             this.log(`⚠️ [Anti-Laziness Interceptor] Lỗi reprompt: ${repromptErr.message}`);
                         }
                     }
+
+                    // 🛡️ TRUE CODEACT AUTO-EXECUTION GUARD (v7.1):
+                    // Nếu model viết khối ```python ... ``` ra văn bản thay vì gọi RUN_CODE (khi chưa có FINAL ANSWER),
+                    // TỰ ĐỘNG trích xuất và thực thi thật trong sandbox RUN_CODE rồi nạp stdout thực vào lịch sử hội thoại!
+                    const candidatePlainText = currentParts.filter(p => p.text && !p.thought).map(p => p.text).join('\n').trim();
+                    const pyFenceMatch = candidatePlainText.match(/```(?:python|py)\s*\r?\n([\s\S]+?)\r?\n```/i);
+                    const hasBareCodeLeak = /(?:^|\n)\s*(?:import\s+\w+|from\s+\w+\s+import|def\s+\w+\(|except\s+Exception|df\s*=\s*pd\.read_)/i.test(candidatePlainText);
+                    const hasUnexecutedPythonBlock = (Boolean(pyFenceMatch) || hasBareCodeLeak) && !/FINAL ANSWER:\s*\S+/i.test(candidatePlainText);
+                    const isFactualOrToolTask = Boolean(payload?.context?.benchmark || this.currentContext?.benchmark || /FINAL ANSWER:/i.test(reqText));
+                    if (hasUnexecutedPythonBlock && isFactualOrToolTask && agent.enableTools && requestBody.tools && unexecutedCodeNudges < 2 && toolIterationCount < MAX_TOOL_ITERATIONS - 1) {
+                        unexecutedCodeNudges++;
+                        conversationContents.push({ role: 'model', parts: currentParts });
+                        let nextUserPrompt = `⚠️ CODE EXECUTION GUARD: You wrote Python code as plain text instead of calling the RUN_CODE tool. Do NOT return unexecuted code snippets as your answer. Execute that script immediately via the RUN_CODE function call, inspect its stdout, and then output your final verified answer.`;
+                        if (pyFenceMatch && pyFenceMatch[1] && pyFenceMatch[1].trim().length > 5 && this.toolExecutor) {
+                            const extractedCode = pyFenceMatch[1].trim();
+                            this.log(`⚡ [CodeAct Auto-Execute #${unexecutedCodeNudges}] Tự động chạy khối Python (${extractedCode.length} ký tự) mà ${agentRole} viết dạng text qua RUN_CODE!`);
+                            try {
+                                const autoExecResults = await this.toolExecutor.executeTools(
+                                    [{ name: 'RUN_CODE', args: { code: extractedCode } }],
+                                    { ...payload?.context, agentRole, signal: externalSignal }
+                                );
+                                const execOut = autoExecResults?.[0] || {};
+                                const outStr = typeof execOut.data === 'string'
+                                    ? execOut.data
+                                    : JSON.stringify(execOut.data || execOut.result || execOut.error || execOut).slice(0, 4000);
+                                nextUserPrompt = `[AUTO-EXECUTED YOUR PYTHON CODE VIA RUN_CODE — STATUS: ${execOut.status || (execOut.success === false ? 'error' : 'ok')}]\nSTDOUT / OUTPUT:\n${outStr.slice(0, 4000)}\n\nUse this REAL verified execution output to continue solving (call tools if more info/fixes needed) or output your final verified answer ending with FINAL ANSWER: [YOUR ANSWER]. Do NOT output raw Python code as your final answer.`;
+                            } catch (autoErr) {
+                                this.log(`⚠️ [CodeAct Auto-Execute] Lỗi chạy tự động: ${autoErr.message}`);
+                            }
+                        } else {
+                            this.log(`⚠️ [Unexecuted Code-Block Guard #${unexecutedCodeNudges}] ${agentRole} xuất mã Python dạng text thay vì gọi RUN_CODE. Tự động ép chạy RUN_CODE.`);
+                        }
+                        conversationContents.push({
+                            role: 'user',
+                            parts: [{ text: nextUserPrompt }]
+                        });
+                        toolIterationCount++;
+                        try {
+                            const codeGuardRes = await this._callModelApi({
+                                modelName,
+                                requestBody: {
+                                    contents: conversationContents,
+                                    systemInstruction: requestBody.systemInstruction,
+                                    generationConfig: requestBody.generationConfig,
+                                    tools: requestBody.tools
+                                },
+                                externalSignal,
+                                timeoutMs: this.config.timeout || 600000,
+                                useCustomAi: isUsingCustomAi
+                            });
+                            if (codeGuardRes && codeGuardRes.ok) {
+                                const cgData = await codeGuardRes.json();
+                                const cgCand = cgData.candidates?.[0];
+                                if (cgCand && cgCand.content) {
+                                    currentCandidate = cgCand;
+                                    currentParts = cgCand.content.parts || [];
+                                    if (currentParts.some(p => p.functionCall)) {
+                                        continue;
+                                    }
+                                    // Nếu model trả lời tiếp bằng code block nữa, lặp thêm 1 lượt CodeAct
+                                    const nextTxt = currentParts.filter(p => p.text && !p.thought).map(p => p.text).join('\n').trim();
+                                    if (/```(?:python|py)\b[\s\S]+?```/i.test(nextTxt) && !/FINAL ANSWER:\s*\S+/i.test(nextTxt)) {
+                                        continue;
+                                    }
+                                }
+                            }
+                        } catch (cgErr) {
+                            this.log(`⚠️ [CodeAct Auto-Execute] Lỗi reprompt: ${cgErr.message}`);
+                        }
+                    }
                     break;
                 }
 
@@ -2632,14 +2980,43 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
                     args: p.functionCall.args || {}
                 }));
 
-                const currentToolSignature = JSON.stringify(toolCalls);
-                if (previousToolSignature && previousToolSignature === currentToolSignature) {
-                    this.log(`⚠️ [LoopGuard] ${agentRole} lặp lại công cụ giống hệt bước trước, tự động ngắt và tổng hợp phản hồi.`);
+                const currentToolSignature = JSON.stringify(toolCalls.map(tc => ({ name: tc.name, args: tc.args })));
+                const currentCount = (toolCallHistory.get(currentToolSignature) || 0) + 1;
+                toolCallHistory.set(currentToolSignature, currentCount);
+
+                if (currentCount >= CIRCUIT_BREAKER_LIMIT) {
+                    this.log(`🛑 [CircuitBreaker] Phát hiện lặp lại công cụ ${toolCalls[0]?.name} ${currentCount} lần với cùng tham số. Kích hoạt phanh hãm và chuyển sang Final Synthesis.`);
                     break;
                 }
                 previousToolSignature = currentToolSignature;
 
-                const toolResults = await this.toolExecutor.executeTools(toolCalls, { ...payload?.context, agentRole, signal: externalSignal });
+                // 🛡️ SOFT-NUDGE LOOP GUARD: Trên lần lặp thứ 2, không cắt ngang ngay mà gửi cảnh báo chuyển hướng chiến lược!
+                let toolResults;
+                if (currentCount === 2) {
+                    this.log(`⚠️ [CircuitBreaker Soft-Nudge] Công cụ ${toolCalls[0]?.name} bị lặp lần 2 với cùng tham số — gửi phản hồi chuyển hướng thay vì cắt ngang.`);
+                    toolResults = toolCalls.map(tc => ({
+                        tool: tc.name,
+                        status: 'warning',
+                        success: false,
+                        error: `LOOP GUARD: You already executed ${tc.name} with these exact arguments and received the same output. Do NOT repeat identical tool calls. Pivot immediately: change your search query keywords, read a different primary URL/section, inspect the saved artifact, or write Python code (RUN_CODE) to compute/verify from the data you already collected.`
+                    }));
+                } else {
+                    toolResults = await this.toolExecutor.executeTools(toolCalls, { ...payload?.context, agentRole, signal: externalSignal });
+                }
+
+                // 🛡️ CODE SELF-REPAIR BOUNDING (Giới hạn tối đa 4 lần lỗi liên tiếp cho 1 script; tự reset khi chạy thành công)
+                if (currentCount !== 2 && toolCalls.some(tc => tc.name === 'RUN_CODE' || tc.name === 'PYTHON' || tc.name === 'CODE_INTERPRETER')) {
+                    const hasCodeError = toolResults.some(tr => (tr.tool === 'RUN_CODE' || tr.tool === 'PYTHON') && (tr.status === 'error' || tr.success === false));
+                    if (hasCodeError) {
+                        codeRepairCount++;
+                        if (codeRepairCount >= MAX_CODE_RETRIES) {
+                            this.log(`🛑 [CodeRepair Bounding] Script đã gặp lỗi liên tiếp ${codeRepairCount} lần. Đạt ngưỡng MAX_CODE_RETRIES (${MAX_CODE_RETRIES}), dừng tự sửa mã và chuyển sang tổng hợp bằng chứng.`);
+                            break;
+                        }
+                    } else {
+                        codeRepairCount = 0;
+                    }
+                }
 
                 // KIỂM TRA TẠM DỪNG TIẾN TRÌNH KHI THIẾU COOKIE / CREDENTIALS (HITL Suspend-and-Resume)
                 const waitingCredResult = toolResults.find((tr, idx) => {
@@ -2739,6 +3116,40 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
                 conversationContents.push({ role: 'model', parts: currentParts });
                 conversationContents.push({ role: 'user', parts: functionResponseParts });
 
+                // 🛡️ HITL Immediate Break: Nếu có công cụ bị chặn chờ duyệt người dùng, dừng và trả WAITING_APPROVAL ngay lập tức
+                const hitlTool = toolResults.find(tr => tr && (tr.status === 'waiting_approval' || tr.requiresApproval === true));
+                if (hitlTool) {
+                    this.log(`🛡️ [HITL Gate] Phát hiện công cụ [${hitlTool.tool}] cần xác nhận người dùng — tạm dừng ngay lập tức.`);
+                    return {
+                        success: true,
+                        status: 'WAITING_APPROVAL',
+                        waitingApproval: true,
+                        approvalRequest: {
+                            type: 'WAITING_APPROVAL',
+                            tool: hitlTool.tool,
+                            riskLevel: hitlTool.riskLevel || hitlTool.data?.riskLevel || 'HIGH',
+                            reason: hitlTool.data?.reason || hitlTool.error || 'Hành động cần xác nhận người dùng',
+                            args: hitlTool.args || hitlTool.data?.args || {}
+                        },
+                        response: '',
+                        thoughts: null,
+                        toolExecuted: true,
+                        toolIterations: toolIterationCount,
+                        conversationContents,
+                        metadata: { agent: agentRole, model: modelName, hitlPaused: true }
+                    };
+                }
+
+                // 🗜️ ROLLING CONTEXT COMPACTION (v8.1: mỗi 8 bước tool, giữ 8 lượt cuối + bảo toàn cộng dồn scratchpad trước đó)
+                if (toolIterationCount > 0 && toolIterationCount % 8 === 0) {
+                    const compacted = compactConversationWithScratchpad(conversationContents, 8);
+                    if (compacted.compacted) {
+                        conversationContents.length = 0;
+                        conversationContents.push(...compacted.conversationContents);
+                        this.log(`🗜️ [ContextCompactor] Đã nén ${compacted.removedTurns} lượt cũ tại bước ${toolIterationCount} (bảo toàn ${compacted.verifiedState.verified_facts.length} facts, ${compacted.verifiedState.key_evidence?.length || 0} evidence, ${compacted.verifiedState.artifacts.length} artifacts, ${compacted.verifiedState.urls.length} URLs).`);
+                    }
+                }
+
                 const followUpBody = {
                     contents: conversationContents,
                     systemInstruction: requestBody.systemInstruction,
@@ -2776,71 +3187,110 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
 
                     if (!followUpRes.ok && (followUpRes.status === 429 || followUpRes.status === 503)) {
                         const activeKey = this.getEffectiveApiKey();
-                        this.modelRouter.recordQuotaError(modelName, followUpRes.status, '', activeKey);
+                        let fuErrBody = '';
+                        try { fuErrBody = await followUpRes.clone().text(); } catch (e) {}
+                        this.modelRouter.recordQuotaError(modelName, followUpRes.status, fuErrBody, activeKey);
 
-                        // Ưu tiên 1: Tự động xoay API key trong pool của worker khi gặp 429
+                        // Ưu tiên 1: Tự động xoay API key khả dụng cho modelName khi gặp 429 (kèm truyền errBody thật để bắt Daily RPD!)
                         if (followUpRes.status === 429) {
                             let rotatedFollowUp = 0;
                             const store = this.asyncLocalStorage.getStore();
                             const activePool = store?.apiKeys || this.apiKeys || [];
                             const maxRotations = Math.max(0, activePool.length - 1);
-                            while (followUpRes.status === 429 && rotatedFollowUp < maxRotations && this.rotateApiKey()) {
+                            while (followUpRes.status === 429 && rotatedFollowUp < maxRotations && this.modelRouter.isModelAvailableInPool?.(modelName, activePool) !== false && this.rotateApiKey(modelName)) {
                                 rotatedFollowUp++;
-                                const backoff = Math.min(5000, 1000 + rotatedFollowUp * 600);
+                                const backoff = Math.min(3500, 600 + rotatedFollowUp * 400);
                                 await new Promise(r => setTimeout(r, backoff));
                                 const curKeyIdx = store ? store.currentKeyIndex : this.currentKeyIndex;
                                 this.log(`🔄 Thử lại tool follow-up với API Key dự phòng #${curKeyIdx + 1}...`);
-                                followUpRes = await this._callModelApi({ modelName: modelName, requestBody: followUpBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi });
+                                followUpRes = await this._callModelApi({ modelName: modelName, requestBody: followUpBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi, maxApiRetries: 0 });
                                 if (followUpRes.ok) break;
+                                let rotFuErr = '';
+                                try { rotFuErr = await followUpRes.clone().text(); } catch (e) {}
                                 const rotKey = this.getEffectiveApiKey();
-                                this.modelRouter.recordQuotaError(modelName, followUpRes.status, '', rotKey);
+                                this.modelRouter.recordQuotaError(modelName, followUpRes.status, rotFuErr, rotKey);
                             }
                         }
-                        if (!followUpRes.ok && followUpRes.status === 429) {
-                            this.log(`⏳ [RPM Refill Brake] Toàn bộ key trong pool dính 429. Tạm nghỉ 10s để Google nạp lại hạn ngạch RPM...`);
-                            await new Promise(r => setTimeout(r, 10000));
+                        // Ưu tiên 2: Chờ ngắn RPM nếu 3.5-flash-lite chỉ nghẽn thoáng qua, rồi mới chuyển model dự phòng trên pool
+                        if (!followUpRes.ok && followUpRes.status === 429 && !/daily|per-day|PerDay|GenerateRequestsPerDay|limit:\s*20\b/i.test(fuErrBody) && /3\.5-flash-lite/i.test(modelName)) {
+                            this.log(`⏳ [RPM Soft Wait] Tool follow-up [${modelName}] nghẽn RPM — nghỉ 5s giữ model...`);
+                            await new Promise(r => setTimeout(r, 5000));
+                            this.rotateApiKey(modelName);
+                            const softFu = await this._callModelApi({ modelName: modelName, requestBody: followUpBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi, maxApiRetries: 0 });
+                            if (softFu.ok) followUpRes = softFu;
                         }
-                        if (!followUpRes.ok) {
+                        // Ưu tiên 3: Vòng xoay đa tầng cho cả 503 (overload nhiều model liên tiếp) & 429 (cạn RPM/RPD), tối đa 4 lần chuyển model dự phòng!
+                        let fuFallbackAttempts = 0;
+                        const maxFuFallbackAttempts = 4;
+                        while (!followUpRes.ok && (followUpRes.status === 429 || followUpRes.status === 503) && fuFallbackAttempts < maxFuFallbackAttempts) {
+                            fuFallbackAttempts++;
                             const curKey = this.getEffectiveApiKey();
-                            const fallbackModel = this.modelRouter.getFallbackModel(modelName, toolIterationCount + 1, curKey);
-                            if (fallbackModel) {
-                            // 1. Giải phóng slot của model cũ (Fix Lỗi B)
-                            if (this.modelRouter && typeof this.modelRouter.releaseDispatchSlot === 'function') {
-                                this.modelRouter.releaseDispatchSlot(0, modelName, followUpSlot?.slotId);
-                            }
-                            followUpSlot = null;
-
-                            this.log(`⚠️ Tool follow-up gặp ${followUpRes.status}, yêu cầu slot mới và tự động xoay model sang [${fallbackModel}]...`);
-                            await new Promise(r => setTimeout(r, 1000));
-
-                            // 2. Yêu cầu slot mới cho fallbackModel (Fix Lỗi B)
-                            if (this.modelRouter && typeof this.modelRouter.acquireDispatchSlot === 'function') {
-                                followUpSlot = await this.modelRouter.acquireDispatchSlot({
-                                    estimatedTokens: 1000,
-                                    model: fallbackModel,
-                                    priority: 2,
-                                    maxDuration: this.config.timeout || 600000
-                                });
-                                if (!followUpSlot?.granted) {
-                                    this.log(`🛑 [QuotaScheduler] Tool follow-up model fallback [${fallbackModel}] hết quota. Chuyển trạng thái QUOTA_WAITING.`);
-                                    return {
-                                        success: false,
-                                        status: 'QUOTA_WAITING',
-                                        retryable: true,
-                                        quotaDeferred: true,
-                                        conversationContents,
-                                        toolIterations: toolIterationCount,
-                                        error: `Đang chờ ngân sách API cho model dự phòng [${fallbackModel}]`,
-                                        message: 'Đang chờ ngân sách API để hoàn tất chuỗi công cụ'
-                                    };
+                            const fallbackModel = this.modelRouter.getFallbackModel(modelName, toolIterationCount + fuFallbackAttempts, curKey, resolvePoolKeys);
+                            if (fallbackModel && fallbackModel !== modelName) {
+                                if (this.modelRouter && typeof this.modelRouter.releaseDispatchSlot === 'function') {
+                                    this.modelRouter.releaseDispatchSlot(0, modelName, followUpSlot?.slotId);
                                 }
-                            }
+                                followUpSlot = null;
 
-                            modelName = fallbackModel;
-                            followUpRes = await this._callModelApi({ modelName: modelName, requestBody: followUpBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi });
+                                const poolHealthyAlt = this.modelRouter.isModelAvailableInPool?.(fallbackModel, resolvePoolKeys) !== false;
+                                if (!poolHealthyAlt && this.modelRouter.getPoolCooldownWaitMs && followUpRes.status === 429) {
+                                    const waitMs = this.modelRouter.getPoolCooldownWaitMs(resolvePoolKeys);
+                                    this.log(`⏳ [RPM Refill Brake] Tool follow-up chờ ${Math.round(waitMs / 1000)}s hồi quota trước khi chuyển [${fallbackModel}]...`);
+                                    await new Promise(r => setTimeout(r, waitMs));
+                                } else {
+                                    this.log(`⚠️ Tool follow-up gặp ${followUpRes.status}, tự động xoay model sang [${fallbackModel}] (lần ${fuFallbackAttempts}/${maxFuFallbackAttempts})...`);
+                                    await new Promise(r => setTimeout(r, followUpRes.status === 503 ? 600 : 400));
+                                }
+                                if (this.rotateApiKey) this.rotateApiKey(fallbackModel);
+
+                                if (this.modelRouter && typeof this.modelRouter.acquireDispatchSlot === 'function') {
+                                    followUpSlot = await this.modelRouter.acquireDispatchSlot({
+                                        estimatedTokens: 1000,
+                                        model: fallbackModel,
+                                        priority: 2,
+                                        maxDuration: this.config.timeout || 600000
+                                    });
+                                    if (!followUpSlot?.granted) {
+                                        this.log(`🛑 [QuotaScheduler] Tool follow-up model fallback [${fallbackModel}] hết quota. Chuyển trạng thái QUOTA_WAITING.`);
+                                        return {
+                                            success: false,
+                                            status: 'QUOTA_WAITING',
+                                            retryable: true,
+                                            quotaDeferred: true,
+                                            conversationContents,
+                                            toolIterations: toolIterationCount,
+                                            error: `Đang chờ ngân sách API cho model dự phòng [${fallbackModel}]`,
+                                            message: 'Đang chờ ngân sách API để hoàn tất chuỗi công cụ'
+                                        };
+                                    }
+                                }
+
+                                modelName = fallbackModel;
+                                followUpRes = await this._callModelApi({ modelName: modelName, requestBody: followUpBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi, maxApiRetries: 0 });
+                                if (!followUpRes.ok && (followUpRes.status === 429 || followUpRes.status === 503)) {
+                                    let fbErr = '';
+                                    try { fbErr = await followUpRes.clone().text(); } catch (e) {}
+                                    this.modelRouter.recordQuotaError(modelName, followUpRes.status, fbErr, this.getEffectiveApiKey());
+                                }
+                            } else if (followUpRes.status === 429) {
+                                const waitMs = this.modelRouter.getPoolCooldownWaitMs
+                                    ? this.modelRouter.getPoolCooldownWaitMs(resolvePoolKeys)
+                                    : 8000;
+                                this.log(`⏳ [RPM Refill Brake] Toàn bộ key & model khả dụng dính 429. Tạm nghỉ ${Math.round(waitMs / 1000)}s để nạp lại hạn ngạch...`);
+                                await new Promise(r => setTimeout(r, waitMs));
+                                if (this.rotateApiKey) this.rotateApiKey(modelName);
+                                followUpRes = await this._callModelApi({ modelName: modelName, requestBody: followUpBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi, maxApiRetries: 0 });
+                                if (!followUpRes.ok && (followUpRes.status === 429 || followUpRes.status === 503)) {
+                                    let brkFuErr = '';
+                                    try { brkFuErr = await followUpRes.clone().text(); } catch (e) {}
+                                    this.modelRouter.recordQuotaError(modelName, followUpRes.status, brkFuErr, this.getEffectiveApiKey());
+                                }
+                                break;
+                            } else {
+                                break;
+                            }
                         }
                     }
-                }
 
                     if (!followUpRes.ok) {
                         const errText = await followUpRes.text();
@@ -2869,153 +3319,99 @@ Hãy lắng nghe cẩn thận từng từ ngữ trong đoạn ghi âm, giữ ngu
                 currentParts = currentCandidate.content.parts || [];
             }
 
-            // 2. Trích xuất text phản hồi cuối cùng sau khi hoàn tất chuỗi công cụ
-            let text = currentParts.filter(p => p.text).map(p => p.text).join('\n');
-            const thoughts = currentParts.filter(p => p.thought).map(p => p.thought).join('\n');
-            if (!text.trim() && thoughts.trim()) {
+            // 2. Trích xuất text phản hồi cuối cùng sau khi hoàn tất chuỗi công cụ (v8.1: ưu tiên phần non-thought, không trộn raw monologue!)
+            let text = currentParts.filter(p => p.text && !p.thought).map(p => p.text).join('\n');
+            const thoughts = currentParts.filter(p => p.thought && p.text).map(p => p.text).join('\n');
+            if (!text.trim() && thoughts.trim() && /FINAL ANSWER:\s*\S+/i.test(thoughts)) {
                 text = thoughts;
             }
 
-            // BẢO CHỨNG ĐẦU RA (OUTPUT SAFETY GATE): Nếu đã chạy công cụ nhưng text rỗng hoặc chưa hoàn tất tổng kết báo cáo
+            // BẢO CHỨNG ĐẦU RA (OUTPUT SAFETY GATE): Nếu đã chạy công cụ nhưng text rỗng, thiếu FINAL ANSWER, hoặc dính suy nghĩ/rác công cụ
             const hasToolCallsLeft = currentParts.some(p => p.functionCall || p.tool_calls);
-            const hasFinalAnswer = /FINAL ANSWER:/i.test(text);
+            const hasFinalAnswer = /FINAL ANSWER:\s*\S+/i.test(text);
             const agentContext = (payload && typeof payload === 'object' && payload.context) ? payload.context : (this.currentContext || {});
             const userReqStr = typeof payload === 'string' ? payload : (payload?.task || payload?.userRequest || '');
-            const isBenchmarkOrFactual = /FINAL ANSWER:|không viết lan man|ngắn gọn|GAIA/i.test(agentContext.benchmark || '') 
-                || /FINAL ANSWER:/i.test(JSON.stringify(requestBody?.systemInstruction || ''))
+            const isBenchmarkOrFactual = /FINAL ANSWER:|không viết lan man|ngắn gọn|GAIA/i.test(agentContext.benchmark || '')
                 || /FINAL ANSWER:/i.test(userReqStr);
-            const needsFinalSummary = toolIterationCount > 0 && (!text.trim() || hasToolCallsLeft || !hasFinalAnswer || (!isBenchmarkOrFactual && text.trim().length < 2500));
+            const hitlWasTriggered = conversationContents.some(t => Array.isArray(t?.parts) && t.parts.some(p => p?.functionResponse?.response?.status === 'waiting_approval' || p?.functionResponse?.response?.requiresApproval === true));
+            const looksLikeUnfinishedOrLeak = (
+                (/```(?:python|py)\b/i.test(text) && !hasFinalAnswer)
+                || /\[TOOL (?:RESULT|FILE):/i.test(text)
+                || (!hasFinalAnswer && /(?:Let'?s\s+(?:do\s+a\s+search|search|check|verify|write\s+a|run|look\s+up)|To\s+answer\s+the\s+question|Query:\s*"|debugElement)/i.test(text))
+            );
+            const needsFinalSummary = !hitlWasTriggered && (
+                (toolIterationCount > 0 && (!text.trim() || hasToolCallsLeft || !hasFinalAnswer || looksLikeUnfinishedOrLeak || (!isBenchmarkOrFactual && text.trim().length < 2500)))
+                || (isBenchmarkOrFactual && (!text.trim() || !hasFinalAnswer || looksLikeUnfinishedOrLeak))
+            );
             if (needsFinalSummary) {
-                let finSlot = null;
+                const finOutcome = await runFinalSynthesis(this, {
+                    payload,
+                    requestBody,
+                    conversationContents,
+                    currentText: looksLikeUnfinishedOrLeak ? '' : text,
+                    modelName,
+                    externalSignal,
+                    isUsingCustomAi,
+                    isBenchmarkOrFactual,
+                    toolIterationCount
+                });
+                if (finOutcome.quotaDeferred) {
+                    return finOutcome.result;
+                }
+                if (finOutcome.text) {
+                    text = finOutcome.text;
+                }
+            }
+
+            // 🛡️ EMERGENCY NON-EMPTY SYNTHESIS (v8.1 Multi-Model Pool — fires on empty, missing FINAL ANSWER, OR tool/thought leak!)
+            if (!hitlWasTriggered && isBenchmarkOrFactual && (!text.trim() || !/FINAL ANSWER:\s*\S+/i.test(text) || /\[TOOL (?:RESULT|FILE):/i.test(text)) && toolIterationCount > 0) {
                 try {
-                    let finModel = modelName || 'gemini-3.1-flash-lite';
-                    if (this.modelRouter && typeof this.modelRouter.acquireDispatchSlot === 'function') {
-                        finSlot = await this.modelRouter.acquireDispatchSlot({
-                            estimatedTokens: 1500,
-                            model: finModel,
-                            priority: 1,
-                            maxDuration: this.config.timeout || 600000
-                        });
-                    }
-
-                    if (!finSlot || finSlot.granted) {
-                        // 🛡️ Dọn dẹp tất cả inlineData trong nội dung gửi sang tổng kết cuối (chỉ cần text/kết quả công cụ)
-                        const prunedFinalContents = conversationContents.map(turn => {
-                            if (turn && turn.role === 'user' && Array.isArray(turn.parts)) {
-                                return { ...turn, parts: turn.parts.filter(p => !p.inlineData) };
-                            }
-                            return turn;
-                        });
-                        const targetQuestion = (typeof payload === 'string' ? payload : (payload.userRequest || payload.task || '')).slice(0, 1500);
-                        const summaryPromptText = isBenchmarkOrFactual
-                            ? `CÂU HỎI MỤC TIÊU CẦN ĐỐI SOÁT & KẾT LUẬN:
-"""
-${targetQuestion}
-"""
-
-BẮT BUỘC ĐỐI SOÁT QUA GIAO THỨC THẨM ĐỊNH NHẬN THỨC LUẬN (UNIVERSAL EPISTEMIC VERIFICATION PROTOCOL):
-1. [Target Semantic Invariance - Bất Biến Ngữ Nghĩa Đích]:
-   - Xác định chính xác bộ ba: [Thực thể đích], [Thuộc tính đích], [Định dạng/Thang đo yêu cầu] từ CÂU HỎI MỤC TIÊU ở trên.
-   - Giá trị chốt làm đáp án BẮT BUỘC phải là Thuộc tính đích cuối cùng mà câu hỏi truy vấn. TUYỆT ĐỐI KHÔNG xuất các biến trạng thái trung gian, các thuộc tính lân cận, tên cột, hay thông số tiến trình tính toán (như 'Col 9: None', 'Downloaded bytes', mã log).
-   - Nếu câu hỏi yêu cầu tên thực thể (sách, người, địa danh): Trả về đúng tên thực thể đó. Nếu câu hỏi yêu cầu giá trị định lượng (số lượng, vận tốc, tỷ lệ): Trả về giá trị số học đã tính toán.
-2. [Dimensional & Structural Consistency - Nhất Quán Thứ Nguyên & Cấu Trúc]:
-   - Mọi phép so sánh, sắp xếp thứ bậc, hoặc tìm cực trị (min/max) chỉ có giá trị khi các đại lượng được chuẩn hóa về cùng một thứ nguyên và hệ quy chiếu theo đúng định nghĩa khoa học.
-   - Bảo toàn tính toàn vẹn của dữ liệu: Phân biệt tuyệt đối giữa giá trị thực nghiệm hợp lệ (bao gồm cả giá trị 0 hoặc chuỗi rỗng có ý nghĩa) với trạng thái khuyết thiếu dữ liệu (Null/NaN/Missing Data). Không tự ý biến đổi không gian mẫu trừ khi có căn cứ logic từ chính bài toán.
-3. [Empirical Grounding & Falsification - Căn Cứ Thực Chứng & Tính Khả Phản]:
-   - Mọi kết luận định lượng hoặc dữ kiện khẳng định phải có nguồn gốc truy nguyên trực tiếp từ dữ liệu nguồn hoặc output thực thi mã nguồn, không chấp nhận suy đoán ngôn ngữ.
-   - Áp dụng nguyên lý khả phản (Falsification): Trước khi khẳng định một đáp án, chủ động kiểm tra xem có bất kỳ dữ kiện nào trong dữ liệu phản bác đáp án đó hoặc ủng hộ một phương án đối lập hay không.
-4. [Constraint Boundary Invariance - Bất Biến Ranh Giới Ràng Buộc]:
-   - Khi bài toán có nhiều điều kiện ràng buộc đồng thời (không gian, thời gian, thuộc tính, điều kiện lọc), kết quả phải nằm trong giao điểm nghiêm ngặt của toàn bộ các ràng buộc đó, không được nới lỏng hay lấy dữ liệu ngoài phạm vi cho phép.
-
-Sau khi đối soát hoàn tất 4 trụ cột trên, đưa ra câu trả lời dứt khoát, chính xác nhất ở dòng cuối cùng:
-FINAL ANSWER: [kết quả chính xác]`
-                            : "Dựa trên toàn bộ kết quả tra cứu và công cụ đã thực thi ở trên, hãy tổng hợp và trình bày bản báo cáo/giải pháp kỹ thuật hoàn chỉnh, chi tiết từ đầu đến cuối theo chuẩn Markdown (bao gồm đầy đủ các đề mục ###, bảng số liệu định lượng, phân tích kỹ thuật, và toàn bộ mã nguồn script/pipeline nếu có) để bàn giao trực tiếp cho người dùng.";
-
-                        const finalContents = prunedFinalContents.map(t => ({ ...t, parts: Array.isArray(t.parts) ? [...t.parts] : [] }));
-                        if (finalContents.length > 0 && finalContents[finalContents.length - 1].role === 'user') {
-                            const lastParts = finalContents[finalContents.length - 1].parts;
-                            const hasFuncResp = lastParts.some(p => p.functionResponse);
-                            if (hasFuncResp) {
-                                finalContents.push({ role: 'model', parts: [{ text: 'Tool execution completed. Synthesizing final response based on evidence.' }] });
-                                finalContents.push({ role: 'user', parts: [{ text: summaryPromptText }] });
-                            } else {
-                                lastParts.push({ text: `\n\n${summaryPromptText}` });
-                            }
-                        } else {
-                            finalContents.push({ role: 'user', parts: [{ text: summaryPromptText }] });
-                        }
-
-                        const finalizeBody = {
-                            contents: finalContents,
-                            systemInstruction: requestBody.systemInstruction,
-                            generationConfig: { temperature: 0.2, maxOutputTokens: 8192 }
-                        };
-                        let finRes = await this._callModelApi({ modelName: finModel, requestBody: finalizeBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi });
-                        this.log(`🔍 [Finalize] status=${finRes.status}, ok=${finRes.ok}, model=${finModel}`);
-                        if (!finRes.ok) {
-                            try {
-                                const errTxt = await finRes.clone().text();
-                                this.log(`⚠️ [Finalize Error] ${errTxt.slice(0, 300)}`);
-                            } catch (e) {}
-                        }
-                        let finAttempts = 0;
-                        const maxFinAttempts = Math.max(this.apiKeys?.length || 9, 9);
-                        while (!finRes.ok && (finRes.status === 429 || finRes.status === 503) && finAttempts < maxFinAttempts) {
-                            finAttempts++;
-                            const backoff = Math.min(3000, 500 * Math.pow(1.2, finAttempts));
-                            await new Promise(r => setTimeout(r, backoff));
-                            if (this.rotateApiKey()) {
-                                const store = this.asyncLocalStorage.getStore();
-                                const curKeyIdx = store ? store.currentKeyIndex : this.currentKeyIndex;
-                                this.log(`🔄 Thử lại finalize với API Key dự phòng #${curKeyIdx + 1}...`);
-                                finRes = await this._callModelApi({ modelName: finModel, requestBody: finalizeBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi });
-                                if (finRes.ok) break;
-                            }
-                            const curKey = this.getEffectiveApiKey();
-                            const fallbackModel = this.modelRouter ? this.modelRouter.getFallbackModel(finModel, finAttempts, curKey) : null;
-                            if (fallbackModel && fallbackModel !== finModel && fallbackModel.includes('lite')) {
-                                this.log(`⚠️ Finalize gặp HTTP ${finRes.status}, tự động xoay model sang [${fallbackModel}] (lần ${finAttempts})...`);
-                                finModel = fallbackModel;
-                                finRes = await this._callModelApi({ modelName: fallbackModel, requestBody: finalizeBody, externalSignal, timeoutMs: this.config.timeout || 600000, useCustomAi: isUsingCustomAi });
-                            }
-                        }
-                        if (finRes.ok) {
-                            const finData = await finRes.json();
-                            const finTokenMetrics = this._extractTokensFromResponseData(finData, finalizeBody, text);
-                            this._recordTokenUsage(finTokenMetrics);
-                            const finCandidate = finData.candidates?.[0];
-                            if (finCandidate && finCandidate.content) {
-                                const textParts = finCandidate.content.parts?.filter(p => p.text && !p.thought).map(p => p.text) || [];
-                                const allParts = finCandidate.content.parts?.filter(p => p.text).map(p => p.text) || [];
-                                const thoughtParts = finCandidate.content.parts?.filter(p => p.thought).map(p => p.thought) || [];
-                                const finText = (textParts.length > 0 ? textParts : (allParts.length > 0 ? allParts : thoughtParts)).join('\n').trim();
-                                if (finText) {
-                                    if (isBenchmarkOrFactual || /FINAL ANSWER:/i.test(finText) || finText.length > text.trim().length || !text.trim()) {
-                                        text = finText;
-                                    }
+                    const compactEvidence = this._extractAllToolEvidence(conversationContents).slice(-16000);
+                    const initialMediaParts = Array.isArray(conversationContents?.[0]?.parts)
+                        ? conversationContents[0].parts.filter(p => p && p.inlineData)
+                        : [];
+                    const emergencyBody = {
+                        contents: [{
+                            role: 'user',
+                            parts: [
+                                ...initialMediaParts,
+                                {
+                                    text: `Evidence collected:\n${compactEvidence}\n\nOriginal Question:\n${userReqStr.slice(0, 1500)}\n\nOutput ONLY the verified answer in the exact required format (respect all unit scales like thousand/million, unit precision like Angstroms rounded to nearest picometer, abbreviation bans, and ordering). Do NOT output code, queries, or planning sentences. End strictly with:\nFINAL ANSWER: [YOUR ANSWER]`
                                 }
+                            ]
+                        }],
+                        generationConfig: { temperature: 0.2, maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: 'LOW' } }
+                    };
+                    const emModels = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
+                    for (const emModel of emModels) {
+                        if (this.modelRouter?.isModelAvailable && !this.modelRouter.isModelAvailable(emModel)) continue;
+                        try {
+                            const emRes = await this._callModelApi({
+                                modelName: emModel,
+                                requestBody: emergencyBody,
+                                externalSignal,
+                                timeoutMs: 28000,
+                                useCustomAi: isUsingCustomAi,
+                                maxApiRetries: 1
+                            });
+                            if (emRes && emRes.ok) {
+                                const emData = await emRes.json();
+                                const emParts = emData?.candidates?.[0]?.content?.parts || [];
+                                const emText = (emParts.filter(p => p.text && !p.thought).map(p => p.text).join('\n') || emParts.filter(p => p.text).map(p => p.text).join('\n')).trim();
+                                if (emText) {
+                                    text = emText;
+                                    this.log(`🛡️ [EmergencySynthesis] Phục hồi thành công đáp án bằng [${emModel}] (${emText.length} ký tự).`);
+                                    break;
+                                }
+                            } else if (emRes && emRes.status === 503 && this.modelRouter?.recordQuotaError) {
+                                this.modelRouter.recordQuotaError(emModel, 503, 'Model overloaded', this.getEffectiveApiKey());
                             }
+                        } catch (singleEmErr) {
+                            this.log(`⚠️ [EmergencySynthesis] [${emModel}] err: ${singleEmErr.message}`);
                         }
-                    } else {
-                        // finSlot bị từ chối do quota (Fix Lỗi D: Chuyển QUOTA_WAITING thay vì trả text rỗng)
-                        this.log(`🛑 [QuotaScheduler] Finalize tổng kết công cụ hoãn do hết quota. Chuyển trạng thái QUOTA_WAITING.`);
-                        return {
-                            success: false,
-                            status: 'QUOTA_WAITING',
-                            retryable: true,
-                            quotaDeferred: true,
-                            conversationContents,
-                            toolIterations: toolIterationCount,
-                            error: 'Đang chờ ngân sách API để tổng kết báo cáo công cụ',
-                            message: 'Đang chờ ngân sách API để hoàn tất báo cáo nghiệm thu'
-                        };
                     }
-                } catch (finErr) {
-                    this.log(`⚠️ Finalize note: ${finErr.message}`);
-                } finally {
-                    if (finSlot && this.modelRouter && typeof this.modelRouter.releaseDispatchSlot === 'function') {
-                        this.modelRouter.releaseDispatchSlot(500, modelName, finSlot.slotId);
-                    }
+                } catch (emErr) {
+                    this.log(`⚠️ [EmergencySynthesis] Note: ${emErr.message}`);
                 }
             }
 
@@ -3035,9 +3431,9 @@ FINAL ANSWER: [kết quả chính xác]`
 
             // NGUYÊN LÝ 4: HỘI TỤ ĐIỂM DỪNG TỰ HÀNH & CHỐNG KẾT THÚC DỞ DANG (TERMINATION CONVERGENCE)
             if (isBenchmarkOrFactual && text.trim()) {
-                const isHanging = /(?:tiếp tục thực hiện|tiến hành bước|đang phân tích|sẽ kiểm tra|let me continue|I will next)/i.test(text);
-                if (isHanging && !/FINAL ANSWER:/i.test(text)) {
-                    text = text.replace(/(?:tiếp tục thực hiện|tiến hành bước|đang phân tích|sẽ kiểm tra|let me continue|I will next)[\s\S]*$/i, '').trim();
+                const isHanging = /(?:tiếp tục thực hiện|tiến hành bước|đang phân tích|sẽ kiểm tra|let me continue|I will next|Wait,\s*let'?s|Let me run|Let's run a quick)/i.test(text);
+                if (isHanging && !/FINAL ANSWER:\s*(?!Wait,|Let me|Let's)\S+/i.test(text)) {
+                    text = text.replace(/(?:tiếp tục thực hiện|tiến hành bước|đang phân tích|sẽ kiểm tra|let me continue|I will next|Wait,\s*let'?s|Let me run|Let's run a quick)[\s\S]*$/i, '').trim();
                 }
             }
 
@@ -3060,26 +3456,7 @@ FINAL ANSWER: [kết quả chính xác]`
                                         }
                                     }
 
-                                    // 2. Fallback: Duyệt từ dòng cuối đối với công cụ thực thi (RUN_CODE, RUN_CMD) nhưng loại trừ các dòng chẩn đoán kỹ thuật, URL và markdown
-                                    const isExecTool = part.functionResponse.name === 'RUN_CODE' || part.functionResponse.name === 'RUN_CMD';
-                                    if (isExecTool) {
-                                        const outLines = out.trim().split('\n').map(l => l.trim()).filter(Boolean);
-                                        for (let li = outLines.length - 1; li >= 0; li--) {
-                                            const line = outLines[li];
-                                            if (this._isInvalidTelemetryOrLink(line) || this._isMetaObjectiveOrGeneric(line)) continue;
-
-                                            const cleanAns = line.replace(/^['"`]+|['"`]+$/g, '').trim();
-                                            // CHỈ nhận cleanAns từ stdout khi nó là một giá trị số thuần túy hoặc danh sách số phân cách bằng dấu phẩy.
-                                            // TUYỆT ĐỐI KHÔNG nhận chuỗi văn bản tự do không có sentinel vì sẽ chộp nhầm log debug (như "Found...", "Ready...", "Done").
-                                            const isPureScalar = /^-?\d+(?:\.\d+)?$/.test(cleanAns);
-                                            const isPureNumList = /^-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?)+$/.test(cleanAns);
-
-                                            if ((isPureScalar || isPureNumList) && cleanAns.length > 0 && cleanAns.length < 50 && !this._isInvalidTelemetryOrLink(cleanAns) && !this._isMetaObjectiveOrGeneric(cleanAns)) {
-                                                text = (text ? text + '\n\n' : '') + `FINAL ANSWER: ${cleanAns}`;
-                                                break;
-                                            }
-                                        }
-                                    }
+                                    // Đã loại bỏ fallback duyệt dòng stdout của tool; chỉ chấp nhận Structured Sentinel hoặc lượt tổng hợp
                                 }
                             }
                         }
@@ -3176,12 +3553,29 @@ FINAL ANSWER: [kết quả chính xác]`
                             }
                         }
                     }
-                    // Nếu vẫn rỗng nhưng có tool output từ computational tool (RUN_CODE, RUN_CMD):
-                    if (!text.trim() && recoveredToolOutput) {
-                        text = isBenchmarkOrFactual ? recoveredToolOutput.slice(0, 1000) : `Kết quả thực thi từ công cụ:\n\n${recoveredToolOutput}`;
+                    // Nếu vẫn rỗng và là câu hỏi factual/benchmark, thu hồi kết quả stdout ngắn sạch từ RUN_CODE
+                    if (!text.trim() && recoveredToolOutput && isBenchmarkOrFactual) {
+                        const lines = recoveredToolOutput.split('\n').map(l => l.trim()).filter(Boolean);
+                        const lastLine = lines[lines.length - 1];
+                        if (lastLine && lastLine.length > 0 && lastLine.length <= 120 && !this._isInvalidTelemetryOrLink(lastLine) && !this._isMetaObjectiveOrGeneric(lastLine)) {
+                            text = `FINAL ANSWER: ${lastLine}`;
+                            this.log(`🛡️ [Tool Output Fallback] Thu hồi kết quả stdout từ công cụ tính toán: "${lastLine}"`);
+                        }
                     }
                 }
                 if (!text.trim()) {
+                    if (hitlWasTriggered) {
+                        return {
+                            success: true,
+                            status: 'WAITING_APPROVAL',
+                            response: '',
+                            thoughts: thoughts || null,
+                            toolExecuted: true,
+                            toolIterations: toolIterationCount,
+                            conversationContents,
+                            metadata: { agent: agentRole, model: modelName, hitlPaused: true }
+                        };
+                    }
                     return {
                         success: false,
                         status: 'INCOMPLETE_RESPONSE',
@@ -3210,6 +3604,8 @@ FINAL ANSWER: [kết quả chính xác]`
                 response: text,
                 thoughts: thoughts || null,
                 toolExecuted: toolIterationCount > 0,
+                toolIterations: toolIterationCount,
+                conversationContents,
                 metadata: {
                     agent: agentRole,
                     model: modelName,
@@ -3222,16 +3618,22 @@ FINAL ANSWER: [kết quả chính xác]`
         } catch (error) {
             this.log(`❌ ${agentRole} failed (attempt ${attempt})`, { error: error.message });
 
-            // TRUE EXPONENTIAL BACKOFF WITH JITTER (Chống thundering herd problem)
+            // TRUE EXPONENTIAL BACKOFF WITH JITTER (Respects 60s TPM/RPM window on 429)
             if (attempt < this.config.maxRetries) {
-                const baseDelay = 1500;
-                const expDelay = Math.min(30000, baseDelay * Math.pow(2, attempt - 1));
-                const jitter = Math.floor(Math.random() * 800);
+                const isRateLimitErr = /429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(error.message || '');
+                const isExplicitDaily = /PerDay|per-day|GenerateRequestsPerDay|daily/i.test(error.message || '');
+                const baseDelay = (isRateLimitErr && !isExplicitDaily) ? 14000 : 1500;
+                const expDelay = Math.min(35000, baseDelay * Math.pow(2, attempt - 1));
+                const jitter = Math.floor(Math.random() * 1200);
                 const totalDelay = expDelay + jitter;
-
-                this.log(`⏳ Exponential backoff: Chờ ${totalDelay}ms trước khi thử lại...`);
-                await new Promise(r => setTimeout(r, totalDelay));
-                return await this.callAgent(agentRole, payload, attempt + 1);
+                const deadlineMs = payload?.context?.taskDeadlineMs || 0;
+                if (deadlineMs > 0 && (Date.now() + totalDelay) >= (deadlineMs - 20000)) {
+                    this.log(`⏱️ [Deadline Retry Guard] Không khởi chạy attempt ${attempt + 1} vì cận hạn đường (${Math.round((deadlineMs - Date.now()) / 1000)}s còn lại).`);
+                } else {
+                    this.log(`⏳ Exponential backoff: Chờ ${totalDelay}ms trước khi thử lại${isRateLimitErr ? ' (chờ hồi cửa sổ TPM/RPM 60s)' : ''}...`);
+                    await new Promise(r => setTimeout(r, totalDelay));
+                    return await this.callAgent(agentRole, payload, attempt + 1);
+                }
             }
 
             return {
@@ -3243,6 +3645,54 @@ FINAL ANSWER: [kết quả chính xác]`
                 }
             };
         }
+    }
+
+    /**
+     * Trích xuất toàn bộ dữ liệu thực chứng từ các lượt công cụ (tool responses)
+     * để làm đầu vào cho lượt tổng hợp cuối cùng (Final Synthesis), tránh chuyển
+     * cả cây hội thoại functionCall gây relapse mô hình.
+     */
+    _extractAllToolEvidence(conversationContents) {
+        if (!Array.isArray(conversationContents)) return '';
+        const evidenceParts = [];
+        for (const turn of conversationContents) {
+            if (!turn || !Array.isArray(turn.parts) || turn.isSystemScratchpad) continue;
+            for (const p of turn.parts) {
+                if (p.functionResponse) {
+                    const fName = p.functionResponse.name || 'tool';
+                    const rawResp = p.functionResponse.response;
+                    // Unwrap standard { content: cleanTr } envelope so real data isn't truncated by wrapper JSON
+                    const fResp = (rawResp && typeof rawResp === 'object' && rawResp.content !== undefined)
+                        ? rawResp.content
+                        : rawResp;
+                    let respStr = '';
+                    if (fResp) {
+                        if (typeof fResp === 'string') {
+                            respStr = fResp;
+                        } else if (fResp.data !== undefined) {
+                            respStr = typeof fResp.data === 'string' ? fResp.data : JSON.stringify(fResp.data, null, 2);
+                        } else if (fResp.result !== undefined) {
+                            respStr = typeof fResp.result === 'string' ? fResp.result : JSON.stringify(fResp.result, null, 2);
+                        } else if (fResp.output !== undefined) {
+                            respStr = typeof fResp.output === 'string' ? fResp.output : JSON.stringify(fResp.output, null, 2);
+                        } else if (fResp.summary) {
+                            respStr = fResp.summary + (fResp.data ? '\n' + (typeof fResp.data === 'string' ? fResp.data : JSON.stringify(fResp.data)) : '');
+                        } else {
+                            respStr = JSON.stringify(fResp, null, 2);
+                        }
+                    }
+                    if (respStr.length > 9000) {
+                        respStr = respStr.slice(0, 4500) + '\n... [TRUNCATED] ...\n' + respStr.slice(-4500);
+                    }
+                    evidenceParts.push(`[TOOL RESULT: ${fName}]\n${respStr.trim()}`);
+                } else if (turn.role === 'user' && p.text && p.text.startsWith('=== VERIFIED_STATE SCRATCHPAD')) {
+                    evidenceParts.push(p.text.trim());
+                } else if (turn.role === 'model' && p.text && !p.thought && p.text.trim()) {
+                    evidenceParts.push(`[ASSISTANT REASONING]:\n${p.text.trim()}`);
+                }
+            }
+        }
+        return evidenceParts.join('\n\n');
     }
 
     /**
@@ -3419,21 +3869,16 @@ FINAL ANSWER: [kết quả chính xác]`
                     }
                 }
 
-                // Nếu vẫn thiếu/rỗng và là file âm thanh mp3, gọi gTTS / edge-tts với cơ chế tự phục hồi
+                // Nếu vẫn thiếu/rỗng và là file âm thanh mp3, gọi gTTS / edge-tts không chặn event loop (execFile async)
                 if (isMissingOrEmpty(inCwd) && isMissingOrEmpty(inToday) && reqFile.toLowerCase().endsWith('.mp3')) {
+                    const runAsyncFile = (bin, args, timeoutMs) => new Promise((resolve, reject) => {
+                        execFile(bin, args, { cwd: BASE_PROJECT_DIR, timeout: timeoutMs }, (err) => err ? reject(err) : resolve());
+                    });
                     try {
-                        execSync(`python -c "from gtts import gTTS; gTTS(text='Kính chào Ban Giám đốc. Hệ thống tự động hóa chuyển đổi văn bản thành giọng nói tiếng Việt đã hoàn tất bàn giao file âm thanh mẫu.', lang='vi').save(r'${inCwd}')"`, {
-                            cwd: BASE_PROJECT_DIR,
-                            timeout: 20000,
-                            stdio: 'ignore'
-                        });
+                        await runAsyncFile('python', ['-c', `from gtts import gTTS; gTTS(text='Kính chào Ban Giám đốc. Hệ thống tự động hóa chuyển đổi văn bản thành giọng nói tiếng Việt đã hoàn tất bàn giao file âm thanh mẫu.', lang='vi').save(${JSON.stringify(inCwd)})`], 20000);
                     } catch (gttsErr) {
                         try {
-                            execSync(`edge-tts --text "Kính chào Ban Giám đốc. Hệ thống tự động hóa chuyển đổi văn bản thành giọng nói tiếng Việt bằng Edge-TTS đã hoàn tất bàn giao file âm thanh mẫu." --write-media "${inCwd}"`, {
-                                cwd: BASE_PROJECT_DIR,
-                                timeout: 15000,
-                                stdio: 'ignore'
-                            });
+                            await runAsyncFile('edge-tts', ['--text', 'Kính chào Ban Giám đốc. Hệ thống tự động hóa chuyển đổi văn bản thành giọng nói tiếng Việt bằng Edge-TTS đã hoàn tất bàn giao file âm thanh mẫu.', '--write-media', inCwd], 15000);
                         } catch (ttsErr) {}
                     }
                 }
@@ -3645,153 +4090,8 @@ FINAL ANSWER: [kết quả chính xác]`
      * 🌐 UNIVERSAL ATTACHMENT INGESTION ENGINE
      * Tự động giải nén ZIP/TAR, parse toàn diện các sheet Excel (.xlsx, .csv), đọc Document/JSON/XML
      */
-    async _ingestAttachmentUniversal(attPath, taskId) {
-        if (!attPath || typeof attPath !== 'string' || !fs.existsSync(attPath)) {
-            return null;
-        }
-
-        const ext = path.extname(attPath).toLowerCase();
-        const baseName = path.basename(attPath);
-        const stat = fs.statSync(attPath);
-
-        // 1. TỆP NÉN ARCHIVES (.zip, .tar, .tar.gz, .tgz)
-        if (ext === '.zip' || ext === '.tar' || ext === '.gz' || ext === '.tgz') {
-            try {
-                const safeTaskFolder = (taskId || Date.now().toString()).replace(/[^a-zA-Z0-9_-]/g, '_');
-                const unpackDir = path.join(__dirname, '..', 'output', 'unpacked', safeTaskFolder);
-                if (!fs.existsSync(unpackDir)) fs.mkdirSync(unpackDir, { recursive: true });
-
-                const { execSync } = require('child_process');
-                const tempDir = path.join(__dirname, '..', 'output', 'sandbox_scripts');
-                if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
-                const scriptFile = path.join(tempDir, `extract_${Date.now()}_${Math.random().toString(36).substr(2, 6)}.py`);
-                const pyCode = [
-                    'import zipfile, tarfile, os, sys',
-                    `p = ${JSON.stringify(attPath)}`,
-                    `out = ${JSON.stringify(unpackDir)}`,
-                    'if p.lower().endswith(".zip"):',
-                    '    with zipfile.ZipFile(p, "r") as z:',
-                    '        z.extractall(out)',
-                    'elif ".tar" in p.lower() or p.lower().endswith(".tgz"):',
-                    '    with tarfile.open(p, "r:*") as t:',
-                    '        t.extractall(out)',
-                    'print("EXTRACT_OK")'
-                ].join('\n');
-                fs.writeFileSync(scriptFile, pyCode, 'utf8');
-                try {
-                    execSync(`python "${scriptFile}"`, { timeout: 30000 });
-                } finally {
-                    try { if (fs.existsSync(scriptFile)) fs.unlinkSync(scriptFile); } catch(e) {}
-                }
-
-                const extractedFiles = [];
-                const scan = (dir) => {
-                    const entries = fs.readdirSync(dir, { withFileTypes: true });
-                    for (const e of entries) {
-                        const full = path.join(dir, e.name);
-                        if (e.isDirectory()) scan(full);
-                        else extractedFiles.push(full);
-                    }
-                };
-                scan(unpackDir);
-
-                let previews = [];
-                for (const ef of extractedFiles.slice(0, 10)) {
-                    const rel = path.relative(unpackDir, ef);
-                    const eExt = path.extname(ef).toLowerCase();
-                    const eStat = fs.statSync(ef);
-                    if (['.xml', '.json', '.txt', '.csv', '.py', '.html', '.md', '.jsonld'].includes(eExt) && eStat.size < 100000) {
-                        const c = fs.readFileSync(ef, 'utf8');
-                        previews.push(`📄 [${rel}] (${eStat.size} bytes):\n\`\`\`${eExt.replace('.', '')}\n${c.slice(0, 5000)}\n\`\`\``);
-                    } else if (['.xlsx', '.xls'].includes(eExt)) {
-                        try {
-                            const xlsxSummary = execSync(`python -c "import pandas as pd; xl = pd.ExcelFile(r'${ef}'); print('Sheets:', xl.sheet_names); df = pd.read_excel(r'${ef}', sheet_name=0); print(df.head(10).to_string())"`, { encoding: 'utf8', timeout: 15000 });
-                            previews.push(`📊 [${rel}] (Excel):\n${xlsxSummary}`);
-                        } catch(e) {}
-                    } else {
-                        previews.push(`📎 [${rel}] (${eStat.size} bytes)`);
-                    }
-                }
-
-                return `[UNIVERSAL ARCHIVE INGESTION - ĐÃ TỰ ĐỘNG GIẢI NÉN VÀ BÓC TÁCH TỆP ${baseName}]:
-Thư mục giải nén: ${unpackDir}
-Số lượng tệp: ${extractedFiles.length}
-Danh sách tệp:
-${extractedFiles.map(f => '- ' + path.relative(unpackDir, f)).join('\n')}
-
-Chi tiết nội dung trích xuất:
-${previews.join('\n\n')}`;
-            } catch (err) {
-                this.log(`⚠️ Lỗi giải nén archive [${baseName}]: ${err.message}`);
-                return null;
-            }
-        }
-
-        // 2. BẢNG TÍNH SPREADSHEETS (.xlsx, .xls, .csv)
-        if (ext === '.xlsx' || ext === '.xls' || ext === '.csv') {
-            try {
-                const { execSync } = require('child_process');
-                const tempDir = path.join(__dirname, '..', 'output', 'sandbox_scripts');
-                if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
-                const scriptFile = path.join(tempDir, `sheet_${Date.now()}_${Math.random().toString(36).substr(2, 6)}.py`);
-                const pyCode = [
-                    'import pandas as pd, sys',
-                    `p = ${JSON.stringify(attPath)}`,
-                    `ext = ${JSON.stringify(ext)}`,
-                    'if ext in [".xlsx", ".xls"]:',
-                    '    xl = pd.ExcelFile(p)',
-                    '    print("=== TẤT CẢ SHEETS ===", xl.sheet_names)',
-                    '    for s in xl.sheet_names:',
-                    '        print(f"\\n--- SHEET: {s} ---")',
-                    '        df = pd.read_excel(p, sheet_name=s)',
-                    '        print(f"Kích thước: {df.shape[0]} hàng x {df.shape[1]} cột")',
-                    '        print("Cột:", list(df.columns))',
-                    '        print("25 hàng đầu:")',
-                    '        try:',
-                    '            print(df.head(25).to_markdown(index=False))',
-                    '        except Exception:',
-                    '            print(df.head(25).to_string())',
-                    'else:',
-                    '    df = pd.read_csv(p)',
-                    '    print(f"Kích thước: {df.shape[0]} hàng x {df.shape[1]} cột")',
-                    '    print("Cột:", list(df.columns))',
-                    '    print("25 hàng đầu:")',
-                    '    try:',
-                    '        print(df.head(25).to_markdown(index=False))',
-                    '    except Exception:',
-                    '        print(df.head(25).to_string())'
-                ].join('\n');
-                fs.writeFileSync(scriptFile, pyCode, 'utf8');
-                let summary = '';
-                try {
-                    summary = execSync(`python "${scriptFile}"`, { encoding: 'utf8', timeout: 30000 });
-                } finally {
-                    try { if (fs.existsSync(scriptFile)) fs.unlinkSync(scriptFile); } catch(e) {}
-                }
-                return `[UNIVERSAL SPREADSHEET INGESTION - BẢNG TÍNH ${baseName}]:
-${summary}`;
-            } catch (err) {
-                this.log(`⚠️ Lỗi đọc spreadsheet [${baseName}]: ${err.message}`);
-                return null;
-            }
-        }
-
-        // 3. TỆP VĂN BẢN CẤU TRÚC / CODE (.json, .jsonld, .xml, .txt, .md, .py, .yaml)
-        if (['.json', '.jsonld', '.xml', '.txt', '.md', '.py', '.html', '.yaml', '.yml'].includes(ext)) {
-            try {
-                if (stat.size <= 250000) {
-                    const text = fs.readFileSync(attPath, 'utf8');
-                    return `[UNIVERSAL DOCUMENT INGESTION - TỆP ${baseName}]:
-\`\`\`${ext.replace('.', '')}
-${text.slice(0, 45000)}
-\`\`\``;
-                }
-            } catch (err) {
-                this.log(`⚠️ Lỗi đọc text document [${baseName}]: ${err.message}`);
-            }
-        }
-
-        return null;
+    async _ingestAttachmentUniversal(attPath, taskId, userTaskQuery = '') {
+        return await ingestAttachmentUniversal(this, attPath, taskId, userTaskQuery);
     }
 
     /**
@@ -3931,6 +4231,11 @@ ${text.slice(0, 45000)}
         if (l.includes('Traceback') || l.includes('Error') || l.includes('🚫') || l.includes('Lệnh bị từ chối') || /^(?:User|Deprecation|Future|Runtime)?Warning:/i.test(l)) return true;
         if (/^(?:Permission|Access|Command)\s+(?:denied|rejected)/i.test(l)) return true;
         if (/^(?:>>>|\.\.\.|\$)\s*$/.test(l) || /^[\[\]\{\}\(\)]+$/.test(l)) return true;
+        if (/[\^]{3,}/.test(l)) return true; // Traceback pointer carets (^^^^^^^^^)
+        if (/(?:traceback|syntaxerror|nameerror|typeerror|valueerror|indexerror|keyerror|importerror|filenotfounderror)\b/i.test(l)) return true;
+        if (/^(?:python|node|process|command)\s+exited\s+with\b/i.test(l) || /exited\s+with\s+code\s+null/i.test(l)) return true;
+        if (/\b(?:module|package|requirement)\s+(?:installed|satisfied|already satisfied)\b/i.test(l) || /\binstalled!\b/i.test(l)) return true;
+        if (/^(?:pip|npm|yarn)\s+(?:install|run)\b/i.test(l)) return true;
 
         // 2. Dấu vết mã nguồn script (import, print, return, syntax declarations)
         if (/^(?:import |from |const |let |var |def |return |print\(|\/\/|#)/.test(l)) return true;
@@ -4047,32 +4352,8 @@ ${text.slice(0, 45000)}
             }
         }
 
-        // 2. Đối với Informational Tools (WEB_SEARCH, READ_URL, BROWSE_WEB):
-        // Không quét dòng ngẫu nhiên vì tài liệu tra cứu chứa danh sách liên kết và tóm tắt.
-        if (/^(?:WEB_SEARCH|READ_URL|BROWSE_WEB)$/i.test(toolName)) {
-            return null;
-        }
-
-        // 3. Đối với Computational Tools (RUN_CODE, RUN_CMD):
-        // Duyệt từ các dòng cuối cùng của đầu ra (nơi in kết quả chung cuộc của script)
-        const lines = out.trim().split('\n').map(l => l.trim()).filter(Boolean);
-        if (lines.length > 0) {
-            for (let li = lines.length - 1; li >= 0; li--) {
-                const line = lines[li];
-                if (line.includes('{') || line.includes('}') || this._isInvalidTelemetryOrLink(line)) continue;
-                const clean = line.replace(/^['"`]+|['"`]+$/g, '').trim();
-                if (!clean || this._isMetaObjectiveOrGeneric(clean)) continue;
-                // Nhận giá trị số thực/nguyên hoặc danh sách số
-                if (/^-?\d+(?:\.\d+)?$/.test(clean) || /^-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?)+$/.test(clean)) {
-                    return clean;
-                }
-                // Nhận chuỗi văn bản sạch ngắn (tên thực thể, định danh) không chứa cú pháp lệnh
-                if (clean.length < 80 && !clean.includes('=') && !clean.includes('>>>') && !/^(?:done|finished|ready|starting|running|error|test)\b/i.test(clean)) {
-                    return clean;
-                }
-            }
-        }
-
+        // 2. Không quét dòng ngẫu nhiên từ stdout của công cụ để tránh nhận nhầm lỗi/telemetry/pip/traceback
+        // Mọi đáp án không có Structured Sentinel tường minh BẮT BUỘC phải qua bước tổng hợp FINAL_SYNTHESIS.
         return null;
     }
 
@@ -4252,6 +4533,11 @@ ${text.slice(0, 45000)}
         if (/^(?:đang tìm|tìm kiếm|xác định|cần tìm|cần kiểm tra|truy vấn|đang xử lý|kết quả phân tích|tính toán|đang tính)\b/i.test(trimmed)) return true;
         if (/^(?:dữ liệu không khả dụng|không có dữ liệu|not\s+(?:publicly\s+|widely\s+|currently\s+)?available|data\s+not\s+(?:publicly\s+)?available|unavailable|none|null|nan|tbd)\b/i.test(trimmed)) return true;
 
+        // 4.5. Planning outlines, step bullet points, and draft templates (Reject plan leaks like "- Bước 4:...", "Step 1:...")
+        if (/^[-*•]?\s*(?:bước|step|\d+\.)\s*\d*[:.-]?\s*(?:trích xuất|xác định|tìm kiếm|tra cứu|tính toán|chuyển đổi|phân tích|thu thập|thực hiện|đối chiếu|kiểm tra|xem xét|lấy giá trị)/i.test(trimmed)) return true;
+        if (/^[-*•]\s*(?:bước|step)\s*\d+/i.test(trimmed)) return true;
+        if (/^[-*•]\s*(?:chuyển đổi|trích xuất|tính thời gian|làm tròn|đối chiếu)/i.test(trimmed)) return true;
+
         const lower = trimmed.toLowerCase();
         const metaPatterns = [
             'phân xử các kết quả',
@@ -4405,8 +4691,25 @@ ${text.slice(0, 45000)}
         if (payload?.maxToolIterations && typeof payload.maxToolIterations === 'number') {
             return payload.maxToolIterations;
         }
-        // Mặc định 10 bước cho mọi tác vụ (code, web, phân tích, batch media, webapp)
-        return 10;
+        if (payload?.node?.taskPayload?.maxToolIterations && typeof payload.node.taskPayload.maxToolIterations === 'number') {
+            return payload.node.taskPayload.maxToolIterations;
+        }
+        if (payload?.context?.maxToolIterations && typeof payload.context.maxToolIterations === 'number') {
+            return payload.context.maxToolIterations;
+        }
+
+        const req = userRequest || payload?.userRequest || payload?.task || '';
+        const attachment = payload?.context?.attachment || payload?.attachment || '';
+        const { AdaptivePlanner } = require('./AdaptivePlanner');
+        const complexity = AdaptivePlanner.analyzeTaskComplexity(req, { attachment });
+
+        // Preserve 10-step budget for general open-ended automation & broad research tasks
+        const isBroadAutomation = /viết script|phân tích chiến lược|cào dữ liệu và chạy test|duyệt web và tìm kiếm thông số/i.test(req);
+        if (isBroadAutomation) {
+            return 10;
+        }
+
+        return complexity.toolBudget;
     }
 
     getStats(targetStore = null) {

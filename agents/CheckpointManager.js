@@ -22,6 +22,33 @@ class CheckpointManager {
     }
 
     /**
+     * Recursively sanitize sensitive keys and credentials from checkpoint data
+     */
+    sanitizeState(obj, seen = new WeakSet()) {
+        if (!obj || typeof obj !== 'object') return obj;
+        if (seen.has(obj)) return '[CIRCULAR]';
+        seen.add(obj);
+
+        if (Array.isArray(obj)) {
+            return obj.map(item => this.sanitizeState(item, seen));
+        }
+
+        const sensitiveKeyPattern = /^(?:api_?keys?|passwords?|secrets?|tokens?|credentials?|cookies?|auth|bearer|private_?keys?)$/i;
+        const sanitized = {};
+
+        for (const [key, value] of Object.entries(obj)) {
+            if (sensitiveKeyPattern.test(key) && typeof value === 'string') {
+                sanitized[key] = '[REDACTED_CREDENTIAL]';
+            } else if (typeof value === 'object' && value !== null) {
+                sanitized[key] = this.sanitizeState(value, seen);
+            } else {
+                sanitized[key] = value;
+            }
+        }
+        return sanitized;
+    }
+
+    /**
      * Save state at a milestone stage
      */
     saveCheckpoint(taskId, stageName, stateData) {
@@ -47,7 +74,8 @@ class CheckpointManager {
 
             checkpoint.lastStage = stageName;
             checkpoint.updatedAt = new Date().toISOString();
-            checkpoint.stageData[stageName] = stateData;
+            // Sanitize stateData before persisting to disk to prevent credential leaks
+            checkpoint.stageData[stageName] = this.sanitizeState(stateData);
 
             // Update 19 Crash-Resilient Dual-Buffer Checkpoint Writing
             const bakPath = `${filePath}.bak`;

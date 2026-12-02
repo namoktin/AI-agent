@@ -1,0 +1,33 @@
+{
+  "activeVersion": "v1.0.0",
+  "nextVersionNumber": 2,
+  "versions": [
+    {
+      "version": "v1.0.0",
+      "versionNumber": 1,
+      "parentVersion": null,
+      "checksum": "74f8765709fe0da2afafdf3f1ad3b6d74f2fa111808b42f1a2e39fb8ddc4c4a4",
+      "createdAt": "2026-12-02T11:04:53.635Z",
+      "author": "baseline",
+      "rationale": "Initial immutable baseline derived from verified Cyber Agent Pro runtime defaults.",
+      "componentChecksums": {
+        "systemPrompts": "47fbe2f776c6071c6cee73b6c55b5049c7a4f0243220ac1b0c78905fd26e40e9",
+        "guardrails": "328404de75920c76ddfab74d9d69c3d745d3e735fb3e0a6e38d6ad4e5de7f808",
+        "memoryPolicies": "a710e10f5873e43cbb6c8f87e24b944d7662347cb46d15dfc637e2578d9551cc",
+        "toolGuidance": "efa321d895da816c2f5f6b1f4f25c0a31180f44e41e6e8cce0eb2718f57468fe",
+        "subagentConfigs": "64bf3d24e41c89962c3aebf20ffeed1cfa02d8af692ed74365903c6c50c677bc",
+        "skills": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "scripts": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "pluginMcpConfigs": "5a4a0811f2ecd36a9f87124587ef6a27d0e6ec9ed141c6122992399c40adbef9"
+      }
+    }
+  ],
+  "history": [
+    {
+      "action": "init",
+      "version": "v1.0.0",
+      "timestamp": "2026-12-02T11:04:53.635Z",
+      "rationale": "Initial immutable baseline derived from verified Cyber Agent Pro runtime defaults."
+    }
+  ]
+}

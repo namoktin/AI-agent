@@ -922,7 +922,8 @@ class StateGraph extends EventEmitter {
                     this.failedNodes.add(node.id);
                     throw err;
                 }
-                if (!abortController.signal.aborted && err.message?.includes('timed out')) {
+                const isTimeout = err.message?.includes('timed out') || err.name === 'AbortError';
+                if (!abortController.signal.aborted && isTimeout) {
                     abortController.abort(err);
                 }
                 this.emit('NODE_ATTEMPT_FAILED', {
@@ -931,6 +932,12 @@ class StateGraph extends EventEmitter {
                     maxRetries: node.maxRetries,
                     error: err.message
                 });
+
+                if (isTimeout) {
+                    // Fail-Fast on Timeout: do not repeat an action that already exhausted its full timeout budget
+                    this.executionLog.push(`⏱️ [StateGraph] Node [${node.id}] timed out after ${node.timeoutMs}ms. Halting retries to prevent cascading failure.`);
+                    break;
+                }
 
                 if (attempt <= node.maxRetries) {
                     const delay = node.backoffMs * Math.pow(2, attempt - 1);
@@ -1075,9 +1082,16 @@ class StateGraph extends EventEmitter {
         if (this.status === 'WAITING_APPROVAL' || this.status === 'PAUSED' || this.status === 'WAITING_QUOTA' || this.status === 'WAITING_CREDENTIALS' || this.status === 'FAILED' || this.status === 'RUNNING') {
             this.status = 'RUNNING';
         }
+        if (context && typeof context === 'object') {
+            this.state = { ...this.state, ...context };
+        }
         for (const node of this.nodes.values()) {
             if (node.status === 'WAITING_QUOTA' || node.status === 'WAITING_CREDENTIALS' || (node.status === 'RUNNING' && !this.completedNodes.has(node.id))) {
                 node.status = 'PENDING';
+                if (context?.credentials) {
+                    if (!node.input) node.input = {};
+                    node.input.credentials = context.credentials;
+                }
             }
         }
         return await this.run(executorFn, context);

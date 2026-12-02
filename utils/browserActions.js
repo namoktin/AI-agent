@@ -16,8 +16,9 @@ const path = require('path');
  * Compacts a raw Chromium Accessibility Tree into an ultra-concise, indented YAML outline.
  * Typically reduces 20,000+ HTML tokens down to 100-300 clean semantic tokens.
  */
-function compactAccessibilityTree(node, depth = 0, state = { count: 0, maxNodes: 120 }) {
+function compactAccessibilityTree(node, depth = 0, state = { count: 0, maxNodes: 120, refId: 0 }) {
     if (!node || state.count >= state.maxNodes) return '';
+    if (state.refId === undefined) state.refId = 0;
 
     const role = node.role || '';
     const name = (node.name || '').trim();
@@ -50,7 +51,8 @@ function compactAccessibilityTree(node, depth = 0, state = { count: 0, maxNodes:
     if (isInteractive || isLandmark || (hasMeaning && role !== 'RootWebArea')) {
         state.count++;
         const safeName = name.length > 80 ? name.slice(0, 77) + '...' : name;
-        line = `${indent}- ${role}${safeName ? ` "${safeName}"` : ''}${extraStr}\n`;
+        const refTag = isInteractive ? `[#${++state.refId}] ` : '';
+        line = `${indent}- ${refTag}${role}${safeName ? ` "${safeName}"` : ''}${extraStr}\n`;
     }
 
     let childLines = '';
@@ -392,17 +394,55 @@ async function executeBrowserActions(page, browser, actions = [], screenshotsDir
                 }
 
             } else if (actType === 'eval' || actType === 'evaluate') {
-                const code = act.script || act.code || act.expr;
-                if (code) {
-                    const evalResult = await currentTargetPage.evaluate((c) => {
+                // 🛡️ SECURITY HARDENING (Zero new Function / Zero arbitrary code execution):
+                // Only allow safe CSS selector queries or pure arithmetic expressions
+                const safeQuery = act.selector || act.query || '';
+                const rawExpr = String(act.script || act.code || act.expr || '').trim();
+                if (safeQuery && typeof safeQuery === 'string') {
+                    const evalResult = await currentTargetPage.evaluate((sel) => {
                         try {
-                            const fn = new Function('return (' + c + ')');
-                            return { success: true, result: fn() };
+                            const els = Array.from(document.querySelectorAll(sel)).slice(0, 20);
+                            return { success: true, result: els.map(el => (el.innerText || el.textContent || '').trim()).filter(Boolean) };
                         } catch (e) {
                             return { success: false, error: e.message };
                         }
-                    }, code);
-                    actionLogs.push({ step: stepNum, action: 'eval', result: evalResult, success: true });
+                    }, safeQuery);
+                    actionLogs.push({ step: stepNum, action: 'eval', selector: safeQuery, result: evalResult, success: evalResult.success });
+                } else if (/^[\d\s+\-*/().]+$/.test(rawExpr) && rawExpr.length <= 64) {
+                    // Safe recursive-descent arithmetic evaluator (zero eval / zero Function)
+                    const tokens = rawExpr.match(/\d+(?:\.\d+)?|[+\-*/()]/g) || [];
+                    let pos = 0;
+                    const parseExpr = () => {
+                        let left = parseTerm();
+                        while (tokens[pos] === '+' || tokens[pos] === '-') {
+                            const op = tokens[pos++];
+                            const right = parseTerm();
+                            left = op === '+' ? left + right : left - right;
+                        }
+                        return left;
+                    };
+                    const parseTerm = () => {
+                        let left = parseFactor();
+                        while (tokens[pos] === '*' || tokens[pos] === '/') {
+                            const op = tokens[pos++];
+                            const right = parseFactor();
+                            left = op === '*' ? left * right : left / right;
+                        }
+                        return left;
+                    };
+                    const parseFactor = () => {
+                        if (tokens[pos] === '(') {
+                            pos++;
+                            const val = parseExpr();
+                            if (tokens[pos] === ')') pos++;
+                            return val;
+                        }
+                        return parseFloat(tokens[pos++]);
+                    };
+                    const computed = parseExpr();
+                    actionLogs.push({ step: stepNum, action: 'eval', result: { success: !Number.isNaN(computed), result: computed }, success: !Number.isNaN(computed) });
+                } else {
+                    actionLogs.push({ step: stepNum, action: 'eval', success: false, error: 'Arbitrary JavaScript evaluation is disabled for security; pass a CSS selector or use extract_text/click/type actions.' });
                 }
 
             } else if (actType === 'extract' || actType === 'extract_text') {

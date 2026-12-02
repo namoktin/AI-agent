@@ -1,0 +1,491 @@
+/**
+ * routes/agent.js
+ * V2 Agent Execution (2-Mode Adaptive Loop default), Grounding, Benchmark, SSE Stream & HITL Approval Routes
+ */
+
+const fs = require('fs');
+const path = require('path');
+const {
+    loadSession,
+    recordTurn,
+    clearSession,
+    buildSessionPromptContext,
+    extractArtifactPathsFromText
+} = require('../services/session_memory');
+
+function registerAgentRoutes(app, ctx) {
+    const {
+        getOrchestrator,
+        resetOrchestrator,
+        PerformanceBenchmark,
+        globalEventStream,
+        cookieVault,
+        EXPERIENCES_FILE,
+        MEMORY_DIR,
+        PORT
+    } = ctx;
+
+    // POST /api/v2/execute — Main Execution Endpoint (Defaults to 2-Mode Adaptive ReAct/CodeAct Loop)
+    app.post('/api/v2/execute', async (req, res) => {
+        if (req.socket && typeof req.socket.setTimeout === 'function') {
+            req.socket.setTimeout(0);
+        }
+        const reqController = new AbortController();
+        res.on('close', () => {
+            if (!res.writableEnded) {
+                reqController.abort(new Error('Client disconnected prematurely'));
+            }
+        });
+
+        try {
+            const { task, sessionId = null, useCache = true, useGrounding = false, context = {}, useCustomAi = false } = req.body;
+            if (!task) {
+                return res.json({ success: false, error: 'Task is required' });
+            }
+
+            const effectiveSessionId = sessionId || context?.sessionId || null;
+            console.log(`🎬 V2 Adaptive Execution Started${effectiveSessionId ? ` [Session: ${effectiveSessionId}]` : ''}`);
+            console.log('📋 Task:', task.slice(0, 150) + (task.length > 150 ? '...' : ''));
+
+            const { globalOrchestrator, globalCacheManager, globalGrounding, globalHarnessOptimizer } = getOrchestrator();
+
+            const isBenchmarkTask = /FINAL ANSWER:|không viết lan man|ngắn gọn|GAIA/i.test(task || '') || !!context?.benchmark;
+
+            let experiences = [];
+            if (!isBenchmarkTask) {
+                try {
+                    if (fs.existsSync(EXPERIENCES_FILE)) {
+                        const rawExp = JSON.parse(await fs.promises.readFile(EXPERIENCES_FILE, 'utf8'));
+                        experiences = rawExp.slice(-5).map(e => ({
+                            task: (e.task || '').slice(0, 120),
+                            takeaway: (e.takeaway || '').slice(0, 200),
+                            tags: e.tags || []
+                        }));
+                    }
+                } catch (e) {}
+            }
+
+            let groundingResult = null;
+            if (useGrounding) {
+                groundingResult = await globalGrounding.generateWithGrounding(task, { dynamicThreshold: 0.3 });
+            }
+
+            if (useCache && !isBenchmarkTask) {
+                await globalCacheManager.cacheAgentPrompts(globalOrchestrator.agents);
+            }
+
+            // Inject persistent Session Memory context + prior artifacts when sessionId is provided
+            const sessionContextBlock = effectiveSessionId ? buildSessionPromptContext(effectiveSessionId) : '';
+            const enrichedTask = sessionContextBlock ? `${sessionContextBlock}\n\n${task}` : task;
+
+            const startTime = Date.now();
+            const taskId = context?.taskId || `req_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+
+            const result = await globalOrchestrator.execute(enrichedTask, {
+                taskId,
+                sessionId: effectiveSessionId,
+                executionMode: context.executionMode || 'adaptive',
+                experiences: isBenchmarkTask ? [] : experiences.slice(-20),
+                groundingResult,
+                ...context,
+                signal: reqController.signal,
+                useCustomAi: useCustomAi || context.useCustomAi || (process.env.USE_CUSTOM_AI === 'true')
+            });
+
+            const executionTime = Date.now() - startTime;
+            const stats = result?.stats || globalOrchestrator.getStats();
+
+            // Record completed turn & artifacts into Session Memory
+            let sessionSnapshot = null;
+            if (effectiveSessionId && result && result.status !== 'WAITING_APPROVAL' && result.status !== 'WAITING_CREDENTIALS') {
+                const discoveredArtifacts = extractArtifactPathsFromText(String(result.result || ''));
+                sessionSnapshot = recordTurn(effectiveSessionId, {
+                    userRequest: task,
+                    resultText: String(result.result || ''),
+                    artifacts: discoveredArtifacts,
+                    mode: result.mode || 'adaptive'
+                });
+            }
+
+            // HITL Suspend-and-Resume: Waiting for Human Approval on External Side-Effect
+            if (result.status === 'WAITING_APPROVAL' || result.waitingApproval) {
+                return res.json({
+                    success: true,
+                    status: 'WAITING_APPROVAL',
+                    waitingApproval: true,
+                    taskId: result.taskId || taskId,
+                    approvalRequest: result.approvalRequest,
+                    result: result.result,
+                    stats: { executionTime: `${executionTime}ms`, totalTokens: stats.totalTokens || 0 },
+                    version: 'v5.9-adaptive'
+                });
+            }
+
+            // HITL Suspend-and-Resume: Waiting for Credentials / Cookies
+            if (result.status === 'WAITING_CREDENTIALS' || result.waitingCredentials) {
+                return res.json({
+                    success: true,
+                    status: 'WAITING_CREDENTIALS',
+                    taskId: result.taskId || taskId,
+                    domain: result.domain,
+                    reason: result.reason,
+                    message: result.message,
+                    stats: { executionTime: `${executionTime}ms`, agentCalls: stats.agentCallsCount, totalTokens: stats.totalTokens || 0 },
+                    version: 'v5.9-adaptive'
+                });
+            }
+
+            // Auto-save high-quality non-benchmark results
+            if (!isBenchmarkTask && result.success && result.qualityScore >= 85) {
+                try {
+                    const saveHeaders = { 'Content-Type': 'application/json' };
+                    if (process.env.AGENT_SECRET_KEY) {
+                        saveHeaders['x-agent-key'] = process.env.AGENT_SECRET_KEY;
+                    }
+                    await fetch(`http://127.0.0.1:${PORT}/api/save-experience`, {
+                        method: 'POST',
+                        headers: saveHeaders,
+                        body: JSON.stringify({
+                            task,
+                            solution: typeof result.result === 'string' ? result.result : JSON.stringify(result.result),
+                            takeaway: `Adaptive orchestration (${result.mode}, Quality: ${result.qualityScore}%). Time: ${executionTime}ms`,
+                            tags: ['v2-orchestrator', result.mode || 'adaptive', 'high-quality'],
+                            qualityScore: result.qualityScore
+                        })
+                    });
+                } catch (e) {}
+            }
+
+            // Optional non-blocking Harness² self-optimization trigger on qualified traces (never delays user response)
+            if (globalHarnessOptimizer && !isBenchmarkTask && (context?.autoOptimize === true || process.env.HARNESS2_AUTO_OPTIMIZE === 'true')) {
+                try {
+                    const traceObj = {
+                        taskId,
+                        domain: context?.domain || 'general',
+                        mode: result.mode,
+                        qualityScore: result.qualityScore,
+                        verification: result.verification || null,
+                        errors: result.error ? [result.error] : [],
+                        latencyMs: executionTime,
+                        tokenUsage: stats.taskUsage || { totalTokens: stats.totalTokens || 0 },
+                        output: String(result.result || ''),
+                        isBenchmark: isBenchmarkTask
+                    };
+                    globalHarnessOptimizer.scheduleBackgroundOptimization({
+                        trace: traceObj,
+                        executor: async (isolatedEnv, benchTask) => {
+                            const t0 = Date.now();
+                            const r = await globalOrchestrator.execute(benchTask.prompt, {
+                                taskId: `probe_${benchTask.id}_${Date.now()}`,
+                                executionMode: 'adaptive',
+                                harnessOverride: isolatedEnv,
+                                maxToolIterations: isolatedEnv.controlInvariants.maxToolIterations,
+                                benchmark: true
+                            });
+                            return {
+                                success: Boolean(r.success),
+                                output: r.result || '',
+                                latencyMs: Date.now() - t0,
+                                tokenUsage: r.stats?.taskUsage || { totalTokens: r.stats?.totalTokens || 0 },
+                                verification: r.verification || null
+                            };
+                        }
+                    });
+                } catch (_) {}
+            }
+
+            res.json({
+                success: result.success,
+                mode: result.mode || 'adaptive_standard',
+                sessionId: effectiveSessionId,
+                sessionArtifacts: sessionSnapshot ? sessionSnapshot.artifacts : undefined,
+                result: result.result,
+                qualityScore: result.qualityScore,
+                critique: result.critique,
+                grounding: groundingResult ? {
+                    hasGrounding: groundingResult.grounding?.hasGrounding,
+                    sources: groundingResult.grounding?.supports?.length || 0
+                } : null,
+                stats: {
+                    executionTime: `${executionTime}ms`,
+                    agentCalls: stats.agentCallsCount,
+                    averageLatency: `${stats.averageLatency}ms`,
+                    totalTokens: stats.totalTokens || 0,
+                    taskUsage: stats.taskUsage || null,
+                    requestUsage: stats.requestUsage || null,
+                    billingUsage: stats.billingUsage || null,
+                    model: (useCustomAi || context.useCustomAi) ? (process.env.CUSTOM_AI_MODEL || 'deepseek-v4-pro') : (process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite')
+                },
+                version: 'v5.9-adaptive'
+            });
+        } catch (error) {
+            console.error('💥 V2 Execution Error:', error);
+            res.status(500).json({
+                success: false,
+                error: error.message,
+                stack: process.env.NODE_ENV === 'development' ? error.stack : undefined
+            });
+        }
+    });
+
+    app.post('/api/v2/fact-check', async (req, res) => {
+        try {
+            const { claim } = req.body;
+            if (!claim) return res.json({ success: false, error: 'Claim is required' });
+            const { globalGrounding } = getOrchestrator();
+            res.json(await globalGrounding.factCheck(claim));
+        } catch (error) {
+            res.status(500).json({ success: false, error: error.message });
+        }
+    });
+
+    app.post('/api/v2/research', async (req, res) => {
+        try {
+            const { topic } = req.body;
+            if (!topic) return res.json({ success: false, error: 'Topic is required' });
+            const { globalGrounding } = getOrchestrator();
+            res.json(await globalGrounding.researchTopic(topic));
+        } catch (error) {
+            res.status(500).json({ success: false, error: error.message });
+        }
+    });
+
+    app.post('/api/v2/benchmark', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const benchmark = new PerformanceBenchmark();
+            const report = await benchmark.runFullBenchmark(globalOrchestrator);
+            const outputDir = path.join(MEMORY_DIR, 'benchmarks');
+            const files = await benchmark.saveReport(report, outputDir);
+            res.json({ success: true, report, files });
+        } catch (error) {
+            res.status(500).json({ success: false, error: error.message });
+        }
+    });
+
+    app.get('/api/v2/stats', (req, res) => {
+        try {
+            const { globalOrchestrator, globalCacheManager, globalToolExecutor } = getOrchestrator();
+            res.json({
+                success: true,
+                stats: {
+                    orchestrator: globalOrchestrator.getStats(),
+                    cache: globalCacheManager.getStats(),
+                    tools: globalToolExecutor.getCacheStats(),
+                    agents: Object.keys(globalOrchestrator.agents),
+                    version: 'v5.9-adaptive',
+                    status: 'operational'
+                }
+            });
+        } catch (error) {
+            res.json({ success: false, error: error.message });
+        }
+    });
+
+    app.post('/api/v2/reset', async (req, res) => {
+        try {
+            resetOrchestrator();
+            res.json({ success: true, message: 'V2 Orchestrator reset successfully' });
+        } catch (error) {
+            res.status(500).json({ success: false, error: error.message });
+        }
+    });
+
+    app.get('/api/v2/stream/:taskId', (req, res) => {
+        globalEventStream.subscribe(req.params.taskId, res);
+    });
+
+    app.get('/api/v2/events', (req, res) => {
+        globalEventStream.subscribe('global', res);
+    });
+
+    app.get('/api/v2/sessions/:sessionId', (req, res) => {
+        const sess = loadSession(req.params.sessionId);
+        res.json({ success: true, session: sess });
+    });
+
+    app.delete('/api/v2/sessions/:sessionId', (req, res) => {
+        const deleted = clearSession(req.params.sessionId);
+        res.json({ success: true, deleted });
+    });
+
+    app.get('/api/v2/approvals/pending', (req, res) => {
+        const pending = globalEventStream.getAllPendingApprovals();
+        res.json({ success: true, count: pending.length, approvals: pending });
+    });
+
+    app.get('/api/v2/tasks/:taskId/approval-request', (req, res) => {
+        const approval = globalEventStream.getApprovalStatus(req.params.taskId);
+        if (!approval) return res.status(404).json({ success: false, error: `No approval request found for task ${req.params.taskId}` });
+        res.json({ success: true, approval });
+    });
+
+    app.post('/api/v2/tasks/:taskId/approve', async (req, res) => {
+        const { taskId } = req.params;
+        const { decision = 'APPROVE', feedback = '' } = req.body;
+        const shouldResume = req.body.resume !== false;
+        try {
+            const result = globalEventStream.submitDecision(taskId, decision, feedback);
+            let resumeResult = null;
+            const { globalOrchestrator: orch } = getOrchestrator();
+            if (shouldResume && orch && typeof orch.resumeGraph === 'function') {
+                resumeResult = await orch.resumeGraph(taskId, decision, feedback);
+            }
+            res.json({
+                success: true,
+                result,
+                resumed: Boolean(resumeResult),
+                status: resumeResult ? (resumeResult.status || 'RUNNING') : (shouldResume ? 'RESUME_TRIGGERED' : 'APPROVED'),
+                message: shouldResume ? 'Task đã được phê duyệt và tự động tiếp tục thực thi.' : 'Task đã được phê duyệt thành công.'
+            });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/v2/tasks/:taskId/resume', async (req, res) => {
+        const { taskId } = req.params;
+        const { decision = 'APPROVE', feedback = '', domain, cookies } = req.body || {};
+        try {
+            if (domain && cookies) {
+                cookieVault.storeCookies(domain, cookies, 'valid');
+            }
+            const { globalOrchestrator: orch } = getOrchestrator();
+            if (!orch) return res.status(500).json({ success: false, error: 'Orchestrator not initialized' });
+            const resumeResult = typeof orch.resumeTask === 'function'
+                ? await orch.resumeTask(taskId, { decision, feedback, domain, cookies })
+                : await orch.resumeGraph(taskId, decision, feedback);
+            res.json({
+                success: true,
+                taskId,
+                status: resumeResult?.status || 'COMPLETED',
+                result: resumeResult,
+                message: 'Tác vụ đã nhận thông tin xác thực và tiếp tục thực thi thành công.'
+            });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    // =========================================================================
+    // HARNESS² RECURSIVE SELF-OPTIMIZATION API ROUTES
+    // =========================================================================
+    app.get('/api/harness/status', (req, res) => {
+        try {
+            const { globalHarnessOptimizer } = getOrchestrator();
+            if (!globalHarnessOptimizer) {
+                return res.status(503).json({ success: false, error: 'HarnessOptimizer not initialized' });
+            }
+            res.json({ success: true, status: globalHarnessOptimizer.getStatus() });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/harness/registry', (req, res) => {
+        try {
+            const { globalHarnessRegistry } = getOrchestrator();
+            const idx = globalHarnessRegistry.getIndex();
+            const active = globalHarnessRegistry.getActiveSnapshot();
+            res.json({ success: true, index: idx, activeSnapshot: active });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/harness/benchmark-suite', (req, res) => {
+        try {
+            const { globalHarnessOptimizer } = getOrchestrator();
+            const categories = req.query.categories ? String(req.query.categories).split(',').map(s => s.trim()).filter(Boolean) : null;
+            const suite = globalHarnessOptimizer.evaluator.getBenchmarkSuite(categories);
+            res.json({ success: true, count: suite.length, tasks: suite });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/harness/lessons', (req, res) => {
+        try {
+            const { globalHarnessOptimizer } = getOrchestrator();
+            const domain = req.query.domain ? String(req.query.domain) : null;
+            const adoptedOnly = req.query.adoptedOnly === 'true';
+            const lessons = globalHarnessOptimizer.reflection.getDomainLessons(domain, {
+                limit: Number(req.query.limit || 20),
+                adoptedOnly
+            });
+            res.json({ success: true, count: lessons.length, lessons });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/harness/optimize', async (req, res) => {
+        try {
+            const {
+                trace = {},
+                categories = null,
+                sequentialRounds = 1,
+                runsPerTask = 2,
+                maxConcurrency = 2,
+                wait = false,
+                force = true
+            } = req.body || {};
+
+            const { globalOrchestrator, globalHarnessOptimizer } = getOrchestrator();
+            const tasks = globalHarnessOptimizer.evaluator.getBenchmarkSuite(categories).slice(0, Number(req.body?.maxTasks || 4));
+            const liveExecutor = async (isolatedEnv, benchTask) => {
+                const t0 = Date.now();
+                const r = await globalOrchestrator.execute(benchTask.prompt, {
+                    taskId: `harness_probe_${benchTask.id}_${Date.now()}`,
+                    executionMode: 'adaptive',
+                    harnessOverride: isolatedEnv,
+                    maxToolIterations: isolatedEnv.controlInvariants.maxToolIterations,
+                    benchmark: true
+                });
+                return {
+                    success: Boolean(r.success),
+                    output: r.result || '',
+                    latencyMs: Date.now() - t0,
+                    tokenUsage: r.stats?.taskUsage || { totalTokens: r.stats?.totalTokens || 0 },
+                    verification: r.verification || null
+                };
+            };
+
+            if (!wait) {
+                const scheduled = globalHarnessOptimizer.scheduleBackgroundOptimization({
+                    trace,
+                    tasks,
+                    executor: liveExecutor,
+                    policyOverrides: { force, minRunsRequired: Number(runsPerTask) }
+                });
+                return res.json({ success: true, background: true, ...scheduled });
+            }
+
+            const report = await globalHarnessOptimizer.runOptimizationCycle({
+                trace,
+                tasks,
+                executor: liveExecutor,
+                controlInvariants: { runsPerTask: Number(runsPerTask) },
+                maxConcurrency: Number(maxConcurrency),
+                sequentialRounds: Number(sequentialRounds),
+                policyOverrides: { minRunsRequired: Number(runsPerTask) }
+            });
+            return res.json(report);
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/harness/rollback', (req, res) => {
+        try {
+            const { targetVersionId = null, reason = 'Manual API rollback' } = req.body || {};
+            const { globalHarnessRegistry } = getOrchestrator();
+            const outcome = globalHarnessRegistry.rollback(targetVersionId, reason);
+            res.json({ success: true, ...outcome });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+}
+
+module.exports = { registerAgentRoutes };

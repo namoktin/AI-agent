@@ -66,7 +66,7 @@ Cognitive Execution Principles:
 2. Dimensional and Axis Alignment Invariance: When reading measurements or coordinates from charts, plots, or diagrams to compute differences or ratios, verify the exact units of both axes (e.g., base vs fractional units) and convert all quantities to identical base units before performing arithmetic.
 3. Closed-Set Definitional Membership Invariance: When evaluating candidates for inclusion in a defined set S = {x | P(x) == True}, strictly require definitive positive confirmation of the predicate P(x). Any provisional, transitional, affiliated, or pending status where P(x) is unratified evaluates strictly to False and must be eliminated from the solution space (x not in S).
 4. Non-zero Precision & Percentage Scale Invariance: When calculating a percentage, ensure the fractional ratio is converted by multiplying by 100 (percentage = ratio * 100) before rounding. Never prematurely truncate small quantities to pure zeros (e.g. 0.00000). Retain sufficient significant digits to preserve factual magnitude.
-5. Multimodal Attachment Grounding: When attachments (audio, video, archives, spreadsheets) are provided, directly inspect, parse, or execute code on the files; never substitute pre-trained priors or assumptions for the empirical content of the attachment.
+5. Multimodal Attachment Grounding: When attachments (audio, video, archives, spreadsheets) are provided, directly inspect, parse, or execute code on the files; never substitute pre-trained priors or assumptions for the empirical content of the attachment. For audio files (.mp3, .wav, .m4a), execute whisper in Python (import whisper; model = whisper.load_model('base'); res = model.transcribe(r'path'); print(res['text'])) or ffmpeg/pydub; never use wave.open() on mp3 or compressed audio.
 6. Frame-of-Reference Decoupling Invariance: When analyzing directions, orientations, or spatial properties of a dependent component or facet, execute a two-step reasoning procedure: (1) Independently extract local component parameters and global environment parameters; (2) Formulate a projection or transformation mapping from the local coordinate frame to the global frame BEFORE evaluating problem constraints. Strictly prohibit conflating local orientation directly with global orientation.
 7. UI and Presentation Metadata Isolation Invariance: When extracting factual values from web documents, isolate the primary content container (Main DOM / Article content) from peripheral UI chrome (navigation menus, headers, footers, rating widgets, advertising metadata) via structural hierarchy analysis. Prohibit using ad-hoc keyword deletion; preserve all semantic content within the primary target container.
 8. Relational & Chronological Anchor Invariance: When extracting values relative to a benchmark or milestone in sequential media (audio, video, chronological text, transaction logs), first pinpoint the exact anchor moment (event occurrence or timestamp) of the milestone, and then evaluate the predicate strictly on the sequence following the anchor. Never select values that chronologically precede the required anchor.
@@ -283,17 +283,24 @@ def run_iteration(iteration_num=1, max_workers=2):
         print(f"🚀 [Worker #{worker_id + 1}] Bắt đầu xử lý Task L{lvl} [{tid[:8]}]...", flush=True)
         run_res = run_task(task_dict, worker_id=worker_id, total_workers=max_workers)
 
-        extracted = extract_final_answer(run_res["raw_output"]) if run_res["raw_output"] else ""
-        has_vn = bool(re.search(r'[à-ỹÀ-Ỹ]', extracted))
+        raw_extracted = extract_final_answer(run_res["raw_output"]) if run_res["raw_output"] else ""
+        has_vn = bool(re.search(r'[à-ỹÀ-Ỹ]', raw_extracted))
         q_has_vn = bool(re.search(r'[à-ỹÀ-Ỹ]', task_dict["question"]))
         lang_mismatch = has_vn and not q_has_vn
 
-        if not extracted or is_invalid_candidate(extracted) or lang_mismatch:
+        diagnostic_extracted = ""
+        extraction_reason = ""
+
+        if not raw_extracted or is_invalid_candidate(raw_extracted) or lang_mismatch:
+            extraction_reason = "missing_raw_extracted" if not raw_extracted else ("invalid_candidate" if is_invalid_candidate(raw_extracted) else "language_mismatch")
             grounded = extract_grounded_answer(task_dict["question"], run_res["raw_output"], KEY_POOL)
             if grounded:
-                print(f"⚖️ [Grounded Judge] Nắn chỉnh thực thể: '{extracted}' -> '{grounded}'", flush=True)
-                extracted = grounded
-        is_pass = compare_answers(extracted, expected_ans)
+                print(f"⚖️ [Grounded Judge Diagnostic] Trích xuất bổ trợ cho chẩn đoán: '{raw_extracted}' -> '{grounded}' ({extraction_reason})", flush=True)
+                diagnostic_extracted = grounded
+
+        # PRIMARY BENCHMARK SCORE: Bắt buộc chấm trên đầu ra nguyên bản (raw answer), không được ghi đè âm thầm
+        is_pass = compare_answers(raw_extracted, expected_ans) if raw_extracted else False
+        diagnostic_pass = compare_answers(diagnostic_extracted, expected_ans) if diagnostic_extracted else False
 
         with lock:
             completed_count += 1
@@ -305,7 +312,9 @@ def run_iteration(iteration_num=1, max_workers=2):
                 verdict = "❌ FAIL"
 
             print(f"[{completed_count}/20] Hoàn thành Task L{lvl} [{tid[:8]}] -> {verdict} ({run_res['execution_time']:.1f}s)", flush=True)
-            print(f"   Dự đoán: '{extracted}' | Đáp án đúng: '{expected_ans}'", flush=True)
+            print(f"   Dự đoán nguyên bản: '{raw_extracted}' | Đáp án đúng: '{expected_ans}'", flush=True)
+            if diagnostic_extracted:
+                print(f"   (Chẩn đoán trích xuất riêng: '{diagnostic_extracted}' -> {'ĐẠT' if diagnostic_pass else 'KHÔNG ĐẠT'})", flush=True)
             if run_res["error"]:
                 print(f"   Lỗi: {run_res['error']}", flush=True)
 
@@ -315,9 +324,12 @@ def run_iteration(iteration_num=1, max_workers=2):
                 "question": task_dict["question"],
                 "file_name": task_dict.get("file_name"),
                 "expected": expected_ans,
-                "extracted": extracted,
+                "raw_extracted": raw_extracted,
+                "diagnostic_extracted": diagnostic_extracted,
+                "extraction_reason": extraction_reason,
                 "raw_output": run_res["raw_output"],
-                "is_correct": is_pass,
+                "is_correct": is_pass, # PRIMARY BENCHMARK ACCURACY
+                "is_diagnostic_correct": diagnostic_pass,
                 "execution_time": run_res["execution_time"],
                 "error": run_res["error"]
             }

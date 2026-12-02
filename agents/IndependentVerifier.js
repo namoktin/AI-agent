@@ -5,7 +5,66 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const util = require('util');
+const { execFile } = require('child_process');
+const execFileAsync = util.promisify(execFile);
+
+
+/**
+ * P0 Evidence Taxonomy - 4 Distinct Verification Evidence Types
+ */
+class ExternalEvidence {
+    constructor(data = {}) {
+        this.type = 'external';
+        this.sourceId = data.sourceId || data.id || null;
+        this.url = data.url || null;
+        this.doi = data.doi || null;
+        this.pmid = data.pmid || null;
+        this.documentId = data.documentId || null;
+        this.retrievedContent = data.retrievedContent || data.content || data.text || '';
+        this.timestamp = data.timestamp || new Date().toISOString();
+        this.claimRelation = data.claimRelation || null;
+        this.reachableStatus = data.reachableStatus !== undefined ? data.reachableStatus : true;
+        this.verified = Boolean(data.verified);
+    }
+}
+
+class ComputationalEvidence {
+    constructor(data = {}) {
+        this.type = 'computational';
+        this.actualInput = data.actualInput !== undefined ? data.actualInput : null;
+        this.executedCode = data.executedCode || data.code || null;
+        this.toolCalled = data.toolCalled || data.tool || null;
+        this.toolOutput = data.toolOutput !== undefined ? data.toolOutput : (data.stdout !== undefined ? data.stdout : null);
+        this.reproducible = data.reproducible !== undefined ? data.reproducible : true;
+        this.verified = Boolean(data.verified && this.toolOutput !== null && this.toolOutput !== undefined);
+    }
+}
+
+class ArtifactEvidence {
+    constructor(data = {}) {
+        this.type = 'artifact';
+        this.path = data.path || data.filePath || '';
+        this.existsOnDisk = Boolean(data.existsOnDisk);
+        this.notEmpty = Boolean(data.notEmpty);
+        this.formatValid = Boolean(data.formatValid);
+        this.parseable = Boolean(data.parseable);
+        this.syntaxChecked = Boolean(data.syntaxChecked);
+        this.hash = data.hash || null;
+        this.size = typeof data.size === 'number' ? data.size : 0;
+        this.verified = Boolean(data.verified && this.existsOnDisk && this.notEmpty);
+    }
+}
+
+class UserProvidedEvidence {
+    constructor(data = {}) {
+        this.type = 'user_provided';
+        this.sourceTrace = data.sourceTrace || 'user_prompt';
+        this.promptReference = data.promptReference || '';
+        this.text = data.text || '';
+        this.verified = Boolean(data.verified && this.text);
+    }
+}
 
 class IndependentVerifier {
     constructor(baseDir = process.cwd()) {
@@ -16,6 +75,351 @@ class IndependentVerifier {
     /**
      * Register a verifiable external document into the evidence registry
      */
+    
+    /**
+     * Classify claim into factual, computational, artifact, user_provided, or subjective
+     */
+    classifyClaim(claimText) {
+        if (!claimText || typeof claimText !== 'string') return 'subjective';
+        const t = claimText.toLowerCase();
+        
+        // Artifact creation / modification
+        if (/tạo (?:tệp|file)|xuất ra|lưu vào|ghi file|created file|saved to|output\.json|\.py|\.js|\.txt|\.csv|\.xlsx|\.md/i.test(t)) {
+            return 'artifact';
+        }
+        
+        // Computational / code / math execution
+        if (/\d+\s*[\+\-\*\/]\s*\d+|tính toán|phép tính|kết quả tính|phương trình|calculated|computed|integral|sum of|average/i.test(t)) {
+            return 'computational';
+        }
+
+        // Direct user reference
+        if (/theo yêu cầu của bạn|bạn đã (?:cung cấp|nhập|nói)|như người dùng nêu|in the prompt/i.test(t)) {
+            return 'user_provided';
+        }
+
+        // Subjective / Creative (poems, stories, opinions, formatting)
+        if (/bài thơ|câu chuyện|phong cách|cảm nhận|đánh giá cá nhân|sáng tác|tưởng tượng/i.test(t)) {
+            return 'subjective';
+        }
+
+        // Default factual
+        return 'factual';
+    }
+
+    /**
+     * Verify individual claim against typed evidence list (Claim-Level Pipeline)
+     */
+    verifyClaim(claim, evidenceList = [], options = {}) {
+        const claimText = typeof claim === 'string' ? claim : (claim.text || claim.claim || '');
+        const claimType = (typeof claim === 'object' && claim.type) ? claim.type : this.classifyClaim(claimText);
+
+        // 1. Contradiction / Falsification check
+        if (/retracted|withdrawn|falsified|bác bỏ hoàn toàn|sai sự thật|ngụy tạo|nghi ngờ tính xác thực/i.test(claimText)) {
+            return {
+                claim: claimText,
+                type: claimType,
+                status: 'REJECTED',
+                confidence: 0.95,
+                reason: 'Chứa dấu hiệu mâu thuẫn, bị thu hồi hoặc bác bỏ trực tiếp'
+            };
+        }
+
+        // 2. Artifact Claim Verification
+        if (claimType === 'artifact') {
+            const artifactEv = evidenceList.find(e => e.type === 'artifact');
+            if (!artifactEv || !artifactEv.existsOnDisk) {
+                return {
+                    claim: claimText,
+                    type: 'artifact',
+                    status: 'REJECTED',
+                    confidence: 0.95,
+                    reason: 'Sản phẩm tệp được tuyên bố tạo ra nhưng không tồn tại trên đĩa cứng'
+                };
+            }
+            if (!artifactEv.notEmpty) {
+                return {
+                    claim: claimText,
+                    type: 'artifact',
+                    status: 'REJECTED',
+                    confidence: 0.9,
+                    reason: 'Sản phẩm tệp rỗng (0 bytes)'
+                };
+            }
+            if (artifactEv.syntaxChecked === false) {
+                return {
+                    claim: claimText,
+                    type: 'artifact',
+                    status: 'REJECTED',
+                    confidence: 0.85,
+                    reason: 'Sản phẩm tệp vi phạm cú pháp hoặc cấu trúc'
+                };
+            }
+            return {
+                claim: claimText,
+                type: 'artifact',
+                status: 'VERIFIED',
+                confidence: 0.95,
+                matchedEvidence: artifactEv,
+                reason: 'Tệp tồn tại trên đĩa, không rỗng và vượt qua kiểm tra cấu trúc'
+            };
+        }
+
+        // 3. Computational Claim Verification
+        if (claimType === 'computational') {
+            const compEv = evidenceList.find(e => e.type === 'computational');
+            if (!compEv || compEv.toolOutput === null || compEv.toolOutput === undefined) {
+                return {
+                    claim: claimText,
+                    type: 'computational',
+                    status: 'UNVERIFIED',
+                    confidence: 0.3,
+                    reason: 'Phép tính hoặc mã thực thi thiếu output thực tế từ công cụ'
+                };
+            }
+            const claimNumbers = (claimText.match(/\b\d+(?:\.\d+)?\b/g) || []).map(Number);
+            const outputStr = String(compEv.toolOutput).trim();
+            const outputNumbers = (outputStr.match(/\b\d+(?:\.\d+)?\b/g) || []).map(Number);
+
+            if (claimNumbers.length > 0) {
+                const hasMatchingNumber = claimNumbers.some(cn => outputNumbers.some(on => Math.abs(cn - on) < 1e-4));
+                if (!hasMatchingNumber) {
+                    return {
+                        claim: claimText,
+                        type: 'computational',
+                        status: 'REJECTED',
+                        confidence: 0.9,
+                        reason: `Output thực tế của công cụ ('${outputStr.slice(0, 50)}') không hỗ trợ hoặc mâu thuẫn với giá trị số trong claim`
+                    };
+                }
+            }
+
+            if (options.inputContradiction) {
+                return {
+                    claim: claimText,
+                    type: 'computational',
+                    status: 'UNVERIFIED',
+                    confidence: 0.5,
+                    reason: 'Phép tính thực thi thành công nhưng dữ liệu đầu vào mâu thuẫn với dữ kiện nguồn'
+                };
+            }
+
+            return {
+                claim: claimText,
+                type: 'computational',
+                status: 'VERIFIED',
+                confidence: 0.95,
+                matchedEvidence: compEv,
+                reason: 'Phép tính được xác minh qua output thực tế của công cụ'
+            };
+        }
+
+        // 4. Creative / Subjective Claim
+        if (claimType === 'subjective' || claimType === 'creative') {
+            return {
+                claim: claimText,
+                type: claimType,
+                status: 'VERIFIED',
+                confidence: 0.85,
+                reason: 'Mệnh đề sáng tác/chủ quan không yêu cầu đối chiếu nguồn tin thực chứng ngoài'
+            };
+        }
+
+        // 5. User Provided Claim
+        if (claimType === 'user_provided') {
+            const userEv = evidenceList.find(e => e.type === 'user_provided');
+            if (userEv && userEv.verified) {
+                return {
+                    claim: claimText,
+                    type: 'user_provided',
+                    status: 'VERIFIED',
+                    confidence: 0.95,
+                    reason: 'Mệnh đề truy vết trực tiếp từ dữ liệu hoặc yêu cầu do người dùng cung cấp'
+                };
+            }
+            return {
+                claim: claimText,
+                type: 'user_provided',
+                status: 'UNVERIFIED',
+                confidence: 0.4,
+                reason: 'Không thể truy vết mệnh đề từ văn bản yêu cầu của người dùng'
+            };
+        }
+
+        // 6. Factual Claim Verification (External Evidence required)
+        const externalEvList = evidenceList.filter(e => e.type === 'external');
+        if (externalEvList.length === 0) {
+            return {
+                claim: claimText,
+                type: 'factual',
+                status: 'UNVERIFIED',
+                confidence: 0.3,
+                reason: 'Không có bằng chứng hoặc nguồn tin bên ngoài để đối chiếu mệnh đề sự kiện'
+            };
+        }
+
+        let hasFakeUrl = false;
+        let anyEntailed = false;
+        let entailedEv = null;
+
+        for (const ev of externalEvList) {
+            if (ev.url) {
+                const isFake = /\.fake\b|\.invalid\b|\.example\b|example\.com|mock-url|fakeurl|unverified-doc/i.test(ev.url)
+                    || !/^https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/i.test(ev.url);
+                if (isFake || ev.reachableStatus === false) {
+                    hasFakeUrl = true;
+                    continue;
+                }
+            }
+            if (ev.documentId && /fake|mock|unverified|unproven/i.test(ev.documentId)) {
+                hasFakeUrl = true;
+                continue;
+            }
+
+            if (ev.retrievedContent) {
+                const numbers = (claimText.match(/\b\d+(?:\.\d+)?\b/g) || []).map(s => s.toLowerCase());
+                const keywords = (claimText.toLowerCase().match(/[a-z0-9à-ỹ]{4,}/gi) || [])
+                    .filter(w => !['trong', 'những', 'được', 'nhiều', 'thực', 'hiện', 'nghiên', 'cứu', 'thông', 'tin', 'cho', 'rằng'].includes(w));
+
+                const entailment = this._checkSentenceEntailment(claimText.toLowerCase(), numbers, keywords, [ev.retrievedContent]);
+                if (entailment.contradicted) {
+                    return {
+                        claim: claimText,
+                        type: 'factual',
+                        status: 'REJECTED',
+                        confidence: 0.9,
+                        reason: entailment.reason
+                    };
+                }
+                if (entailment.supported) {
+                    anyEntailed = true;
+                    entailedEv = ev;
+                    break;
+                }
+            }
+        }
+
+        if (hasFakeUrl && !anyEntailed) {
+            return {
+                claim: claimText,
+                type: 'factual',
+                status: 'REJECTED',
+                confidence: 0.9,
+                reason: 'Nguồn URL giả mạo hoặc định danh tài liệu không được xác thực'
+            };
+        }
+
+        if (anyEntailed) {
+            return {
+                claim: claimText,
+                type: 'factual',
+                status: 'VERIFIED',
+                confidence: 0.9,
+                matchedEvidence: entailedEv,
+                reason: 'Được đối chiếu và hỗ trợ bởi nội dung nguồn tin thực chứng hợp lệ'
+            };
+        }
+
+        return {
+            claim: claimText,
+            type: 'factual',
+            status: 'UNVERIFIED',
+            confidence: 0.4,
+            reason: 'Nội dung nguồn tin thực sự thu thập được không chứa thông tin hỗ trợ mệnh đề'
+        };
+    }
+
+    /**
+     * Verify whether a terminal answer is backed by verifiable computational, external or user evidence
+     */
+    verifyTerminalAnswerEvidence(extractedAnswer, specialistResults = [], executionLog = [], directive = {}) {
+        if (!extractedAnswer) {
+            return {
+                type: 'terminal_answer_evidence',
+                passed: false,
+                details: 'Không có đáp án cuối cùng để kiểm chứng bằng chứng.'
+            };
+        }
+
+        const isCreative = directive?.isCreative || /viết|sáng tác|creative|thơ|bài văn/i.test(directive?.objective || '');
+        if (isCreative) {
+            return {
+                type: 'terminal_answer_evidence',
+                passed: true,
+                details: 'Tác vụ sáng tác/chủ quan không yêu cầu đối chiếu nguồn tin vật lý ngoài.'
+            };
+        }
+
+        let hasComputationalEvidence = false;
+        let compOutputMatched = false;
+        let toolHadOutput = false;
+
+        if (Array.isArray(executionLog)) {
+            for (const entry of executionLog) {
+                const out = entry.output || entry.result || entry.stdout;
+                if (out !== undefined && out !== null && String(out).trim().length > 0) {
+                    toolHadOutput = true;
+                    if (String(out).includes(extractedAnswer)) {
+                        compOutputMatched = true;
+                        hasComputationalEvidence = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        for (const res of specialistResults) {
+            if (!res) continue;
+            if (res.stdout || res.toolOutputs || res.rawOutput) {
+                toolHadOutput = true;
+                const fullOut = [res.stdout, res.toolOutputs, res.rawOutput].filter(Boolean).map(String).join(' ');
+                if (fullOut.includes(extractedAnswer)) {
+                    compOutputMatched = true;
+                    hasComputationalEvidence = true;
+                    break;
+                }
+            }
+        }
+
+        let hasExternalSourceEvidence = false;
+        for (const res of specialistResults) {
+            if (!res) continue;
+            const sources = res.sources || [];
+            for (const s of sources) {
+                const sText = typeof s === 'string' ? s : (s.text || s.retrievedContent || JSON.stringify(s));
+                if (sText && sText.includes(extractedAnswer)) {
+                    hasExternalSourceEvidence = true;
+                    break;
+                }
+            }
+        }
+
+        const userPrompt = directive?.objective || '';
+        const hasUserEvidence = userPrompt.includes(extractedAnswer);
+
+        if (hasComputationalEvidence || hasExternalSourceEvidence || hasUserEvidence) {
+            return {
+                type: 'terminal_answer_evidence',
+                passed: true,
+                details: `Đáp án '${extractedAnswer}' được xác minh qua bằng chứng thực nghiệm (công cụ/nguồn tin/input người dùng).`
+            };
+        }
+
+        if (toolHadOutput && !compOutputMatched) {
+            return {
+                type: 'terminal_answer_evidence',
+                passed: false,
+                details: `Công cụ đã thực thi nhưng output không hỗ trợ hoặc không chứa đáp án '${extractedAnswer}'.`
+            };
+        }
+
+        return {
+            type: 'terminal_answer_evidence',
+            passed: false,
+            details: `Đáp án '${extractedAnswer}' hoàn toàn thiếu bằng chứng thực chứng (không có tool output, nguồn ngoài, hoặc dữ liệu người dùng).`
+        };
+    }
+
     registerEvidenceDocument(docId, metadata = {}) {
         if (!docId) return this;
         this.evidenceRegistry.set(docId, {
@@ -33,11 +437,11 @@ class IndependentVerifier {
         let totalChecks = 0;
         let passedChecks = 0;
 
-        // 1. VERIFY PHYSICAL FILE CLAIMS (Existence, Size, Syntax, Anti-stub, Live Test Run)
+        // 1. VERIFY PHYSICAL FILE CLAIMS (Existence, Size, Syntax, Anti-stub, Live Test Run - non-blocking)
         const createdFiles = this.extractTargetFiles(specialistResults, executionLog);
         for (const filePath of createdFiles) {
             totalChecks++;
-            const fileCheck = this.verifyPhysicalFile(filePath);
+            const fileCheck = await this.verifyPhysicalFileAsync(filePath);
             checks.push(fileCheck);
             if (fileCheck.passed) passedChecks++;
         }
@@ -173,50 +577,62 @@ class IndependentVerifier {
             checks.push(terminalCheck);
             if (terminalCheck.passed) {
                 passedChecks++;
+                // Zero Blind Trust: FINAL ANSWER: requires verifiable empirical evidence backing
+                totalChecks++;
+                const evidenceAudit = this.verifyTerminalAnswerEvidence(terminalCheck.extractedAnswer, specialistResults, executionLog, directive);
+                checks.push(evidenceAudit);
+                if (evidenceAudit.passed) {
+                    passedChecks++;
+                } else {
+                    hasTerminalAnswerDeficit = true;
+                    terminalAnswerDiagnostic = evidenceAudit.details;
+                }
             } else {
                 hasTerminalAnswerDeficit = true;
                 terminalAnswerDiagnostic = terminalCheck.details;
             }
         }
 
-        // 5. DETERMINE FINAL AUDIT STATUS & SUBSTANTIVE SCORE (Zero Blind Trust & No Inflated 90s)
-        const passRatio = totalChecks > 0 ? (passedChecks / totalChecks) : 1;
-        let status = 'APPROVED';
+        // 5. DETERMINE FINAL AUDIT STATUS & SUBSTANTIVE SCORE (Strict P0 Zero-Based Verification)
+        const passRatio = totalChecks > 0 ? (passedChecks / totalChecks) : 0;
+        let status = 'VERIFIED';
         let verified = true;
 
         if (totalChecks === 0) {
-            status = 'NEEDS_REVIEW';
-            verified = true;
-        } else if (hasGoalDeficit || hasTerminalAnswerDeficit) {
-            status = 'DEFICIT_DETECTED';
+            status = 'UNVERIFIED';
             verified = false;
         } else if (hasContractAuditError) {
             status = 'UNVERIFIED';
             verified = false;
+        } else if (hasGoalDeficit || hasTerminalAnswerDeficit) {
+            status = 'DEFICIT_DETECTED';
+            verified = false;
         } else if (hasUnverifiedResearch) {
-            // Strictly assign UNVERIFIED if factual research claims lacked evidence
-            status = 'UNVERIFIED';
+            status = passedChecks > 0 ? 'PARTIALLY_VERIFIED' : 'UNVERIFIED';
             verified = false;
         } else if (passRatio === 1) {
-            status = 'APPROVED';
-            verified = true;
-        } else if (passRatio >= 0.75) {
             status = 'VERIFIED';
             verified = true;
+        } else if (passRatio >= 0.75) {
+            status = 'PARTIALLY_VERIFIED';
+            verified = false;
         } else {
-            status = 'FAILED';
+            status = 'REJECTED';
             verified = false;
         }
 
-        let calculatedScore = Math.min(100, Math.max(50, Math.round(65 + (passRatio * 35))));
-        if (passRatio === 1 && !hasGoalDeficit && !hasUnverifiedResearch) {
-            calculatedScore = 100;
-        }
-        if (hasGoalDeficit) {
-            calculatedScore = Math.min(55, calculatedScore);
-        } else if (hasUnverifiedResearch) {
-            // Strict penalty: unverified research claims cannot score above 65
-            calculatedScore = Math.min(65, calculatedScore);
+        // Zero-based scoring: No artificial 50/65 floor!
+        let calculatedScore = Math.round(passRatio * 100);
+        if (totalChecks === 0 || status === 'UNVERIFIED') {
+            calculatedScore = 0;
+        } else if (status === 'REJECTED' || status === 'FAILED') {
+            calculatedScore = Math.min(25, calculatedScore);
+        } else if (status === 'DEFICIT_DETECTED') {
+            calculatedScore = Math.min(50, calculatedScore);
+        } else if (status === 'PARTIALLY_VERIFIED') {
+            calculatedScore = Math.min(65, Math.round(calculatedScore * 0.7));
+        } else if (status === 'VERIFIED') {
+            calculatedScore = Math.min(100, calculatedScore);
         }
 
         return {
@@ -822,7 +1238,7 @@ class IndependentVerifier {
         for (const f of targetFiles) {
             if (typeof f === 'string') {
                 const resolved = path.isAbsolute(f) ? f : path.resolve(this.baseDir, f);
-                const fileCheck = this.verifyPhysicalFile(resolved);
+                const fileCheck = await this.verifyPhysicalFileAsync(resolved);
                 checks.push(fileCheck);
                 if (!fileCheck.passed) allPassed = false;
             }
@@ -863,10 +1279,9 @@ class IndependentVerifier {
                         // Anti-circular validation & Verifiable Provenance check
                         const externalSources = (result.sources || []).filter(s => s && s !== text);
                         const hasComputationalTrace = Boolean(
-                            result.code || result.stdout || result.rawOutput || result.toolOutputs ||
-                            (result.toolCalls && result.toolCalls.length > 0) ||
-                            (node.tools && node.tools.some(t => /RUN_CODE|RUN_CMD|PYTHON|CALCULATOR/i.test(t))) ||
-                            /FINAL ANSWER:/i.test(text)
+                            (result.stdout && String(result.stdout).trim().length > 0) ||
+                            (result.toolOutputs && (Array.isArray(result.toolOutputs) ? result.toolOutputs.length > 0 : String(result.toolOutputs).trim().length > 0)) ||
+                            (result.rawOutput && String(result.rawOutput).trim().length > 0)
                         );
                         if (externalSources.length === 0) {
                             if (hasComputationalTrace) {
@@ -1055,7 +1470,91 @@ class IndependentVerifier {
     }
 
     /**
-     * Verify physical existence, non-emptiness, syntax, and substance of a file
+     * Async physical file verification (non-blocking execFileAsync for ffmpeg / node / python)
+     */
+    async verifyPhysicalFileAsync(filePath) {
+        const baseCheck = this.verifyPhysicalFile(filePath);
+        if (!baseCheck.passed || !baseCheck._needsAsyncProbe) {
+            delete baseCheck._needsAsyncProbe;
+            delete baseCheck._actualPath;
+            delete baseCheck._size;
+            return baseCheck;
+        }
+        const actualPath = baseCheck._actualPath;
+        const sizeBytes = baseCheck._size || 0;
+        const ext = path.extname(filePath).toLowerCase();
+
+        try {
+            if (['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg'].includes(ext)) {
+                let probeOutput = '';
+                try {
+                    await execFileAsync('ffmpeg', ['-i', actualPath, '-hide_banner'], { timeout: 6000, maxBuffer: 5 * 1024 * 1024 });
+                } catch (probeErr) {
+                    probeOutput = (probeErr.stderr ? probeErr.stderr.toString() : '') + (probeErr.stdout ? probeErr.stdout.toString() : '');
+                }
+                const hasAudio = probeOutput.includes('Audio:');
+                const durMatch = probeOutput.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/i);
+                const durSecs = durMatch ? (parseFloat(durMatch[1]) * 3600 + parseFloat(durMatch[2]) * 60 + parseFloat(durMatch[3])) : 0;
+                if (!hasAudio) return { type: 'audio_stream_validation', target: filePath, passed: false, details: 'Tệp không có luồng âm thanh hợp lệ (No audio stream)' };
+                if (durSecs < 1.0) return { type: 'audio_duration_validation', target: filePath, passed: false, details: `Thời lượng âm thanh quá ngắn (${durSecs}s < 1.0s)` };
+                if (sizeBytes === 76608 && durSecs < 10) return { type: 'anti_dummy_check', target: filePath, passed: false, details: 'Tệp âm thanh trùng khớp chữ ký file test mẫu nháp cũ (76KB leak)' };
+                return { type: 'audio_verification', target: filePath, passed: true, details: `Âm thanh hợp lệ (${Math.round(sizeBytes / 1024)} KB, thời lượng: ${durSecs.toFixed(1)}s, stream: verified)` };
+            }
+
+            if (['.mp4', '.mkv', '.mov', '.webm', '.avi'].includes(ext)) {
+                let probeOutput = '';
+                try {
+                    await execFileAsync('ffmpeg', ['-i', actualPath, '-hide_banner'], { timeout: 8000, maxBuffer: 5 * 1024 * 1024 });
+                } catch (probeErr) {
+                    probeOutput = (probeErr.stderr ? probeErr.stderr.toString() : '') + (probeErr.stdout ? probeErr.stdout.toString() : '');
+                }
+                const hasVideo = probeOutput.includes('Video:');
+                const hasAudio = probeOutput.includes('Audio:');
+                const durMatch = probeOutput.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/i);
+                const durSecs = durMatch ? (parseFloat(durMatch[1]) * 3600 + parseFloat(durMatch[2]) * 60 + parseFloat(durMatch[3])) : 0;
+                if (!hasVideo) return { type: 'video_stream_validation', target: filePath, passed: false, details: 'Tệp video không có luồng hình ảnh (No video stream)' };
+                if (durSecs < 2.0) return { type: 'video_duration_validation', target: filePath, passed: false, details: `Thời lượng video quá ngắn (${durSecs}s < 2.0s)` };
+                return { type: 'video_verification', target: filePath, passed: true, details: `Video thành phẩm hợp lệ (${(sizeBytes / (1024 * 1024)).toFixed(1)} MB, ${durSecs.toFixed(1)}s, video: có, audio: ${hasAudio ? 'có' : 'không'})` };
+            }
+
+            if (ext === '.js') {
+                try {
+                    await execFileAsync('node', ['--check', actualPath], { timeout: 5000 });
+                } catch (e) {
+                    return { type: 'syntax_validation', target: filePath, passed: false, details: 'JavaScript syntax validation failed (node --check)' };
+                }
+            } else if (ext === '.py') {
+                try {
+                    await execFileAsync('python', ['-m', 'py_compile', actualPath], { timeout: 5000 });
+                } catch (e) {
+                    return { type: 'syntax_validation', target: filePath, passed: false, details: 'Python syntax validation failed (py_compile)' };
+                }
+                const content = fs.readFileSync(actualPath, 'utf8');
+                const isExplicitTestFile = /(?:^|[/\\])test_[^/\\]+\.py$|[^/\\]+_test\.py$/i.test(actualPath);
+                const hasUnitTestFramework = /import\s+unittest|from\s+unittest\s+import|import\s+pytest|from\s+pytest\s+import|unittest\.main\(\)/i.test(content);
+                const hasTestFunctions = /def\s+test_[a-zA-Z0-9_]+\s*\(|class\s+Test[a-zA-Z0-9_]+\s*\(unittest\.TestCase\)/i.test(content);
+                if ((isExplicitTestFile || hasUnitTestFramework) && (hasTestFunctions || hasUnitTestFramework)) {
+                    try {
+                        await execFileAsync('python', [actualPath], {
+                            timeout: 8000,
+                            maxBuffer: 5 * 1024 * 1024,
+                            env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+                        });
+                        return { type: 'live_test_execution', target: filePath, passed: true, details: `Valid Python test file (${Math.round(sizeBytes)} bytes), passed live unit tests successfully` };
+                    } catch (testErr) {
+                        return { type: 'live_test_execution', target: filePath, passed: false, details: `Python live test execution failed: ${testErr.message}` };
+                    }
+                }
+            }
+
+            return { type: 'physical_verification', target: filePath, passed: true, details: `Valid file (${Math.round(sizeBytes)} bytes), syntax & substance confirmed` };
+        } catch (e) {
+            return { type: 'file_verification_error', target: filePath, passed: false, details: e.message };
+        }
+    }
+
+    /**
+     * Synchronous physical check (zero execSync; marks media/code files for async probe)
      */
     verifyPhysicalFile(filePath) {
         try {
@@ -1097,301 +1596,81 @@ class IndependentVerifier {
             }
 
             if (!fs.existsSync(actualPath)) {
-                return {
-                    type: 'file_existence',
-                    target: filePath,
-                    passed: false,
-                    details: 'File does NOT exist on disk'
-                };
+                return { type: 'file_existence', target: filePath, passed: false, details: 'File does NOT exist on disk' };
             }
 
             const stat = fs.statSync(actualPath);
             if (stat.size === 0) {
-                return {
-                    type: 'file_integrity',
-                    target: filePath,
-                    passed: false,
-                    details: 'File exists but is 0 bytes (empty)'
-                };
+                return { type: 'file_integrity', target: filePath, passed: false, details: 'File exists but is 0 bytes (empty)' };
             }
 
             const ext = path.extname(filePath).toLowerCase();
 
-            // 1. Multi-modal Verification: Audio files (.mp3, .wav, .m4a, .aac, .flac, .ogg)
-            if (['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg'].includes(ext)) {
-                try {
-                    let probeOutput = '';
-                    try {
-                        execSync(`ffmpeg -i "${actualPath}" -hide_banner`, { stdio: 'pipe', timeout: 6000 });
-                    } catch (probeErr) {
-                        probeOutput = probeErr.stderr ? probeErr.stderr.toString() : '';
-                    }
-                    const hasAudio = probeOutput.includes('Audio:');
-                    const durMatch = probeOutput.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/i);
-                    let durSecs = 0;
-                    if (durMatch) {
-                        durSecs = parseFloat(durMatch[1]) * 3600 + parseFloat(durMatch[2]) * 60 + parseFloat(durMatch[3]);
-                    }
-                    if (!hasAudio) {
-                        return {
-                            type: 'audio_stream_validation',
-                            target: filePath,
-                            passed: false,
-                            details: 'Tệp không có luồng âm thanh hợp lệ (No audio stream)'
-                        };
-                    }
-                    if (durSecs < 1.0) {
-                        return {
-                            type: 'audio_duration_validation',
-                            target: filePath,
-                            passed: false,
-                            details: `Thời lượng âm thanh quá ngắn (${durSecs}s < 1.0s)`
-                        };
-                    }
-                    // Anti-dummy check: phát hiện file test mẫu rác cũ (76KB, ~9.5s)
-                    if (stat.size === 76608 && durSecs < 10) {
-                        return {
-                            type: 'anti_dummy_check',
-                            target: filePath,
-                            passed: false,
-                            details: 'Tệp âm thanh trùng khớp chữ ký file test mẫu nháp cũ (76KB leak)'
-                        };
-                    }
-                    return {
-                        type: 'audio_verification',
-                        target: filePath,
-                        passed: true,
-                        details: `Âm thanh hợp lệ (${Math.round(stat.size / 1024)} KB, thời lượng: ${durSecs.toFixed(1)}s, stream: verified)`
-                    };
-                } catch (e) {
-                    return {
-                        type: 'audio_verification_error',
-                        target: filePath,
-                        passed: false,
-                        details: `FFmpeg probe lỗi: ${e.message}`
-                    };
-                }
+            // Audio / Video defer probing to async verifyPhysicalFileAsync (zero execSync)
+            if (['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.mp4', '.mkv', '.mov', '.webm', '.avi'].includes(ext)) {
+                return {
+                    type: 'media_existence',
+                    target: filePath,
+                    passed: true,
+                    details: `Media file exists (${Math.round(stat.size / 1024)} KB)`,
+                    _needsAsyncProbe: true,
+                    _actualPath: actualPath,
+                    _size: stat.size
+                };
             }
 
-            // 2. Multi-modal Verification: Video files (.mp4, .mkv, .mov, .webm, .avi)
-            if (['.mp4', '.mkv', '.mov', '.webm', '.avi'].includes(ext)) {
-                try {
-                    let probeOutput = '';
-                    try {
-                        execSync(`ffmpeg -i "${actualPath}" -hide_banner`, { stdio: 'pipe', timeout: 8000 });
-                    } catch (probeErr) {
-                        probeOutput = probeErr.stderr ? probeErr.stderr.toString() : '';
-                    }
-                    const hasVideo = probeOutput.includes('Video:');
-                    const hasAudio = probeOutput.includes('Audio:');
-                    const durMatch = probeOutput.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/i);
-                    let durSecs = 0;
-                    if (durMatch) {
-                        durSecs = parseFloat(durMatch[1]) * 3600 + parseFloat(durMatch[2]) * 60 + parseFloat(durMatch[3]);
-                    }
-                    if (!hasVideo) {
-                        return {
-                            type: 'video_stream_validation',
-                            target: filePath,
-                            passed: false,
-                            details: 'Tệp video không có luồng hình ảnh (No video stream)'
-                        };
-                    }
-                    if (durSecs < 2.0) {
-                        return {
-                            type: 'video_duration_validation',
-                            target: filePath,
-                            passed: false,
-                            details: `Thời lượng video quá ngắn (${durSecs}s < 2.0s)`
-                        };
-                    }
-                    return {
-                        type: 'video_verification',
-                        target: filePath,
-                        passed: true,
-                        details: `Video thành phẩm hợp lệ (${(stat.size / (1024 * 1024)).toFixed(1)} MB, ${durSecs.toFixed(1)}s, video: có, audio: ${hasAudio ? 'có' : 'không'})`
-                    };
-                } catch (e) {
-                    return {
-                        type: 'video_verification_error',
-                        target: filePath,
-                        passed: false,
-                        details: `FFmpeg video probe lỗi: ${e.message}`
-                    };
-                }
-            }
-
-            // 3. Multi-modal Verification: Image files (.png, .jpg, .jpeg, .webp)
             if (['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
-                try {
-                    const fd = fs.openSync(actualPath, 'r');
-                    const buf = Buffer.alloc(8);
-                    fs.readSync(fd, buf, 0, 8, 0);
-                    fs.closeSync(fd);
-                    const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
-                    const isJpg = buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF;
-                    const isWebp = buf.toString('ascii', 0, 4) === 'RIFF';
-                    if (!isPng && !isJpg && !isWebp) {
-                        return {
-                            type: 'image_header_validation',
-                            target: filePath,
-                            passed: false,
-                            details: 'Định dạng header tệp ảnh không hợp lệ hoặc bị hỏng'
-                        };
-                    }
-                    if (stat.size < 100) {
-                        return {
-                            type: 'image_integrity',
-                            target: filePath,
-                            passed: false,
-                            details: 'Tệp ảnh quá nhỏ (< 100 bytes), nghi vấn ảnh rác/pixel rỗng'
-                        };
-                    }
-                    return {
-                        type: 'image_verification',
-                        target: filePath,
-                        passed: true,
-                        details: `Ảnh hợp lệ (${Math.round(stat.size / 1024)} KB, magic signature confirmed)`
-                    };
-                } catch (imgErr) {
-                    return {
-                        type: 'image_verification_error',
-                        target: filePath,
-                        passed: false,
-                        details: imgErr.message
-                    };
-                }
+                const fd = fs.openSync(actualPath, 'r');
+                const buf = Buffer.alloc(8);
+                fs.readSync(fd, buf, 0, 8, 0);
+                fs.closeSync(fd);
+                const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
+                const isJpg = buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF;
+                const isWebp = buf.toString('ascii', 0, 4) === 'RIFF';
+                if (!isPng && !isJpg && !isWebp) return { type: 'image_header_validation', target: filePath, passed: false, details: 'Định dạng header tệp ảnh không hợp lệ hoặc bị hỏng' };
+                if (stat.size < 100) return { type: 'image_integrity', target: filePath, passed: false, details: 'Tệp ảnh quá nhỏ (< 100 bytes), nghi vấn ảnh rác/pixel rỗng' };
+                return { type: 'image_verification', target: filePath, passed: true, details: `Ảnh hợp lệ (${Math.round(stat.size / 1024)} KB, magic signature confirmed)` };
             }
 
-            // 4. Data Verification: CSV files
             if (ext === '.csv') {
                 const csvContent = fs.readFileSync(actualPath, 'utf8');
                 const lines = csvContent.trim().split(/\r?\n/).filter(l => l.trim());
-                if (lines.length < 2) {
-                    return {
-                        type: 'data_integrity',
-                        target: filePath,
-                        passed: false,
-                        details: `Tệp CSV phải có tiêu đề và ít nhất 1 dòng dữ liệu thực (hiện có: ${lines.length} dòng)`
-                    };
-                }
-                return {
-                    type: 'csv_verification',
-                    target: filePath,
-                    passed: true,
-                    details: `Tệp CSV hợp lệ (${lines.length} dòng dữ liệu, ${Math.round(stat.size)} bytes)`
-                };
+                if (lines.length < 2) return { type: 'data_integrity', target: filePath, passed: false, details: `Tệp CSV phải có tiêu đề và ít nhất 1 dòng dữ liệu thực (hiện có: ${lines.length} dòng)` };
+                return { type: 'csv_verification', target: filePath, passed: true, details: `Tệp CSV hợp lệ (${lines.length} dòng dữ liệu, ${Math.round(stat.size)} bytes)` };
             }
 
             const content = fs.readFileSync(actualPath, 'utf8');
-
-            // Anti-stub check in file content
             if (/\/\/\s*TODO:\s*implement|throw new Error\(['"]not implemented['"]\)|pass\s*#\s*placeholder/i.test(content)) {
-                return {
-                    type: 'substance_validation',
-                    target: filePath,
-                    passed: false,
-                    details: 'File contains unimplemented placeholder or stub code'
-                };
+                return { type: 'substance_validation', target: filePath, passed: false, details: 'File contains unimplemented placeholder or stub code' };
             }
-
-            // Anti-placeholder leak check for outreach/messaging/copywriting
             if (/(?:\{name\}|\{company\}|\[INSERT_[A-Z0-9_]+\])/i.test(content)) {
-                return {
-                    type: 'template_placeholder_leak',
-                    target: filePath,
-                    passed: false,
-                    details: 'Tệp chứa placeholder mẫu chưa được điền ({name}, {company}, hoặc [INSERT_...])'
-                };
+                return { type: 'template_placeholder_leak', target: filePath, passed: false, details: 'Tệp chứa placeholder mẫu chưa được điền ({name}, {company}, hoặc [INSERT_...])' };
             }
 
-            // Syntax and Live Execution verification for JS / JSON / Python
             if (ext === '.json') {
                 try {
                     const parsed = JSON.parse(content);
                     if (typeof parsed !== 'object' || parsed === null) throw new Error('Root is not object or array');
                     const itemCount = Array.isArray(parsed) ? parsed.length : Object.keys(parsed).length;
-                    if (itemCount === 0) {
-                        return {
-                            type: 'data_integrity',
-                            target: filePath,
-                            passed: false,
-                            details: 'JSON file is empty container (0 elements)'
-                        };
-                    }
+                    if (itemCount === 0) return { type: 'data_integrity', target: filePath, passed: false, details: 'JSON file is empty container (0 elements)' };
                 } catch (e) {
-                    return {
-                        type: 'syntax_validation',
-                        target: filePath,
-                        passed: false,
-                        details: `Invalid JSON syntax: ${e.message}`
-                    };
+                    return { type: 'syntax_validation', target: filePath, passed: false, details: `Invalid JSON syntax: ${e.message}` };
                 }
-            } else if (ext === '.js') {
-                try {
-                    execSync(`node --check "${actualPath}"`, { stdio: 'ignore', timeout: 5000 });
-                } catch (e) {
-                    return {
-                        type: 'syntax_validation',
-                        target: filePath,
-                        passed: false,
-                        details: 'JavaScript syntax validation failed (node --check)'
-                    };
-                }
-            } else if (ext === '.py') {
-                try {
-                    execSync(`python -m py_compile "${actualPath}"`, { stdio: 'ignore', timeout: 5000 });
-                } catch (e) {
-                    return {
-                        type: 'syntax_validation',
-                        target: filePath,
-                        passed: false,
-                        details: 'Python syntax validation failed (py_compile)'
-                    };
-                }
-
-                // Live Unit Test Execution Check for Python test files
-                const isExplicitTestFile = /(?:^|[/\\])test_[^/\\]+\.py$|[^/\\]+_test\.py$/i.test(actualPath);
-                const hasUnitTestFramework = /import\s+unittest|from\s+unittest\s+import|import\s+pytest|from\s+pytest\s+import|unittest\.main\(\)/i.test(content);
-                const hasTestFunctions = /def\s+test_[a-zA-Z0-9_]+\s*\(|class\s+Test[a-zA-Z0-9_]+\s*\(unittest\.TestCase\)/i.test(content);
-
-                if ((isExplicitTestFile || hasUnitTestFramework) && (hasTestFunctions || hasUnitTestFramework)) {
-                    try {
-                        execSync(`python "${actualPath}"`, {
-                            stdio: 'pipe',
-                            timeout: 8000,
-                            env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
-                        });
-                        return {
-                            type: 'live_test_execution',
-                            target: filePath,
-                            passed: true,
-                            details: `Valid Python test file (${Math.round(stat.size)} bytes), passed live unit tests successfully`
-                        };
-                    } catch (testErr) {
-                        return {
-                            type: 'live_test_execution',
-                            target: filePath,
-                            passed: false,
-                            details: `Python live test execution failed: ${testErr.message}`
-                        };
-                    }
-                }
+            } else if (ext === '.js' || ext === '.py') {
+                return {
+                    type: 'physical_verification',
+                    target: filePath,
+                    passed: true,
+                    details: `Valid source file (${Math.round(stat.size)} bytes)`,
+                    _needsAsyncProbe: true,
+                    _actualPath: actualPath,
+                    _size: stat.size
+                };
             }
 
-            return {
-                type: 'physical_verification',
-                target: filePath,
-                passed: true,
-                details: `Valid file (${Math.round(stat.size)} bytes), syntax & substance confirmed`
-            };
+            return { type: 'physical_verification', target: filePath, passed: true, details: `Valid file (${Math.round(stat.size)} bytes), syntax & substance confirmed` };
         } catch (e) {
-            return {
-                type: 'file_verification_error',
-                target: filePath,
-                passed: false,
-                details: e.message
-            };
+            return { type: 'file_verification_error', target: filePath, passed: false, details: e.message };
         }
     }
 
@@ -1470,4 +1749,10 @@ class IndependentVerifier {
     }
 }
 
-module.exports = { IndependentVerifier };
+module.exports = {
+    IndependentVerifier,
+    ExternalEvidence,
+    ComputationalEvidence,
+    ArtifactEvidence,
+    UserProvidedEvidence
+};

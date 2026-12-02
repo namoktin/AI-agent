@@ -87,7 +87,7 @@ async function main() {
         assert.ok(result.response.includes('Mock response from fallback model'), 'Phản hồi từ fallback model mock');
         assert.strictEqual(fetchCalls.length, 2, 'Phải gọi đúng 2 lần (lần 1: 429, lần 2: fallback 200)');
         assert.ok(fetchCalls[0].url.includes('gemini-3.5-flash:'), 'Lần 1 gọi gemini-3.5-flash');
-        assert.ok(fetchCalls[1].url.includes('gemini-3-flash-preview:') || fetchCalls[1].url.includes('gemini-3.6-flash:') || fetchCalls[1].url.includes('gemini-flash-lite-latest:') || fetchCalls[1].url.includes('gemini-3.5-flash-lite:'), 'Lần 2 gọi model fallback');
+        assert.ok(fetchCalls[1].url.includes('gemini-3.1-flash-lite:') || fetchCalls[1].url.includes('gemini-3.1-flash-lite-preview:') || fetchCalls[1].url.includes('gemini-3-flash-preview:') || fetchCalls[1].url.includes('gemini-3.6-flash:') || fetchCalls[1].url.includes('gemini-flash-lite-latest:') || fetchCalls[1].url.includes('gemini-3.5-flash-lite:'), 'Lần 2 gọi model fallback');
     });
 
     // -------------------------------------------------------------------------

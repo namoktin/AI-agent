@@ -68,7 +68,7 @@ class ContextCacheManager {
     /**
      * Create or retrieve cached content
      */
-    async getCachedContent(name, content, model = 'gemini-3.8-flash', ttlSeconds = 3600) {
+    async getCachedContent(name, content, model = (process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite'), ttlSeconds = 3600) {
         // Check if cache exists and is valid
         const existing = this.caches.get(name);
         if (existing && existing.expireTime > new Date()) {
@@ -197,7 +197,7 @@ class ContextCacheManager {
     /**
      * Cache long-term memory for context
      */
-    async cacheMemory(experiences, model = 'gemini-1.5-pro') {
+    async cacheMemory(experiences, model = (process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite')) {
         if (!Array.isArray(experiences) || experiences.length === 0) {
             return null;
         }
@@ -234,7 +234,7 @@ Tags: ${exp.tags?.join(', ') || 'N/A'}
     /**
      * Generate content using cached context
      */
-    async generateWithCache(cacheName, prompt, model = 'gemini-3.8-flash') {
+    async generateWithCache(cacheName, prompt, model = (process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite')) {
         if (!cacheName) {
             throw new Error('Cache name is required');
         }

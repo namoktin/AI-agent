@@ -83,13 +83,13 @@ def synthesize_vietnamese_tts(text, output_mp3):
     except Exception as e:
         print(f"  [TTS Warning] gTTS gặp sự cố: {e}")
 
-    # 2. Thử Edge-TTS fallback
+    # 2. Thử Edge-TTS fallback (no shell=True, explicit timeout)
     try:
         txt_temp = output_mp3 + ".txt"
         with open(txt_temp, "w", encoding="utf-8") as f:
             f.write(text)
-        cmd = f'edge-tts --voice vi-VN-HoaiMyNeural -f "{txt_temp}" --write-media "{output_mp3}"'
-        subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cmd = ["edge-tts", "--voice", "vi-VN-HoaiMyNeural", "-f", txt_temp, "--write-media", output_mp3]
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
         try: os.unlink(txt_temp)
         except Exception: pass
         if os.path.exists(output_mp3) and os.path.getsize(output_mp3) > 1000:
@@ -117,7 +117,7 @@ def merge_audio_ducking(video_path, audio_path, output_path):
         "-c:a", "aac",
         output_path
     ]
-    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
     if res.returncode != 0 or not os.path.exists(output_path) or os.path.getsize(output_path) < 10000:
         # Fallback: direct replace audio
         cmd_fallback = [
@@ -130,7 +130,7 @@ def merge_audio_ducking(video_path, audio_path, output_path):
             "-map", "1:a:0",
             output_path
         ]
-        subprocess.run(cmd_fallback, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        subprocess.run(cmd_fallback, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=120)
     return os.path.exists(output_path) and os.path.getsize(output_path) > 10000
 
 def get_platform_video_urls(source_target, count=5, max_duration=60):
@@ -196,7 +196,7 @@ def process_single_video(src_video, item_id, title, output_dir, platform="Univer
         "-ac", "1",
         temp_wav
     ]
-    subprocess.run(cmd_wav, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    subprocess.run(cmd_wav, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=120)
     
     # 2. Nhận diện giọng nói gốc bằng Whisper AI
     orig_text, detected_lang = transcribe_audio_whisper(temp_wav)
@@ -281,7 +281,7 @@ def run_batch_pipeline(target=None, count=5, output_dir=DEFAULT_TODAY_DIR, max_d
                 '--merge-output-format', 'mp4',
                 u
             ]
-            subprocess.run(cmd_dl, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(cmd_dl, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
             
         if os.path.exists(out_raw) and os.path.getsize(out_raw) > 50000:
             downloaded_files.append((out_raw, f"Video {idx+1} ({os.path.basename(u)})", "YouTube / Web"))

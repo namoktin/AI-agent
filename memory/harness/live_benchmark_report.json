@@ -1,0 +1,301 @@
+{
+  "success": true,
+  "sessionId": "live_bench_v90",
+  "durationMs": 1133810,
+  "activeVersion": "v1.0.2",
+  "adoptedSnapshot": {
+    "version": "v1.0.2",
+    "versionNumber": 2,
+    "parentVersion": "v1.0.0",
+    "createdAt": "2026-12-02T11:27:13.230Z",
+    "author": "harness_adoption_manager",
+    "rationale": "Contrastive composition of 7 empirically validated component edit(s) [guardrails, memoryPolicies, toolGuidance, subagentConfigs, skills, scripts, pluginMcpConfigs]",
+    "checksum": "44edd81f24bcab7f8900ada450501174872b5f81d1e7cebd590df6402da06b6a",
+    "componentChecksums": {
+      "systemPrompts": "47fbe2f776c6071c6cee73b6c55b5049c7a4f0243220ac1b0c78905fd26e40e9",
+      "guardrails": "c9df38e93fe925253fc4bf4728d1581ff21b3ea6e003f986a627527d74a72bef",
+      "memoryPolicies": "5386f341d172afa3914a2ecdd288014036ec7dd7d098a29ed79e7e588270cc8e",
+      "toolGuidance": "70d57035e01d489874201f4ba83a9e7c66130ffeac85206fb09aafd4c6ec03ee",
+      "subagentConfigs": "d99576d33182997a116d2827e6df5b1e3b6edbfe4daa17f47791ceee0ab20247",
+      "skills": "4a74a0180a699277e0d58d654ac4950a18936d6d18faf376960ed9e0493ddd33",
+      "scripts": "1f621aefb97ab0b8525e72edd7ad511bdfb813d4725fa7d6c5f9902dfcff9888",
+      "pluginMcpConfigs": "1ebffb1dfb8d95194832c1ab23aca25f1971cf2218d583c767918fc0639617f2"
+    },
+    "alwaysOnChars": 1534,
+    "components": {
+      "systemPrompts": {
+        "developer": "Execute methodically with primary-source tool verification, deterministic Python checks for quantitative claims, and concise output.",
+        "researcher": "Verify multi-hop citations and primary documents before synthesizing.",
+        "adaptivePrefix": ""
+      },
+      "guardrails": {
+        "rules": [
+          "Verify every empirical number, date, and proper noun via actual tool observations.",
+          "Never claim file creation or command completion without disk/exitCode proof.",
+          "Never bypass authentication, path safety, SSRF, or HITL security gates.",
+          "Verify factual, numerical, and multi-hop claims via primary tool reads before final synthesis.",
+          "Perform explicit self-check against every user constraint and format instruction before outputting.",
+          "When deliverables or code are requested, materialize verified non-empty code blocks or disk files and confirm exitCode===0 / byte size > 0."
+        ],
+        "requireToolEvidenceForFactual": true,
+        "forbidUnverifiedSingleTokenPerson": true
+      },
+      "memoryPolicies": {
+        "maxInjectedExperiences": 6,
+        "maxExperienceChars": 1400,
+        "injectAdaptiveExperiences": true,
+        "separateExecutionAndHarnessMemory": true
+      },
+      "toolGuidance": {
+        "hints": [
+          "Use READ_URL with specific parameters (asOfDate, countRevisions, imageOnly) for primary Wikipedia/web verification.",
+          "Use SEARCH_ARTIFACT with space-separated co-occurrence terms or \"page N\" when inspect outputs exceed truncation limit.",
+          "Use INSPECT_SPREADSHEET or RUN_CODE (pandas/openpyxl) for complete multi-row spreadsheet verification.",
+          "For [coding] tasks: consult skill \"domain_coding_playbook\" and verify all domain-specific edge conditions programmatically."
+        ]
+      },
+      "subagentConfigs": {
+        "adaptivePrimary": {
+          "temperature": 0.25,
+          "maxToolIterations": 13
+        },
+        "adaptiveVerifier": {
+          "temperature": 0.25,
+          "maxToolIterations": 12
+        },
+        "consensusTieBreaker": {
+          "temperature": 0.3,
+          "thinkingLevel": "MEDIUM",
+          "maxToolIterations": 10
+        }
+      },
+      "skills": {
+        "domain_coding_playbook": {
+          "name": "domain_coding_playbook",
+          "domain": "coding",
+          "description": "Targeted multi-step verification & error-avoidance playbook for coding tasks.",
+          "procedure": "1. Identify primary data sources and exact constraints required for coding.\n2. Execute domain-specific verification workflow for coding\n3. Validate output completeness, evidence links, and zero placeholder stubs."
+        }
+      },
+      "scripts": {
+        "verify_coding.py": {
+          "description": "Deterministic edge-case verification template for coding",
+          "code": "import json, sys\n\ndef verify_numeric(val, lo=None, hi=None):\n    assert val is not None\n    if lo is not None: assert val >= lo\n    if hi is not None: assert val <= hi\n    return True\n"
+        }
+      },
+      "pluginMcpConfigs": {
+        "hooks": {
+          "trimOversizedToolOutput": true,
+          "warnOnUnverifiedZeroToolClaim": true,
+          "enableMultiPathRecoveryHint": true
+        },
+        "mcpAllowlistMode": "configured_only"
+      }
+    },
+    "diff": {
+      "modified": [
+        "guardrails",
+        "memoryPolicies",
+        "toolGuidance",
+        "subagentConfigs",
+        "skills",
+        "scripts",
+        "pluginMcpConfigs"
+      ],
+      "unchanged": [
+        "systemPrompts"
+      ],
+      "alwaysOnCharDelta": 469
+    },
+    "metrics": {
+      "baselineScore": 58.1183,
+      "candidateScore": 74.8251,
+      "weightedDelta": 16.7068,
+      "passRateDelta": 0.25,
+      "deltaDimensions": {
+        "outputQuality": 0.2745,
+        "taskCompletion": 0.325,
+        "evidenceVerification": 0,
+        "reliability": 0.175,
+        "costEfficiency": -0.3339,
+        "executionEfficiency": 0.3872
+      }
+    },
+    "editProvenance": [
+      {
+        "component": "toolGuidance",
+        "sourceCandidateId": "cand_dom_coding",
+        "scope": "domain",
+        "rationale": "Add lightweight on-demand skill & verification workflow specialized for coding without bloating always-on prompts",
+        "empiricalDelta": 20.6161,
+        "passRateDelta": 0.25,
+        "meanScore": 78.7344
+      },
+      {
+        "component": "skills",
+        "sourceCandidateId": "cand_dom_coding",
+        "scope": "domain",
+        "rationale": "Add lightweight on-demand skill & verification workflow specialized for coding without bloating always-on prompts",
+        "empiricalDelta": 20.6161,
+        "passRateDelta": 0.25,
+        "meanScore": 78.7344
+      },
+      {
+        "component": "scripts",
+        "sourceCandidateId": "cand_dom_coding",
+        "scope": "domain",
+        "rationale": "Add lightweight on-demand skill & verification workflow specialized for coding without bloating always-on prompts",
+        "empiricalDelta": 20.6161,
+        "passRateDelta": 0.25,
+        "meanScore": 78.7344
+      },
+      {
+        "component": "guardrails",
+        "sourceCandidateId": "cand_inv_rigor",
+        "scope": "general",
+        "rationale": "Strengthen verification & evidence guardrails due to ungrounded or low-completeness trace signatures; Enforce tangible code/file deliverable verification",
+        "empiricalDelta": 19.9598,
+        "passRateDelta": 0.25,
+        "meanScore": 78.0781
+      },
+      {
+        "component": "memoryPolicies",
+        "sourceCandidateId": "cand_inv_efficiency",
+        "scope": "general",
+        "rationale": "Enable adaptive experience recall and tool-loop recovery hooks to reduce wasted tokens and latency; Tighten adaptive step ceiling and lower temperature slightly to stay within wall-clock & quota budget",
+        "empiricalDelta": 16.3353,
+        "passRateDelta": 0.25,
+        "meanScore": 74.4536
+      },
+      {
+        "component": "subagentConfigs",
+        "sourceCandidateId": "cand_inv_efficiency",
+        "scope": "general",
+        "rationale": "Enable adaptive experience recall and tool-loop recovery hooks to reduce wasted tokens and latency; Tighten adaptive step ceiling and lower temperature slightly to stay within wall-clock & quota budget",
+        "empiricalDelta": 16.3353,
+        "passRateDelta": 0.25,
+        "meanScore": 74.4536
+      },
+      {
+        "component": "pluginMcpConfigs",
+        "sourceCandidateId": "cand_inv_efficiency",
+        "scope": "general",
+        "rationale": "Enable adaptive experience recall and tool-loop recovery hooks to reduce wasted tokens and latency; Tighten adaptive step ceiling and lower temperature slightly to stay within wall-clock & quota budget",
+        "empiricalDelta": 16.3353,
+        "passRateDelta": 0.25,
+        "meanScore": 74.4536
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "baselineVersion": "v1.0.0",
+      "proposalsCount": 3,
+      "rejectedProposals": [],
+      "baselineEval": {
+        "meanWeightedScore": 58.1183,
+        "passRate": 0.75,
+        "totalTokens": 56318,
+        "avgLatencyMs": 141302,
+        "meanDimensions": {
+          "outputQuality": 0.6487,
+          "taskCompletion": 0.6,
+          "evidenceVerification": 0.4,
+          "reliability": 0.825,
+          "costEfficiency": 0.4688,
+          "executionEfficiency": 0.5435
+        }
+      },
+      "candidateSummaries": [
+        {
+          "candidateId": "cand_inv_rigor",
+          "scope": "general",
+          "meanWeightedScore": 78.0781,
+          "passRate": 1,
+          "disqualified": false
+        },
+        {
+          "candidateId": "cand_inv_efficiency",
+          "scope": "general",
+          "meanWeightedScore": 74.4536,
+          "passRate": 1,
+          "disqualified": false
+        },
+        {
+          "candidateId": "cand_dom_coding",
+          "scope": "domain",
+          "meanWeightedScore": 78.7344,
+          "passRate": 1,
+          "disqualified": false
+        }
+      ],
+      "composed": {
+        "hasChanges": true,
+        "modified": [
+          "guardrails",
+          "memoryPolicies",
+          "toolGuidance",
+          "subagentConfigs",
+          "skills",
+          "scripts",
+          "pluginMcpConfigs"
+        ],
+        "rejectedMerges": [],
+        "meanWeightedScore": 74.8251,
+        "passRate": 1,
+        "totalTokens": 112328,
+        "avgLatencyMs": 31175,
+        "meanDimensions": {
+          "outputQuality": 0.9232,
+          "taskCompletion": 0.925,
+          "evidenceVerification": 0.4,
+          "reliability": 1,
+          "costEfficiency": 0.1349,
+          "executionEfficiency": 0.9307
+        }
+      },
+      "adoption": {
+        "timestamp": "2026-12-02T11:27:13.236Z",
+        "adopted": true,
+        "baselineVersion": "v1.0.0",
+        "adoptedVersion": "v1.0.2",
+        "checksum": "44edd81f24bcab7f8900ada450501174872b5f81d1e7cebd590df6402da06b6a",
+        "modifiedComponents": [
+          "guardrails",
+          "memoryPolicies",
+          "toolGuidance",
+          "subagentConfigs",
+          "skills",
+          "scripts",
+          "pluginMcpConfigs"
+        ],
+        "comparison": {
+          "baselineScore": 58.1183,
+          "candidateScore": 74.8251,
+          "weightedDelta": 16.7068,
+          "passRateDelta": 0.25,
+          "deltaDimensions": {
+            "outputQuality": 0.2745,
+            "taskCompletion": 0.325,
+            "evidenceVerification": 0,
+            "reliability": 0.175,
+            "costEfficiency": -0.3339,
+            "executionEfficiency": 0.3872
+          },
+          "tokenDelta": 56010,
+          "latencyDeltaMs": -110127,
+          "candidateDisqualified": false,
+          "securityViolations": [],
+          "improved": true
+        },
+        "reasons": [
+          "All empirical, multi-run, security, and regression checks passed"
+        ]
+      },
+      "reflectionId": "href_1796210833243_tqhxr",
+      "tokensSpent": 506347
+    }
+  ],
+  "totalOptimizationTokensSpent": 506347
+}

@@ -219,10 +219,11 @@ async function runBacktest() {
     console.log('\n--- PHẦN 3: Kiểm toán An toàn Lệnh Thực thi (parseSafeCommand) ---');
 
     test('3.1: Hỗ trợ kiểm tra cú pháp node -c và python -m py_compile an toàn', () => {
-        const serverCode = fs.readFileSync(path.resolve(__dirname, '..', 'server.js'), 'utf8');
-        assert.ok(serverCode.includes("scriptArg === '-c'"), 'node -c must be supported in server.js');
-        assert.ok(serverCode.includes("scriptArg === '-m' && args[1] === 'py_compile'"), 'python -m py_compile must be supported in server.js');
-        assert.ok(serverCode.includes("scriptArg === '-u'"), 'python -u must be supported in server.js');
+        const serverCode = fs.readFileSync(path.resolve(__dirname, '..', 'server.js'), 'utf8')
+            + '\n' + fs.readFileSync(path.resolve(__dirname, '..', 'services', 'server_context.js'), 'utf8');
+        assert.ok(serverCode.includes("scriptArg === '-c'"), 'node -c must be supported in server_context.js');
+        assert.ok(serverCode.includes("scriptArg === '-m' && args[1] === 'py_compile'"), 'python -m py_compile must be supported in server_context.js');
+        assert.ok(serverCode.includes("scriptArg === '-u'"), 'python -u must be supported in server_context.js');
     });
 
     // ---------------------------------------------------------

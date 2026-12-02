@@ -1,13 +1,22 @@
+# Dependencies & Environment
 node_modules/
 .DS_Store
 *.log
+*.log.*
 .env
+.env.*
+!.env.example
 chrome_profile/
 .snapshots/
 *.bak
+*.tmp
+*.tmp.*
+
+# Checkpoints & Memory
 memory/cookies/
 memory/cookie_vault.json
 screenshots/
+memory/checkpoints/
 memory/checkpoints/*.json
 
 # Media & Audio files
@@ -26,6 +35,19 @@ memory/checkpoints/*.json
 # Temp & Cache
 __pycache__/
 *.pyc
+*.pyo
 output/
 gemini/
+scratch/
+temp/
+benchmarks/gaia/results/*_live.json
+benchmarks/gaia/results/*_temp.json
+benchmarks/gaia/results/raw_dumps/
+memory/web_search_cache.json
+memory/sessions/
+memory/harness/probes/
+memory/harness/live_benchmark_runs/
+extracted_frames/
+frames/
+
 

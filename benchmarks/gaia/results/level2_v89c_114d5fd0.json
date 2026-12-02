@@ -1,0 +1,15 @@
+{
+  "task_id": "114d5fd0-e2ae-4b6d-a65a-870da2d19c08",
+  "level": 2,
+  "question": "In the endnote found in the second-to-last paragraph of page 11 of the book with the doi 10.2307/j.ctv9b2xdv, what date in November was the Wikipedia article accessed? Just give the day of the month.",
+  "file_name": "",
+  "expected": "",
+  "extracted": "21",
+  "is_correct": false,
+  "has_leak": false,
+  "mode": "consensus_judge_adjudicated",
+  "agent_calls": 3,
+  "execution_time": 372.55084109306335,
+  "error": null,
+  "raw_output": "Trajectory 1 provides specific reasoning identifying the book and the exact date (November 21) cited in the endnote on page 11.\nFINAL ANSWER: 21"
+}

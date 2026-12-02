@@ -28,7 +28,28 @@ const suites = [
     { name: '10. Tier 4 Hardening & True Resilience (Update 19)', file: 'test_tier4_update19_hardening.js' },
     { name: '11. Production Hardening & Autonomous Dynamic DAG (Update 20)', file: 'test_tier4_update20_production.js' },
     { name: '12. Hardened Crash Recovery & True StateGraph DAG (Update 22)', file: 'test_tier4_update21_hardening.js' },
-    { name: '13. Level 2 Resilience & Zero Fallback Elimination (Update 23)', file: 'test_tier4_update23_fixes.js' }
+    { name: '13. Level 2 Resilience & Zero Fallback Elimination (Update 23)', file: 'test_tier4_update23_fixes.js' },
+    { name: '14. P0 Independent Verifier Specification & Evidence Integrity', file: 'test_independent_verifier_p0.js' },
+    { name: '15. P0 Model Router Error Taxonomy, Cooldown & Quota Guard', file: 'test_model_router_p0.js' },
+    { name: '16. P1 Adaptive Planner Bounded Replanning & Error Matrix', file: 'test_adaptive_planner_p1.js' },
+    { name: '17. P1 Checkpoint Sanitization & Resumption Recovery', file: 'test_checkpoint_recovery_p1.js' },
+    { name: '18. P1 First-Principles Task Complexity & Dynamic Budgeting', file: 'test_first_principles_complexity_p1.js' },
+    { name: '19. Stage 1+2 Adaptive Loop, HITL Safety Gate & $0 Web Engine', file: 'test_adaptive_hitl_web_v5_9.js' },
+    { name: '20. Production Stage: Scratchpad Compactor, Session Memory, Search Adapter & Modular Server', file: 'test_production_stage2_v5_9.js' },
+    { name: '21. v7.3 MUSE-Inspired Architecture Upgrades Verification', file: 'test_v73_muse_upgrades.js' },
+    { name: '22. v7.4 First-Principles Core Architecture Upgrades Verification', file: 'test_v74_first_principles_upgrades.js' },
+    { name: '23. v7.5 APEX First-Principles Architecture Upgrades Verification', file: 'test_v75_apex_upgrades.js' },
+    { name: '24. v7.6 Provenance-Grounded APEX Architecture Upgrades Verification', file: 'test_v76_provenance_apex.js' },
+    { name: '25. v8.0 APEX Consensus Engine & Anti-429 Architecture Verification', file: 'test_v80_consensus_apex.js' },
+    { name: '26. v8.1 Level 2 APEX Core Architecture Fixes Verification', file: 'test_v81_level2_apex.js' },
+    { name: '27. v8.2 Level 2 Consensus & Wikipedia Content-Image Verification', file: 'test_v82_l2_consensus_apex.js' },
+    { name: '28. v8.3 Consensus Judge Hardening, Deadline Guard & Free Open-Data APIs', file: 'test_v83_judge_and_opendata_fixes.js' },
+    { name: '29. v8.4 Deterministic Tools (Wiki Count/BinarySearch, GitHub REST, arXiv List, Video Frames) & Low-Variance Consensus', file: 'test_v84_deterministic_tools.js' },
+    { name: '30. v8.5 Forensic Level 2 Core Bugfixes (FinalSynthesis MFC, Pool-Aware Quota, Non-Monotonic Wiki, OpenReview/WB/USGS, PDF Tables)', file: 'test_v85_level2_bugfixes.js' },
+    { name: '31. v8.6 Zero-Regression Shield (No 429 Ping-Pong, 12s RPM Cooldown, Judge Pool-Skip, Broad Refusals, USGS Alligator, Accurate Video Seek)', file: 'test_v86_regression_shield.js' },
+    { name: '32. v8.7 Forensic Root-Cause Fixes (Met v1.1 + Object Reader, GitHub List + Paginated Timeline + Author Profile, LRCLIB Lyrics, Strict Fact-Check & Person-Name Guards)', file: 'test_v87_root_cause_fixes.js' },
+    { name: '33. v8.8 Ceiling-Breaker Upgrades (HTML <0.1% Table/Img Preservation, Wiki imageOnly BinarySearch, OpenReview Challenge Bypass, DOI OA, Whitney/SAAM Readers, arXiv AutoTeX)', file: 'test_v88_ceiling_upgrades.js' },
+    { name: '34. v9.0 Harness² Recursive Self-Optimization Engine & Level 3 Upgrades (Propose/Probe/Compose, Weighted Eval, Adoption, Rollback, Security, Memory Separation)', file: 'test_v90_harness2_optimization.js' }
 ];
 
 async function runSuite(suite) {

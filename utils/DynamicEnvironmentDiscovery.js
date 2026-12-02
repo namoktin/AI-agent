@@ -16,14 +16,23 @@ class DynamicEnvironmentDiscovery {
         this._lastScanTime = 0;
     }
 
+    isCliAvailable(bin) {
+        try {
+            execSync(`where ${bin}`, { stdio: 'ignore', timeout: 3000 });
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
     /**
      * Quét và phát hiện toàn bộ công cụ thực tế đang có sẵn trên hệ điều hành
      * @returns {Object} Danh mục công cụ theo nhóm năng lực
      */
     scanAvailableCapabilities() {
-        // Cache kết quả trong 5 phút để tối ưu tốc độ
+        // Cache kết quả trong 60 phút để không chặn event loop lặp đi lặp lại
         const now = Date.now();
-        if (this._cachedCapabilities && (now - this._lastScanTime < 300000)) {
+        if (this._cachedCapabilities && (now - this._lastScanTime < 3600000)) {
             return this._cachedCapabilities;
         }
 
@@ -55,7 +64,7 @@ class DynamicEnvironmentDiscovery {
         // 2. Quét Python packages
         let pipText = '';
         try {
-            pipText = execSync('pip list --format=json', { timeout: 8000, encoding: 'utf8' });
+            pipText = execSync('pip list --format=json', { timeout: 20000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
             const packages = JSON.parse(pipText).map(p => p.name.toLowerCase());
 
             // Phân loại STT
