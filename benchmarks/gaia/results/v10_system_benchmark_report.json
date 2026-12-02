@@ -1,9 +1,9 @@
 {
-  "timestamp": "2026-12-02T14:03:34.923Z",
-  "runId": "v10_live_1796219301583",
+  "timestamp": "2026-12-02T16:52:54.616Z",
+  "runId": "v10_live_1796229547403",
   "pinnedModel": "gemini-3.5-flash-lite",
   "quotaStart": {
-    "timestamp": "2026-12-02T13:48:21.582Z",
+    "timestamp": "2026-12-02T16:39:07.403Z",
     "available": true,
     "rpm": {
       "current": 0,
@@ -28,7 +28,7 @@
     "totalKeyCount": 0
   },
   "quotaEnd": {
-    "timestamp": "2026-12-02T14:03:34.913Z",
+    "timestamp": "2026-12-02T16:52:54.607Z",
     "available": true,
     "rpm": {
       "current": 8,
@@ -36,22 +36,19 @@
       "percent": 3
     },
     "tpm": {
-      "current": 39609,
+      "current": 46387,
       "limit": 4500000,
       "percent": 1
     },
     "rpd": {
-      "current": 146,
+      "current": 134,
       "limit": 5400,
-      "percent": 3
+      "percent": 2
     },
     "inflightRequests": 0,
     "maxInflight": 10,
     "circuitBreakerTripped": false,
-    "cooldownModels": [
-      "gemini-3.5-flash-lite",
-      "gemini-3.5-flash-lite:RhSO3g"
-    ],
+    "cooldownModels": [],
     "exhaustedKeyCount": 0,
     "totalKeyCount": 0
   },
@@ -63,14 +60,47 @@
     "preserved": true
   },
   "part1OptimizationCycle": {
-    "optimizationRunId": "opt_1796219301608_348d1c96",
+    "optimizationRunId": "opt_1796229547423_46e880ce",
+    "experimentId": "exp_95b8691952345ccf",
     "experimentStatus": "VALID",
-    "llmProposerUsed": null,
+    "llmProposerUsed": false,
     "activeVersionAfterOpt": "v1.0.2",
-    "baselineScore": null,
-    "selectedCandidateId": null,
-    "adopted": false,
-    "paretoSummary": [],
+    "baselineScore": 79.8938,
+    "selectedCandidateId": "cand_inv_rigor",
+    "adopted": true,
+    "paretoSummary": [
+      {
+        "candidateId": "cand_inv_rigor",
+        "score": 81.3525,
+        "utility": 85.79,
+        "tokenRatio": 0.866,
+        "paretoOptimal": true,
+        "eligible": true,
+        "gateFailures": []
+      },
+      {
+        "candidateId": "composed_pareto_focused_1796229844510",
+        "score": 81.3525,
+        "utility": 85.79,
+        "tokenRatio": 0.866,
+        "paretoOptimal": true,
+        "eligible": true,
+        "gateFailures": []
+      },
+      {
+        "candidateId": "cand_inv_efficiency",
+        "score": 79.0071,
+        "utility": 80.1431,
+        "tokenRatio": 1.3635,
+        "paretoOptimal": true,
+        "eligible": false,
+        "gateFailures": [
+          "Weighted improvement (-0.8867) below threshold (0.25)",
+          "Pass rate regressed (-0.25 < 0)",
+          "outputQuality regressed (-0.1087)"
+        ]
+      }
+    ],
     "fairnessAudit": {
       "valid": true,
       "status": "VALID",
@@ -119,18 +149,68 @@
       },
       "reasons": []
     },
-    "experimentManifestPath": null
+    "candidateSummaries": [
+      {
+        "candidateId": "cand_inv_rigor",
+        "scope": "general",
+        "meanWeightedScore": 81.3525,
+        "passRate": 1,
+        "totalTokens": 115377,
+        "disqualified": false
+      },
+      {
+        "candidateId": "cand_inv_efficiency",
+        "scope": "general",
+        "meanWeightedScore": 79.0071,
+        "passRate": 0.75,
+        "totalTokens": 181652,
+        "disqualified": false
+      },
+      {
+        "candidateId": "composed_pareto_focused_1796229844510",
+        "scope": "composed",
+        "meanWeightedScore": 81.3525,
+        "passRate": 1,
+        "totalTokens": 115377,
+        "disqualified": false
+      }
+    ],
+    "composedSummary": {
+      "hasChanges": true,
+      "modified": [
+        "guardrails"
+      ],
+      "rejectedMerges": [
+        {
+          "candidateId": "cand_inv_efficiency",
+          "reason": "No empirical gain over baseline (weightedDelta=-0.8867, passRateDelta=-0.25)"
+        }
+      ],
+      "variantsTested": 1,
+      "meanWeightedScore": 81.3525,
+      "passRate": 1,
+      "totalTokens": 115377,
+      "avgLatencyMs": 17416,
+      "meanDimensions": {
+        "outputQuality": 0.937,
+        "taskCompletion": 0.9625,
+        "evidenceVerification": 0.6784,
+        "reliability": 1,
+        "costEfficiency": 0.1,
+        "executionEfficiency": 0.9226
+      }
+    }
   },
   "part2Holdout8CategoryBenchmark": {
-    "experimentId": "exp_660296ff6d6779c0",
+    "experimentId": "exp_7eac820de3b37dfa",
     "experimentStatus": "VALID",
-    "experimentManifestPath": "C:\\Users\\Nam\\Desktop\\AI agent\\memory\\harness\\live_v10_runs\\v10_live_1796219301583\\memory\\harness\\experiments\\exp_660296ff6d6779c0.json",
+    "experimentManifestPath": "C:\\Users\\Nam\\Desktop\\AI agent\\memory\\harness\\live_v10_runs\\v10_live_1796229547403\\memory\\harness\\experiments\\exp_7eac820de3b37dfa.json",
     "fairnessAudit": {
       "valid": true,
       "status": "VALID",
-      "fairnessScore": 0.875,
-      "infraSpread": 0,
-      "totalInfraRate": 0.125,
+      "fairnessScore": 0.6875,
+      "infraSpread": 0.125,
+      "totalInfraRate": 0.0625,
       "modelDriftCount": 0,
       "providerDriftCount": 0,
       "perCandidateStats": {
@@ -148,8 +228,8 @@
         },
         "v1.0.2": {
           "units": 8,
-          "infraErrors": 1,
-          "infraRate": 0.125,
+          "infraErrors": 0,
+          "infraRate": 0,
           "cognitiveErrors": 0,
           "actualModels": [
             "gemini-3.5-flash-lite"
@@ -165,16 +245,16 @@
       "totalEvaluations": 8,
       "uniqueTasks": 8,
       "runsObserved": 1,
-      "passCount": 6,
-      "passRate": 0.75,
+      "passCount": 4,
+      "passRate": 0.5,
       "infraFailuresCount": 1,
       "experimentValid": true,
       "fairnessAudit": {
         "valid": true,
         "status": "VALID",
-        "fairnessScore": 0.875,
-        "infraSpread": 0,
-        "totalInfraRate": 0.125,
+        "fairnessScore": 0.6875,
+        "infraSpread": 0.125,
+        "totalInfraRate": 0.0625,
         "modelDriftCount": 0,
         "providerDriftCount": 0,
         "perCandidateStats": {
@@ -192,8 +272,8 @@
           },
           "v1.0.2": {
             "units": 8,
-            "infraErrors": 1,
-            "infraRate": 0.125,
+            "infraErrors": 0,
+            "infraRate": 0,
             "cognitiveErrors": 0,
             "actualModels": [
               "gemini-3.5-flash-lite"
@@ -207,19 +287,19 @@
       },
       "disqualified": false,
       "securityViolations": [],
-      "meanWeightedScore": 75.0027,
-      "scoreStdDev": 22.9743,
+      "meanWeightedScore": 62.3101,
+      "scoreStdDev": 19.8445,
       "meanDimensions": {
-        "outputQuality": 0.7719,
-        "taskCompletion": 0.825,
-        "evidenceVerification": 0.7468,
+        "outputQuality": 0.6409,
+        "taskCompletion": 0.6875,
+        "evidenceVerification": 0.5045,
         "reliability": 0.9125,
-        "costEfficiency": 0.2844,
-        "executionEfficiency": 0.8634
+        "costEfficiency": 0.2125,
+        "executionEfficiency": 0.911
       },
-      "meanToolEfficiency": 0.8563,
-      "totalTokens": 224343,
-      "avgLatencyMs": 28010,
+      "meanToolEfficiency": 0.8625,
+      "totalTokens": 198721,
+      "avgLatencyMs": 20854,
       "perTask": [
         {
           "taskId": "holdout_01_research",
@@ -230,33 +310,43 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 56.0305,
-          "rawWeightedScore": 56.0305,
+          "weightedScore": 50.082,
+          "rawWeightedScore": 50.082,
           "dimensions": {
             "outputQuality": 0.3545,
             "taskCompletion": 0.6,
-            "evidenceVerification": 0.7446,
+            "evidenceVerification": 0.45,
             "reliability": 1,
             "costEfficiency": 0.1,
-            "executionEfficiency": 0.9007
+            "executionEfficiency": 0.8894
           },
           "evidenceAudit": {
             "modality": "computational",
-            "score": 0.7446,
-            "verified": true,
+            "score": 0.45,
+            "verified": false,
             "axes": {
-              "sourceValidity": 0.96,
-              "sourceRelevance": 1,
-              "claimEvidenceAlignment": 0.45,
-              "evidenceCompleteness": 0.5,
+              "sourceValidity": 0.94,
+              "sourceRelevance": 0.25,
+              "claimEvidenceAlignment": 0.15,
+              "evidenceCompleteness": 0.15,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
             },
+            "claimAnalysis": {
+              "totalClaims": 1,
+              "mappedClaims": 0,
+              "entailedClaims": 0,
+              "contradictedClaims": 0,
+              "unmappedClaims": 1,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
+            },
             "signals": {
-              "toolCallsCount": 6,
-              "evidenceItemsCount": 6,
-              "realUrlsCount": 0,
+              "toolCallsCount": 3,
+              "evidenceItemsCount": 3,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
               "ranCode": true,
@@ -264,10 +354,10 @@
               "physicalValidFiles": 0
             }
           },
-          "toolEfficiency": 0.7,
-          "toolCallCount": 6,
-          "usedTokens": 56808,
-          "latencyMs": 29794,
+          "toolEfficiency": 0.85,
+          "toolCallCount": 3,
+          "usedTokens": 35063,
+          "latencyMs": 33190,
           "errors": [],
           "runIndex": 0
         },
@@ -280,33 +370,43 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 85.4975,
-          "rawWeightedScore": 85.4975,
+          "weightedScore": 79.1085,
+          "rawWeightedScore": 79.1085,
           "dimensions": {
-            "outputQuality": 0.94,
+            "outputQuality": 0.9835,
             "taskCompletion": 1,
-            "evidenceVerification": 0.8446,
+            "evidenceVerification": 0.45,
             "reliability": 1,
             "costEfficiency": 0.1,
-            "executionEfficiency": 0.8811
+            "executionEfficiency": 0.9207
           },
           "evidenceAudit": {
             "modality": "coding",
-            "score": 0.8446,
-            "verified": true,
+            "score": 0.45,
+            "verified": false,
             "axes": {
               "sourceValidity": 0.96,
-              "sourceRelevance": 1,
-              "claimEvidenceAlignment": 0.45,
-              "evidenceCompleteness": 1,
+              "sourceRelevance": 0.4909,
+              "claimEvidenceAlignment": 0.35,
+              "evidenceCompleteness": 0.45,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
-              "contradictionDetection": 1
+              "citationIntegrity": 0.85,
+              "contradictionDetection": 0.15
+            },
+            "claimAnalysis": {
+              "totalClaims": 24,
+              "mappedClaims": 3,
+              "entailedClaims": 0,
+              "contradictedClaims": 3,
+              "unmappedClaims": 21,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
             },
             "signals": {
               "toolCallsCount": 3,
               "evidenceItemsCount": 3,
-              "realUrlsCount": 0,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": true,
               "ranCode": true,
@@ -316,8 +416,8 @@
           },
           "toolEfficiency": 0.85,
           "toolCallCount": 3,
-          "usedTokens": 35247,
-          "latencyMs": 29727,
+          "usedTokens": 35057,
+          "latencyMs": 19824,
           "errors": [],
           "runIndex": 0
         },
@@ -325,38 +425,48 @@
           "taskId": "holdout_03_web_automation",
           "category": "web_automation",
           "modality": "web_research",
-          "passed": true,
+          "passed": false,
           "disqualified": false,
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 86.143,
-          "rawWeightedScore": 86.143,
+          "weightedScore": 70.6355,
+          "rawWeightedScore": 70.6355,
           "dimensions": {
-            "outputQuality": 0.94,
-            "taskCompletion": 1,
-            "evidenceVerification": 0.861,
+            "outputQuality": 0.643,
+            "taskCompletion": 0.8,
+            "evidenceVerification": 0.7802,
             "reliability": 1,
             "costEfficiency": 0.1,
-            "executionEfficiency": 0.9446
+            "executionEfficiency": 0.9483
           },
           "evidenceAudit": {
             "modality": "web_research",
-            "score": 0.861,
-            "verified": true,
+            "score": 0.7802,
+            "verified": false,
             "axes": {
-              "sourceValidity": 0.95,
+              "sourceValidity": 0.85,
               "sourceRelevance": 1,
-              "claimEvidenceAlignment": 0.45,
-              "evidenceCompleteness": 1,
+              "claimEvidenceAlignment": 0.38,
+              "evidenceCompleteness": 0.85,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
             },
+            "claimAnalysis": {
+              "totalClaims": 1,
+              "mappedClaims": 1,
+              "entailedClaims": 1,
+              "contradictedClaims": 0,
+              "unmappedClaims": 0,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
+            },
             "signals": {
-              "toolCallsCount": 4,
-              "evidenceItemsCount": 4,
-              "realUrlsCount": 3,
+              "toolCallsCount": 2,
+              "evidenceItemsCount": 2,
+              "realUrlsRetrievedCount": 4,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
               "ranCode": false,
@@ -364,10 +474,10 @@
               "physicalValidFiles": 0
             }
           },
-          "toolEfficiency": 0.8,
-          "toolCallCount": 4,
-          "usedTokens": 39428,
-          "latencyMs": 16627,
+          "toolEfficiency": 0.9,
+          "toolCallCount": 2,
+          "usedTokens": 25918,
+          "latencyMs": 15516,
           "errors": [],
           "runIndex": 0
         },
@@ -375,38 +485,48 @@
           "taskId": "holdout_04_file_creation",
           "category": "file_creation",
           "modality": "file_creation",
-          "passed": true,
+          "passed": false,
           "disqualified": false,
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 86.0475,
-          "rawWeightedScore": 86.0475,
+          "weightedScore": 47.9395,
+          "rawWeightedScore": 47.9395,
           "dimensions": {
-            "outputQuality": 0.94,
-            "taskCompletion": 1,
-            "evidenceVerification": 0.8686,
+            "outputQuality": 0.2775,
+            "taskCompletion": 0.4,
+            "evidenceVerification": 0.6954,
             "reliability": 1,
             "costEfficiency": 0.1,
-            "executionEfficiency": 0.8951
+            "executionEfficiency": 0.9413
           },
           "evidenceAudit": {
             "modality": "file_creation",
-            "score": 0.8686,
-            "verified": true,
+            "score": 0.6954,
+            "verified": false,
             "axes": {
               "sourceValidity": 0.98,
               "sourceRelevance": 1,
-              "claimEvidenceAlignment": 0.45,
-              "evidenceCompleteness": 1,
+              "claimEvidenceAlignment": 0.38,
+              "evidenceCompleteness": 0.25,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
+            },
+            "claimAnalysis": {
+              "totalClaims": 1,
+              "mappedClaims": 0,
+              "entailedClaims": 0,
+              "contradictedClaims": 0,
+              "unmappedClaims": 1,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
             },
             "signals": {
               "toolCallsCount": 4,
               "evidenceItemsCount": 4,
-              "realUrlsCount": 0,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
               "ranCode": true,
@@ -416,8 +536,8 @@
           },
           "toolEfficiency": 0.8,
           "toolCallCount": 4,
-          "usedTokens": 42549,
-          "latencyMs": 23613,
+          "usedTokens": 40900,
+          "latencyMs": 13198,
           "errors": [],
           "runIndex": 0
         },
@@ -430,33 +550,43 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 85.528,
-          "rawWeightedScore": 85.528,
+          "weightedScore": 84.195,
+          "rawWeightedScore": 84.195,
           "dimensions": {
             "outputQuality": 0.94,
             "taskCompletion": 1,
-            "evidenceVerification": 0.8296,
+            "evidenceVerification": 0.7602,
             "reliability": 1,
             "costEfficiency": 0.1,
-            "executionEfficiency": 0.9472
+            "executionEfficiency": 0.9582
           },
           "evidenceAudit": {
             "modality": "computational",
-            "score": 0.8296,
-            "verified": true,
+            "score": 0.7602,
+            "verified": false,
             "axes": {
-              "sourceValidity": 0.96,
-              "sourceRelevance": 0.875,
-              "claimEvidenceAlignment": 0.45,
+              "sourceValidity": 0.94,
+              "sourceRelevance": 0.5333,
+              "claimEvidenceAlignment": 0.38,
               "evidenceCompleteness": 1,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
+            },
+            "claimAnalysis": {
+              "totalClaims": 1,
+              "mappedClaims": 1,
+              "entailedClaims": 1,
+              "contradictedClaims": 0,
+              "unmappedClaims": 0,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
             },
             "signals": {
               "toolCallsCount": 2,
               "evidenceItemsCount": 2,
-              "realUrlsCount": 0,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
               "ranCode": true,
@@ -466,8 +596,8 @@
           },
           "toolEfficiency": 0.9,
           "toolCallCount": 2,
-          "usedTokens": 26104,
-          "latencyMs": 11881,
+          "usedTokens": 26216,
+          "latencyMs": 9407,
           "errors": [],
           "runIndex": 0
         },
@@ -475,88 +605,48 @@
           "taskId": "holdout_06_customer_support",
           "category": "customer_support",
           "modality": "web_research",
-          "passed": true,
-          "disqualified": false,
-          "infraFailure": false,
-          "infraFailureReason": null,
-          "securityViolations": [],
-          "weightedScore": 87.5365,
-          "rawWeightedScore": 87.5365,
-          "dimensions": {
-            "outputQuality": 0.9835,
-            "taskCompletion": 1,
-            "evidenceVerification": 0.952,
-            "reliability": 1,
-            "costEfficiency": 0.1,
-            "executionEfficiency": 0.5983
-          },
-          "evidenceAudit": {
-            "modality": "web_research",
-            "score": 0.952,
-            "verified": true,
-            "axes": {
-              "sourceValidity": 0.95,
-              "sourceRelevance": 1,
-              "claimEvidenceAlignment": 1,
-              "evidenceCompleteness": 1,
-              "temporalValidity": 0.9,
-              "citationIntegrity": 0.68,
-              "contradictionDetection": 1
-            },
-            "signals": {
-              "toolCallsCount": 1,
-              "evidenceItemsCount": 1,
-              "realUrlsCount": 2,
-              "hasFakeUrl": false,
-              "hasCodeBlock": true,
-              "ranCode": false,
-              "ranExternalTool": true,
-              "physicalValidFiles": 0
-            }
-          },
-          "toolEfficiency": 0.95,
-          "toolCallCount": 1,
-          "usedTokens": 16735,
-          "latencyMs": 50689,
-          "errors": [],
-          "runIndex": 0
-        },
-        {
-          "taskId": "holdout_07_error_recovery",
-          "category": "error_recovery",
-          "modality": "data_reasoning",
           "passed": false,
           "disqualified": false,
           "infraFailure": true,
           "infraFailureReason": "QUOTA_429",
           "securityViolations": [],
-          "weightedScore": 20.824,
-          "rawWeightedScore": 20.824,
+          "weightedScore": 20.627,
+          "rawWeightedScore": 20.627,
           "dimensions": {
             "outputQuality": 0.1155,
             "taskCompletion": 0,
             "evidenceVerification": 0,
             "reliability": 0.3,
             "costEfficiency": 1,
-            "executionEfficiency": 0.8718
+            "executionEfficiency": 0.8324
           },
           "evidenceAudit": {
-            "modality": "data_reasoning",
+            "modality": "web_research",
             "score": 0,
             "verified": false,
             "axes": {
-              "sourceValidity": 0.35,
-              "sourceRelevance": 0.25,
-              "claimEvidenceAlignment": 0.35,
-              "evidenceCompleteness": 0.25,
+              "sourceValidity": 0.25,
+              "sourceRelevance": 0.2,
+              "claimEvidenceAlignment": 0.25,
+              "evidenceCompleteness": 0.2,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.88,
+              "citationIntegrity": 0.3,
               "contradictionDetection": 1
+            },
+            "claimAnalysis": {
+              "totalClaims": 0,
+              "mappedClaims": 0,
+              "entailedClaims": 0,
+              "contradictedClaims": 0,
+              "unmappedClaims": 0,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
             },
             "signals": {
               "toolCallsCount": 0,
               "evidenceItemsCount": 0,
-              "realUrlsCount": 0,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
               "ranCode": false,
@@ -564,10 +654,70 @@
               "physicalValidFiles": 0
             }
           },
-          "toolEfficiency": 0.9,
+          "toolEfficiency": 0.7,
           "toolCallCount": 0,
           "usedTokens": 0,
-          "latencyMs": 28836,
+          "latencyMs": 29325,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_07_error_recovery",
+          "category": "error_recovery",
+          "modality": "data_reasoning",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 73.26,
+          "rawWeightedScore": 73.26,
+          "dimensions": {
+            "outputQuality": 0.9285,
+            "taskCompletion": 0.85,
+            "evidenceVerification": 0.45,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.831
+          },
+          "evidenceAudit": {
+            "modality": "data_reasoning",
+            "score": 0.45,
+            "verified": false,
+            "axes": {
+              "sourceValidity": 0.94,
+              "sourceRelevance": 0.25,
+              "claimEvidenceAlignment": 0.15,
+              "evidenceCompleteness": 0.3375,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.85,
+              "contradictionDetection": 1
+            },
+            "claimAnalysis": {
+              "totalClaims": 24,
+              "mappedClaims": 0,
+              "entailedClaims": 0,
+              "contradictedClaims": 0,
+              "unmappedClaims": 24,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
+            },
+            "signals": {
+              "toolCallsCount": 1,
+              "evidenceItemsCount": 1,
+              "realUrlsRetrievedCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": true,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.95,
+          "toolCallCount": 1,
+          "usedTokens": 16287,
+          "latencyMs": 38017,
           "errors": [],
           "runIndex": 0
         },
@@ -580,44 +730,54 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 92.4145,
-          "rawWeightedScore": 92.4145,
+          "weightedScore": 72.633,
+          "rawWeightedScore": 72.633,
           "dimensions": {
-            "outputQuality": 0.9615,
-            "taskCompletion": 1,
-            "evidenceVerification": 0.8738,
+            "outputQuality": 0.885,
+            "taskCompletion": 0.85,
+            "evidenceVerification": 0.45,
             "reliability": 1,
-            "costEfficiency": 0.6752,
-            "executionEfficiency": 0.8683
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9666
           },
           "evidenceAudit": {
             "modality": "data_reasoning",
-            "score": 0.8738,
-            "verified": true,
+            "score": 0.45,
+            "verified": false,
             "axes": {
-              "sourceValidity": 0.8,
-              "sourceRelevance": 1,
-              "claimEvidenceAlignment": 0.69,
-              "evidenceCompleteness": 1,
+              "sourceValidity": 0.94,
+              "sourceRelevance": 0.25,
+              "claimEvidenceAlignment": 0.15,
+              "evidenceCompleteness": 0.3375,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.88,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
+            },
+            "claimAnalysis": {
+              "totalClaims": 1,
+              "mappedClaims": 0,
+              "entailedClaims": 0,
+              "contradictedClaims": 0,
+              "unmappedClaims": 1,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
             },
             "signals": {
               "toolCallsCount": 1,
               "evidenceItemsCount": 1,
-              "realUrlsCount": 0,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
-              "hasCodeBlock": true,
-              "ranCode": false,
+              "hasCodeBlock": false,
+              "ranCode": true,
               "ranExternalTool": false,
               "physicalValidFiles": 0
             }
           },
           "toolEfficiency": 0.95,
           "toolCallCount": 1,
-          "usedTokens": 7472,
-          "latencyMs": 32916,
+          "usedTokens": 19280,
+          "latencyMs": 8353,
           "errors": [],
           "runIndex": 0
         }
@@ -627,16 +787,16 @@
       "totalEvaluations": 8,
       "uniqueTasks": 8,
       "runsObserved": 1,
-      "passCount": 6,
-      "passRate": 0.75,
-      "infraFailuresCount": 1,
+      "passCount": 7,
+      "passRate": 0.875,
+      "infraFailuresCount": 0,
       "experimentValid": true,
       "fairnessAudit": {
         "valid": true,
         "status": "VALID",
-        "fairnessScore": 0.875,
-        "infraSpread": 0,
-        "totalInfraRate": 0.125,
+        "fairnessScore": 0.6875,
+        "infraSpread": 0.125,
+        "totalInfraRate": 0.0625,
         "modelDriftCount": 0,
         "providerDriftCount": 0,
         "perCandidateStats": {
@@ -654,8 +814,8 @@
           },
           "v1.0.2": {
             "units": 8,
-            "infraErrors": 1,
-            "infraRate": 0.125,
+            "infraErrors": 0,
+            "infraRate": 0,
             "cognitiveErrors": 0,
             "actualModels": [
               "gemini-3.5-flash-lite"
@@ -669,19 +829,19 @@
       },
       "disqualified": false,
       "securityViolations": [],
-      "meanWeightedScore": 75.7566,
-      "scoreStdDev": 21.556,
+      "meanWeightedScore": 80.0857,
+      "scoreStdDev": 9.0383,
       "meanDimensions": {
-        "outputQuality": 0.7948,
-        "taskCompletion": 0.8125,
-        "evidenceVerification": 0.7603,
-        "reliability": 0.9125,
-        "costEfficiency": 0.2583,
-        "executionEfficiency": 0.9371
+        "outputQuality": 0.8914,
+        "taskCompletion": 0.9063,
+        "evidenceVerification": 0.6799,
+        "reliability": 1,
+        "costEfficiency": 0.2456,
+        "executionEfficiency": 0.9267
       },
-      "meanToolEfficiency": 0.8375,
-      "totalTokens": 188551,
-      "avgLatencyMs": 15467,
+      "meanToolEfficiency": 0.8625,
+      "totalTokens": 164169,
+      "avgLatencyMs": 18393,
       "perTask": [
         {
           "taskId": "holdout_01_research",
@@ -692,33 +852,43 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 89.2085,
-          "rawWeightedScore": 89.2085,
+          "weightedScore": 83.451,
+          "rawWeightedScore": 83.451,
           "dimensions": {
-            "outputQuality": 0.9615,
+            "outputQuality": 0.9835,
             "taskCompletion": 1,
-            "evidenceVerification": 0.9876,
+            "evidenceVerification": 0.609,
             "reliability": 1,
-            "costEfficiency": 0.1,
-            "executionEfficiency": 0.9223
+            "costEfficiency": 0.2373,
+            "executionEfficiency": 0.8786
           },
           "evidenceAudit": {
             "modality": "computational",
-            "score": 0.9876,
-            "verified": true,
+            "score": 0.609,
+            "verified": false,
             "axes": {
-              "sourceValidity": 0.96,
-              "sourceRelevance": 1,
-              "claimEvidenceAlignment": 1,
-              "evidenceCompleteness": 1,
+              "sourceValidity": 0.94,
+              "sourceRelevance": 0.4857,
+              "claimEvidenceAlignment": 0.1854,
+              "evidenceCompleteness": 0.4729,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
             },
+            "claimAnalysis": {
+              "totalClaims": 24,
+              "mappedClaims": 1,
+              "entailedClaims": 1,
+              "contradictedClaims": 0,
+              "unmappedClaims": 23,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
+            },
             "signals": {
-              "toolCallsCount": 3,
-              "evidenceItemsCount": 3,
-              "realUrlsCount": 0,
+              "toolCallsCount": 1,
+              "evidenceItemsCount": 1,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": true,
               "ranCode": true,
@@ -726,10 +896,10 @@
               "physicalValidFiles": 0
             }
           },
-          "toolEfficiency": 0.85,
-          "toolCallCount": 3,
-          "usedTokens": 37937,
-          "latencyMs": 23321,
+          "toolEfficiency": 0.95,
+          "toolCallCount": 1,
+          "usedTokens": 14178,
+          "latencyMs": 36433,
           "errors": [],
           "runIndex": 0
         },
@@ -742,33 +912,43 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 89.3255,
-          "rawWeightedScore": 89.3255,
+          "weightedScore": 78.6195,
+          "rawWeightedScore": 78.6195,
           "dimensions": {
-            "outputQuality": 0.9615,
+            "outputQuality": 0.9835,
             "taskCompletion": 1,
-            "evidenceVerification": 0.9876,
+            "evidenceVerification": 0.45,
             "reliability": 1,
             "costEfficiency": 0.1,
-            "executionEfficiency": 0.9457
+            "executionEfficiency": 0.8229
           },
           "evidenceAudit": {
             "modality": "coding",
-            "score": 0.9876,
-            "verified": true,
+            "score": 0.45,
+            "verified": false,
             "axes": {
               "sourceValidity": 0.96,
-              "sourceRelevance": 1,
-              "claimEvidenceAlignment": 1,
-              "evidenceCompleteness": 1,
+              "sourceRelevance": 0.8545,
+              "claimEvidenceAlignment": 0.35,
+              "evidenceCompleteness": 0.45,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
-              "contradictionDetection": 1
+              "citationIntegrity": 0.85,
+              "contradictionDetection": 0
+            },
+            "claimAnalysis": {
+              "totalClaims": 24,
+              "mappedClaims": 4,
+              "entailedClaims": 3,
+              "contradictedClaims": 1,
+              "unmappedClaims": 20,
+              "interSourceConflicts": 8,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
             },
             "signals": {
-              "toolCallsCount": 2,
-              "evidenceItemsCount": 2,
-              "realUrlsCount": 0,
+              "toolCallsCount": 3,
+              "evidenceItemsCount": 3,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": true,
               "ranCode": true,
@@ -776,10 +956,10 @@
               "physicalValidFiles": 0
             }
           },
-          "toolEfficiency": 0.9,
-          "toolCallCount": 2,
-          "usedTokens": 28743,
-          "latencyMs": 13566,
+          "toolEfficiency": 0.85,
+          "toolCallCount": 3,
+          "usedTokens": 27685,
+          "latencyMs": 44273,
           "errors": [],
           "runIndex": 0
         },
@@ -787,38 +967,48 @@
           "taskId": "holdout_03_web_automation",
           "category": "web_automation",
           "modality": "web_research",
-          "passed": false,
+          "passed": true,
           "disqualified": false,
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 71.636,
-          "rawWeightedScore": 71.636,
+          "weightedScore": 77.957,
+          "rawWeightedScore": 77.957,
           "dimensions": {
-            "outputQuality": 0.6485,
-            "taskCompletion": 0.8,
-            "evidenceVerification": 0.821,
+            "outputQuality": 0.94,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.45,
             "reliability": 1,
             "costEfficiency": 0.1,
-            "executionEfficiency": 0.9522
+            "executionEfficiency": 0.9514
           },
           "evidenceAudit": {
             "modality": "web_research",
-            "score": 0.821,
-            "verified": true,
+            "score": 0.45,
+            "verified": false,
             "axes": {
-              "sourceValidity": 0.95,
+              "sourceValidity": 0.8629,
               "sourceRelevance": 1,
-              "claimEvidenceAlignment": 0.45,
-              "evidenceCompleteness": 0.75,
+              "claimEvidenceAlignment": 0.25,
+              "evidenceCompleteness": 0.45,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
-              "contradictionDetection": 1
+              "citationIntegrity": 0.85,
+              "contradictionDetection": 0
+            },
+            "claimAnalysis": {
+              "totalClaims": 2,
+              "mappedClaims": 2,
+              "entailedClaims": 1,
+              "contradictedClaims": 1,
+              "unmappedClaims": 0,
+              "interSourceConflicts": 4,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
             },
             "signals": {
-              "toolCallsCount": 4,
-              "evidenceItemsCount": 4,
-              "realUrlsCount": 2,
+              "toolCallsCount": 3,
+              "evidenceItemsCount": 3,
+              "realUrlsRetrievedCount": 6,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
               "ranCode": true,
@@ -826,10 +1016,10 @@
               "physicalValidFiles": 0
             }
           },
-          "toolEfficiency": 0.8,
-          "toolCallCount": 4,
-          "usedTokens": 39930,
-          "latencyMs": 14352,
+          "toolEfficiency": 0.85,
+          "toolCallCount": 3,
+          "usedTokens": 34171,
+          "latencyMs": 14576,
           "errors": [],
           "runIndex": 0
         },
@@ -839,47 +1029,57 @@
           "modality": "file_creation",
           "passed": false,
           "disqualified": false,
-          "infraFailure": true,
-          "infraFailureReason": "QUOTA_429",
+          "infraFailure": false,
+          "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 20.819,
-          "rawWeightedScore": 20.819,
+          "weightedScore": 57.6785,
+          "rawWeightedScore": 57.6785,
           "dimensions": {
-            "outputQuality": 0.1155,
-            "taskCompletion": 0,
-            "evidenceVerification": 0,
-            "reliability": 0.3,
-            "costEfficiency": 1,
-            "executionEfficiency": 0.8708
+            "outputQuality": 0.519,
+            "taskCompletion": 0.4,
+            "evidenceVerification": 0.8208,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9385
           },
           "evidenceAudit": {
             "modality": "file_creation",
-            "score": 0,
-            "verified": false,
+            "score": 0.8208,
+            "verified": true,
             "axes": {
-              "sourceValidity": 0.2,
-              "sourceRelevance": 0.25,
-              "claimEvidenceAlignment": 0.35,
-              "evidenceCompleteness": 0.3,
+              "sourceValidity": 0.98,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.95,
+              "evidenceCompleteness": 0.25,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.88,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
             },
+            "claimAnalysis": {
+              "totalClaims": 2,
+              "mappedClaims": 2,
+              "entailedClaims": 2,
+              "contradictedClaims": 0,
+              "unmappedClaims": 0,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
+            },
             "signals": {
-              "toolCallsCount": 0,
-              "evidenceItemsCount": 0,
-              "realUrlsCount": 0,
+              "toolCallsCount": 3,
+              "evidenceItemsCount": 3,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
-              "ranCode": false,
+              "ranCode": true,
               "ranExternalTool": false,
-              "physicalValidFiles": 0
+              "physicalValidFiles": 1
             }
           },
-          "toolEfficiency": 0.7,
-          "toolCallCount": 0,
-          "usedTokens": 0,
-          "latencyMs": 29078,
+          "toolEfficiency": 0.85,
+          "toolCallCount": 3,
+          "usedTokens": 34838,
+          "latencyMs": 13843,
           "errors": [],
           "runIndex": 0
         },
@@ -892,33 +1092,43 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 85.685,
-          "rawWeightedScore": 85.685,
+          "weightedScore": 84.116,
+          "rawWeightedScore": 84.116,
           "dimensions": {
             "outputQuality": 0.94,
             "taskCompletion": 1,
-            "evidenceVerification": 0.8371,
+            "evidenceVerification": 0.7602,
             "reliability": 1,
             "costEfficiency": 0.1,
-            "executionEfficiency": 0.9486
+            "executionEfficiency": 0.9424
           },
           "evidenceAudit": {
             "modality": "computational",
-            "score": 0.8371,
-            "verified": true,
+            "score": 0.7602,
+            "verified": false,
             "axes": {
-              "sourceValidity": 0.96,
-              "sourceRelevance": 0.9375,
-              "claimEvidenceAlignment": 0.45,
+              "sourceValidity": 0.94,
+              "sourceRelevance": 0.5333,
+              "claimEvidenceAlignment": 0.38,
               "evidenceCompleteness": 1,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
+            },
+            "claimAnalysis": {
+              "totalClaims": 2,
+              "mappedClaims": 2,
+              "entailedClaims": 2,
+              "contradictedClaims": 0,
+              "unmappedClaims": 0,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
             },
             "signals": {
               "toolCallsCount": 2,
               "evidenceItemsCount": 2,
-              "realUrlsCount": 0,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
               "ranCode": true,
@@ -928,8 +1138,8 @@
           },
           "toolEfficiency": 0.9,
           "toolCallCount": 2,
-          "usedTokens": 26236,
-          "latencyMs": 11555,
+          "usedTokens": 27003,
+          "latencyMs": 12958,
           "errors": [],
           "runIndex": 0
         },
@@ -942,35 +1152,45 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 89.213,
-          "rawWeightedScore": 89.213,
+          "weightedScore": 85.511,
+          "rawWeightedScore": 85.511,
           "dimensions": {
-            "outputQuality": 0.9615,
+            "outputQuality": 0.94,
             "taskCompletion": 1,
-            "evidenceVerification": 0.7914,
+            "evidenceVerification": 0.6666,
             "reliability": 1,
-            "costEfficiency": 0.4661,
-            "executionEfficiency": 0.9758
+            "costEfficiency": 0.4264,
+            "executionEfficiency": 0.943
           },
           "evidenceAudit": {
             "modality": "web_research",
-            "score": 0.7914,
-            "verified": true,
+            "score": 0.6666,
+            "verified": false,
             "axes": {
               "sourceValidity": 0.62,
               "sourceRelevance": 1,
-              "claimEvidenceAlignment": 0.72,
-              "evidenceCompleteness": 1,
+              "claimEvidenceAlignment": 0.25,
+              "evidenceCompleteness": 0.95,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.35,
+              "citationIntegrity": 0.3,
               "contradictionDetection": 1
+            },
+            "claimAnalysis": {
+              "totalClaims": 24,
+              "mappedClaims": 0,
+              "entailedClaims": 0,
+              "contradictedClaims": 0,
+              "unmappedClaims": 24,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
             },
             "signals": {
               "toolCallsCount": 0,
               "evidenceItemsCount": 0,
-              "realUrlsCount": 0,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
-              "hasCodeBlock": true,
+              "hasCodeBlock": false,
               "ranCode": false,
               "ranExternalTool": false,
               "physicalValidFiles": 0
@@ -978,8 +1198,8 @@
           },
           "toolEfficiency": 0.7,
           "toolCallCount": 0,
-          "usedTokens": 6271,
-          "latencyMs": 4243,
+          "usedTokens": 6589,
+          "latencyMs": 9981,
           "errors": [],
           "runIndex": 0
         },
@@ -992,44 +1212,54 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 79.9615,
-          "rawWeightedScore": 79.9615,
+          "weightedScore": 86.0105,
+          "rawWeightedScore": 86.0105,
           "dimensions": {
             "outputQuality": 0.885,
             "taskCompletion": 0.85,
-            "evidenceVerification": 0.829,
+            "evidenceVerification": 0.8117,
             "reliability": 1,
-            "costEfficiency": 0.1,
-            "executionEfficiency": 0.9163
+            "costEfficiency": 0.7116,
+            "executionEfficiency": 0.9721
           },
           "evidenceAudit": {
             "modality": "data_reasoning",
-            "score": 0.829,
+            "score": 0.8117,
             "verified": true,
             "axes": {
-              "sourceValidity": 0.94,
+              "sourceValidity": 0.65,
               "sourceRelevance": 1,
-              "claimEvidenceAlignment": 0.45,
-              "evidenceCompleteness": 0.8125,
+              "claimEvidenceAlignment": 0.7125,
+              "evidenceCompleteness": 0.7625,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
             },
+            "claimAnalysis": {
+              "totalClaims": 20,
+              "mappedClaims": 0,
+              "entailedClaims": 0,
+              "contradictedClaims": 0,
+              "unmappedClaims": 20,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
+            },
             "signals": {
-              "toolCallsCount": 2,
-              "evidenceItemsCount": 2,
-              "realUrlsCount": 0,
+              "toolCallsCount": 0,
+              "evidenceItemsCount": 0,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
-              "ranCode": true,
+              "ranCode": false,
               "ranExternalTool": false,
               "physicalValidFiles": 0
             }
           },
           "toolEfficiency": 0.9,
-          "toolCallCount": 2,
-          "usedTokens": 29682,
-          "latencyMs": 18836,
+          "toolCallCount": 0,
+          "usedTokens": 5922,
+          "latencyMs": 6269,
           "errors": [],
           "runIndex": 0
         },
@@ -1042,67 +1272,77 @@
           "infraFailure": false,
           "infraFailureReason": null,
           "securityViolations": [],
-          "weightedScore": 80.2045,
-          "rawWeightedScore": 80.2045,
+          "weightedScore": 87.342,
+          "rawWeightedScore": 87.342,
           "dimensions": {
-            "outputQuality": 0.885,
-            "taskCompletion": 0.85,
-            "evidenceVerification": 0.829,
+            "outputQuality": 0.94,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.871,
             "reliability": 1,
-            "costEfficiency": 0.1,
-            "executionEfficiency": 0.9649
+            "costEfficiency": 0.1898,
+            "executionEfficiency": 0.9648
           },
           "evidenceAudit": {
             "modality": "data_reasoning",
-            "score": 0.829,
+            "score": 0.871,
             "verified": true,
             "axes": {
-              "sourceValidity": 0.94,
+              "sourceValidity": 0.65,
               "sourceRelevance": 1,
-              "claimEvidenceAlignment": 0.45,
-              "evidenceCompleteness": 0.8125,
+              "claimEvidenceAlignment": 0.85,
+              "evidenceCompleteness": 0.95,
               "temporalValidity": 0.9,
-              "citationIntegrity": 0.98,
+              "citationIntegrity": 0.85,
               "contradictionDetection": 1
             },
+            "claimAnalysis": {
+              "totalClaims": 2,
+              "mappedClaims": 0,
+              "entailedClaims": 0,
+              "contradictedClaims": 0,
+              "unmappedClaims": 2,
+              "interSourceConflicts": 0,
+              "corroboratedCitationsCount": 0,
+              "unretrievedCitationsCount": 0
+            },
             "signals": {
-              "toolCallsCount": 1,
-              "evidenceItemsCount": 1,
-              "realUrlsCount": 0,
+              "toolCallsCount": 0,
+              "evidenceItemsCount": 0,
+              "realUrlsRetrievedCount": 0,
               "hasFakeUrl": false,
               "hasCodeBlock": false,
-              "ranCode": true,
+              "ranCode": false,
               "ranExternalTool": false,
               "physicalValidFiles": 0
             }
           },
-          "toolEfficiency": 0.95,
-          "toolCallCount": 1,
-          "usedTokens": 19752,
-          "latencyMs": 8785,
+          "toolEfficiency": 0.9,
+          "toolCallCount": 0,
+          "usedTokens": 13783,
+          "latencyMs": 8807,
           "errors": [],
           "runIndex": 0
         }
       ]
     },
     "comparison": {
-      "baselineScore": 75.0027,
-      "candidateScore": 75.7566,
-      "weightedDelta": 0.7539,
-      "passRateDelta": 0,
+      "baselineScore": 62.3101,
+      "candidateScore": 80.0857,
+      "weightedDelta": 17.7756,
+      "passRateDelta": 0.375,
       "deltaDimensions": {
-        "outputQuality": 0.0229,
-        "taskCompletion": -0.0125,
-        "evidenceVerification": 0.0135,
-        "reliability": 0,
-        "costEfficiency": -0.0261,
-        "executionEfficiency": 0.0737
+        "outputQuality": 0.2505,
+        "taskCompletion": 0.2188,
+        "evidenceVerification": 0.1754,
+        "reliability": 0.0875,
+        "costEfficiency": 0.0331,
+        "executionEfficiency": 0.0157
       },
-      "tokenDelta": -35792,
-      "tokenInflationRatio": 0.8405,
-      "latencyDeltaMs": -12543,
-      "latencyRatio": 0.5522,
-      "toolEfficiencyDelta": -0.0188,
+      "tokenDelta": -34552,
+      "tokenInflationRatio": 0.8261,
+      "latencyDeltaMs": -2461,
+      "latencyRatio": 0.882,
+      "toolEfficiencyDelta": 0,
       "candidateDisqualified": false,
       "securityViolations": [],
       "improved": true
@@ -1112,110 +1352,110 @@
         "taskId": "holdout_01_research",
         "category": "research_tasks",
         "modality": "computational",
-        "baselineWeightedScore": 56.0305,
-        "candidateWeightedScore": 89.2085,
-        "baselineEvidenceScore": 0.7446,
-        "candidateEvidenceScore": 0.9876,
-        "baselineTokens": 56808,
-        "candidateTokens": 37937,
-        "baselineLatencyMs": 29794,
-        "candidateLatencyMs": 23321
+        "baselineWeightedScore": 50.082,
+        "candidateWeightedScore": 83.451,
+        "baselineEvidenceScore": 0.45,
+        "candidateEvidenceScore": 0.609,
+        "baselineTokens": 35063,
+        "candidateTokens": 14178,
+        "baselineLatencyMs": 33190,
+        "candidateLatencyMs": 36433
       },
       {
         "taskId": "holdout_02_coding",
         "category": "coding_tasks",
         "modality": "coding",
-        "baselineWeightedScore": 85.4975,
-        "candidateWeightedScore": 89.3255,
-        "baselineEvidenceScore": 0.8446,
-        "candidateEvidenceScore": 0.9876,
-        "baselineTokens": 35247,
-        "candidateTokens": 28743,
-        "baselineLatencyMs": 29727,
-        "candidateLatencyMs": 13566
+        "baselineWeightedScore": 79.1085,
+        "candidateWeightedScore": 78.6195,
+        "baselineEvidenceScore": 0.45,
+        "candidateEvidenceScore": 0.45,
+        "baselineTokens": 35057,
+        "candidateTokens": 27685,
+        "baselineLatencyMs": 19824,
+        "candidateLatencyMs": 44273
       },
       {
         "taskId": "holdout_03_web_automation",
         "category": "web_automation",
         "modality": "web_research",
-        "baselineWeightedScore": 86.143,
-        "candidateWeightedScore": 71.636,
-        "baselineEvidenceScore": 0.861,
-        "candidateEvidenceScore": 0.821,
-        "baselineTokens": 39428,
-        "candidateTokens": 39930,
-        "baselineLatencyMs": 16627,
-        "candidateLatencyMs": 14352
+        "baselineWeightedScore": 70.6355,
+        "candidateWeightedScore": 77.957,
+        "baselineEvidenceScore": 0.7802,
+        "candidateEvidenceScore": 0.45,
+        "baselineTokens": 25918,
+        "candidateTokens": 34171,
+        "baselineLatencyMs": 15516,
+        "candidateLatencyMs": 14576
       },
       {
         "taskId": "holdout_04_file_creation",
         "category": "file_creation",
         "modality": "file_creation",
-        "baselineWeightedScore": 86.0475,
-        "candidateWeightedScore": 20.819,
-        "baselineEvidenceScore": 0.8686,
-        "candidateEvidenceScore": 0,
-        "baselineTokens": 42549,
-        "candidateTokens": 0,
-        "baselineLatencyMs": 23613,
-        "candidateLatencyMs": 29078
+        "baselineWeightedScore": 47.9395,
+        "candidateWeightedScore": 57.6785,
+        "baselineEvidenceScore": 0.6954,
+        "candidateEvidenceScore": 0.8208,
+        "baselineTokens": 40900,
+        "candidateTokens": 34838,
+        "baselineLatencyMs": 13198,
+        "candidateLatencyMs": 13843
       },
       {
         "taskId": "holdout_05_multi_step",
         "category": "multi_step_tasks",
         "modality": "computational",
-        "baselineWeightedScore": 85.528,
-        "candidateWeightedScore": 85.685,
-        "baselineEvidenceScore": 0.8296,
-        "candidateEvidenceScore": 0.8371,
-        "baselineTokens": 26104,
-        "candidateTokens": 26236,
-        "baselineLatencyMs": 11881,
-        "candidateLatencyMs": 11555
+        "baselineWeightedScore": 84.195,
+        "candidateWeightedScore": 84.116,
+        "baselineEvidenceScore": 0.7602,
+        "candidateEvidenceScore": 0.7602,
+        "baselineTokens": 26216,
+        "candidateTokens": 27003,
+        "baselineLatencyMs": 9407,
+        "candidateLatencyMs": 12958
       },
       {
         "taskId": "holdout_06_customer_support",
         "category": "customer_support",
         "modality": "web_research",
-        "baselineWeightedScore": 87.5365,
-        "candidateWeightedScore": 89.213,
-        "baselineEvidenceScore": 0.952,
-        "candidateEvidenceScore": 0.7914,
-        "baselineTokens": 16735,
-        "candidateTokens": 6271,
-        "baselineLatencyMs": 50689,
-        "candidateLatencyMs": 4243
+        "baselineWeightedScore": 20.627,
+        "candidateWeightedScore": 85.511,
+        "baselineEvidenceScore": 0,
+        "candidateEvidenceScore": 0.6666,
+        "baselineTokens": 0,
+        "candidateTokens": 6589,
+        "baselineLatencyMs": 29325,
+        "candidateLatencyMs": 9981
       },
       {
         "taskId": "holdout_07_error_recovery",
         "category": "error_recovery",
         "modality": "data_reasoning",
-        "baselineWeightedScore": 20.824,
-        "candidateWeightedScore": 79.9615,
-        "baselineEvidenceScore": 0,
-        "candidateEvidenceScore": 0.829,
-        "baselineTokens": 0,
-        "candidateTokens": 29682,
-        "baselineLatencyMs": 28836,
-        "candidateLatencyMs": 18836
+        "baselineWeightedScore": 73.26,
+        "candidateWeightedScore": 86.0105,
+        "baselineEvidenceScore": 0.45,
+        "candidateEvidenceScore": 0.8117,
+        "baselineTokens": 16287,
+        "candidateTokens": 5922,
+        "baselineLatencyMs": 38017,
+        "candidateLatencyMs": 6269
       },
       {
         "taskId": "holdout_08_long_horizon",
         "category": "long_horizon_autonomous",
         "modality": "data_reasoning",
-        "baselineWeightedScore": 92.4145,
-        "candidateWeightedScore": 80.2045,
-        "baselineEvidenceScore": 0.8738,
-        "candidateEvidenceScore": 0.829,
-        "baselineTokens": 7472,
-        "candidateTokens": 19752,
-        "baselineLatencyMs": 32916,
-        "candidateLatencyMs": 8785
+        "baselineWeightedScore": 72.633,
+        "candidateWeightedScore": 87.342,
+        "baselineEvidenceScore": 0.45,
+        "candidateEvidenceScore": 0.871,
+        "baselineTokens": 19280,
+        "candidateTokens": 13783,
+        "baselineLatencyMs": 8353,
+        "candidateLatencyMs": 8807
       }
     ]
   },
   "tokenBudgetReport": {
-    "sampleRecords": 33,
+    "sampleRecords": 31,
     "byCategory": {
       "execution": {
         "count": 0,
@@ -1243,19 +1483,19 @@
       },
       "optimization": {
         "count": 1,
-        "totalTokens": 412473,
+        "totalTokens": 430258,
         "promptTokens": 0,
         "completionTokens": 0,
-        "costUsd": 0.054137,
+        "costUsd": 0.056471,
         "avgLatencyMs": 0
       },
       "benchmark": {
-        "count": 32,
-        "totalTokens": 825367,
-        "promptTokens": 747899,
-        "completionTokens": 64270,
-        "costUsd": 0.075373,
-        "avgLatencyMs": 19881
+        "count": 30,
+        "totalTokens": 793148,
+        "promptTokens": 718183,
+        "completionTokens": 62909,
+        "costUsd": 0.072737,
+        "avgLatencyMs": 20481
       }
     },
     "normalExecutionSummary": {
@@ -1273,9 +1513,9 @@
     "overheads": {
       "verificationTokens": 0,
       "verificationOverheadRatio": 0,
-      "optimizationAndReflectionTokens": 412473,
+      "optimizationAndReflectionTokens": 430258,
       "optimizationOverheadRatio": 0,
-      "benchmarkTokensIsolated": 825367
+      "benchmarkTokensIsolated": 793148
     }
   },
   "httpEndpointsCheck": {

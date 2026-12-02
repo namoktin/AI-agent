@@ -210,11 +210,11 @@ class HarnessReflection {
             const dom = sanitizeDomainSlug(t.domain || 'general');
             const errStr = JSON.stringify(t.errors || t.error || '');
             const tags = [];
-            if ((t.qualityScore ?? 100) < 75) tags.push('low_quality');
+            if ((t.qualityScore ?? 50) < 75) tags.push('low_quality');
             if (t.verification && t.verification.verified === false) tags.push('verification_deficit');
             if (/429|503|quota|timeout/i.test(errStr)) tags.push('infra_quota_or_timeout');
             if (Number(t.tokenUsage?.totalTokens || t.tokensUsed || 0) > Number(t.tokenBudget || 8000)) tags.push('token_overrun');
-            if ((t.toolCalls?.length || 0) === 0 && (t.qualityScore ?? 100) < 80) tags.push('zero_tool_guess');
+            if ((t.toolCalls?.length || 0) === 0 && (t.qualityScore ?? 50) < 80) tags.push('zero_tool_guess');
             for (const tag of tags) {
                 const k = `${dom}::${tag}`;
                 counts.set(k, { domain: dom, pattern: tag, count: (counts.get(k)?.count || 0) + 1 });
@@ -286,8 +286,8 @@ class HarnessReflection {
             return { shouldOptimize: false, reason: 'insufficient_trace_sample' };
         }
         const recent = traces.slice(-8);
-        const failCount = recent.filter(t => (t.qualityScore ?? 100) < 75 || (t.errors?.length || 0) > 0 || t.verification?.verified === false).length;
-        const avgQuality = recent.reduce((s, t) => s + Number(t.qualityScore ?? 85), 0) / recent.length;
+        const failCount = recent.filter(t => (t.qualityScore ?? 50) < 75 || (t.errors?.length || 0) > 0 || t.verificationStatus === 'FAILED' || t.verificationStatus === 'UNKNOWN' || t.verification?.verified === false).length;
+        const avgQuality = recent.reduce((s, t) => s + Number(t.qualityScore ?? 50), 0) / recent.length;
         const patterns = this.detectRecurringFailurePatterns(recent, 2);
 
         if (failCount >= 3 || avgQuality < 74 || patterns.length > 0) {

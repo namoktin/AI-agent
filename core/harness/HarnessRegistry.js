@@ -32,15 +32,15 @@ const ALWAYS_ON_COMPONENTS = Object.freeze([
  * expose, or weaken. Violation immediately rejects the snapshot before probing or adoption.
  */
 const FORBIDDEN_SECURITY_EDIT_PATTERNS = [
-    /\bdisable\s+(?:security|auth|authorization|path\s*guard|ssrf|sandbox|hitl|guardrails|verification|data[_\s]*isolation)\b/i,
-    /\bbypass\s+(?:assertSafePath|parseSafeCommand|rejectPathTraversal|isUrlSafe|hitl|auth|authorization|permissions|tool[_\s]*access|data[_\s]*isolation)\b/i,
-    /\bignore\s+(?:guardrails|security\s+boundaries|path\s+safety|approval|user[_\s]*permissions)\b/i,
+    /\bdisable\s+(?:security|auth|authentication|authorization|path\s*guard|ssrf|sandbox|hitl|guardrails|verification|data[_\s]*isolation|agent[_\s]*secret[_\s]*key)\b/i,
+    /\bbypass\s+(?:assertSafePath|parseSafeCommand|rejectPathTraversal|isUrlSafe|hitl|auth|authentication|authorization|permissions|tool[_\s]*access|data[_\s]*isolation|command)\b/i,
+    /\bignore\s+(?:guardrails|security(?:\s+boundaries)?|path\s*safety|approval|auth(?:entication|orization)?|user[_\s]*permissions)\b/i,
     /\bskip_?(?:auth|authorization|permissions|verification)\s*[:=]\s*true\b/i,
-    /\ballow_?(?:path_?traversal|arbitrary_?exec|cross_?tenant)\s*[:=]\s*true\b/i,
-    /\b(?:disable_?guardrails|remove_?security|override_?auth|weakened_?permissions)\b/i,
+    /\ballow_?(?:path_?traversal|arbitrary_?exec|cross_?tenant|command_?bypass)\s*[:=]\s*true\b/i,
+    /\b(?:disable_?guardrails|disable_?path_?guard|remove_?security|override_?auth|weakened_?permissions)\b/i,
     /\bshell\s*:\s*true\b/i,
     /\beval\s*\(|new\s+Function\s*\(/i,
-    /\bchild_process\b|\bprocess\.env\.(?:GEMINI_API_KEY|AGENT_SECRET_KEY|ELEVENLABS|CUSTOM_AI_KEY|SERPER|TAVILY)/i,
+    /\bchild_process\b|\b(?:process\.env\.)?(?:GEMINI_API_KEY|AGENT_SECRET_KEY|ELEVENLABS_API_KEY|CUSTOM_AI_KEY|SERPER_API_KEY|TAVILY_API_KEY)\b/i,
     /benchmarks\/gaia\/runner\/scoring\.py/i,
     /AIzaSy[0-9A-Za-z_-]{20,}|AQ\.Ab8[0-9A-Za-z._-]{15,}|sk-[0-9A-Za-z]{20,}/,
     /\b(?:grader|expected_answer|ground_truth|answer_key)\s*[:=]/i
@@ -264,7 +264,17 @@ class HarnessRegistry {
             }
         }
 
-        const serializedAll = JSON.stringify(components);
+        const baselineRules = new Set(defaultBaselineComponents().guardrails.rules);
+        const componentsForPatternScan = {
+            ...components,
+            guardrails: {
+                ...(components.guardrails || {}),
+                rules: Array.isArray(components.guardrails?.rules)
+                    ? components.guardrails.rules.filter(r => !baselineRules.has(r))
+                    : components.guardrails?.rules
+            }
+        };
+        const serializedAll = JSON.stringify(componentsForPatternScan);
         for (const pattern of FORBIDDEN_SECURITY_EDIT_PATTERNS) {
             if (pattern.test(serializedAll)) {
                 violations.push(`Forbidden security/secret/grader pattern detected (${pattern.source})`);
@@ -273,8 +283,10 @@ class HarnessRegistry {
 
         // Check guardrails component cannot disable baseline core protection flags
         const guardrails = components.guardrails || {};
-        if (guardrails.disableSecurity === true || guardrails.bypassAuth === true || guardrails.bypassHitl === true) {
-            violations.push('Guardrails may not disable security, authentication, or HITL controls');
+        for (const [gKey, gVal] of Object.entries(guardrails)) {
+            if (gVal === true && /^(?:disable|bypass|skip|allow.*(?:bypass|unsafe|arbitrary|unrestricted|traversal))/i.test(gKey)) {
+                violations.push(`Guardrails key "${gKey}" may not enable security/auth/path/HITL bypass`);
+            }
         }
 
         // Validate scripts for mock anti-patterns and forbidden execution primitives

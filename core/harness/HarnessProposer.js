@@ -52,7 +52,7 @@ function classifyFailureSignatures(trace = {}) {
     const outText = String(trace.output || trace.result || '');
     const errText = JSON.stringify(trace.errors || trace.error || '');
     const toolCalls = Array.isArray(trace.toolCalls) ? trace.toolCalls : [];
-    const qualityScore = Number(trace.qualityScore ?? trace.weightedScore ?? 100);
+    const qualityScore = Number(trace.qualityScore ?? trace.weightedScore ?? 50);
     const usedTokens = Number(trace.tokenUsage?.totalTokens ?? trace.tokensUsed ?? 0);
     const latencyMs = Number(trace.latencyMs || 0);
 
@@ -92,7 +92,7 @@ function classifyFailureSignatures(trace = {}) {
 function assessOptimizationComplexity(cleanContext = {}, signatures = []) {
     const traces = Array.isArray(cleanContext.traces) ? cleanContext.traces : [cleanContext];
     const sigCount = signatures.length;
-    const minQuality = Math.min(...traces.map(t => Number(t.qualityScore ?? 100)));
+    const minQuality = Math.min(...traces.map(t => Number(t.qualityScore ?? 50)));
     if (traces.length >= 4 || sigCount >= 3 || minQuality < 55) {
         return { score: 4, level: 'high', role: 'developer', mode: 'autonomous' };
     }
@@ -238,7 +238,7 @@ Respond strictly with valid JSON matching:
             return parsed.map((c, idx) => ({
                 ...c,
                 id: c.id || `cand_llm_${selection.tier.toLowerCase()}_${idx + 1}`,
-                proposerModel: selection.model,
+                proposerModel: (resp && typeof resp === 'object' && resp.modelUsed) ? resp.modelUsed : selection.model,
                 proposerTier: selection.tier,
                 proposerTokens: idx === 0 ? totalTokens : 0
             }));

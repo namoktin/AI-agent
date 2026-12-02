@@ -1,15 +1,5 @@
 /**
- * run_all_tests.js - Consolidated Unit & Architecture Test Runner for Cyber Agent Pro v5.5
- * Runs all 9 core test suites in sequence with dynamic assertion counting:
- * 1. test_fixes_verification.js (10 tests)
- * 2. test_verify_4_fixes_v5_3.js (6 tests)
- * 3. test_platform_hardened_stress.js (4 tests)
- * 4. test_audit_fixes.js (6 tests)
- * 5. test_audit_v4_3_issues.js (8 tests)
- * 6. test_parse_cmd_comprehensive.js (2 tests)
- * 7. test_universal_goal_contract_and_self_healing.js (5 tests)
- * 8. test_webapp_interaction_suite.js (7 tests)
- * 9. test_tier4_update18_core.js (7 tests)
+ * run_all_tests.js - Consolidated Automated Test Runner for Cyber Agent Pro V10.1 (36 Suites)
  */
 
 const { fork } = require('child_process');
@@ -50,7 +40,8 @@ const suites = [
     { name: '32. v8.7 Forensic Root-Cause Fixes (Met v1.1 + Object Reader, GitHub List + Paginated Timeline + Author Profile, LRCLIB Lyrics, Strict Fact-Check & Person-Name Guards)', file: 'test_v87_root_cause_fixes.js' },
     { name: '33. v8.8 Ceiling-Breaker Upgrades (HTML <0.1% Table/Img Preservation, Wiki imageOnly BinarySearch, OpenReview Challenge Bypass, DOI OA, Whitney/SAAM Readers, arXiv AutoTeX)', file: 'test_v88_ceiling_upgrades.js' },
     { name: '34. v9.0 Harness² Recursive Self-Optimization Engine & Level 3 Upgrades (Propose/Probe/Compose, Weighted Eval, Adoption, Rollback, Security, Memory Separation)', file: 'test_v90_harness2_optimization.js' },
-    { name: '35. V10 Autonomous Meta-Learning & Recursive Self-Optimization (Lifecycle, Dynamic LLM Proposer, Fair Pinned Probe, Pareto Adoption, 7-Axis Evidence, TokenBudget, Reflection)', file: 'test_v10_meta_learning_suite.js' }
+    { name: '35. V10 Autonomous Meta-Learning & Recursive Self-Optimization (Lifecycle, Dynamic LLM Proposer, Fair Pinned Probe, Pareto Adoption, 7-Axis Evidence, TokenBudget, Reflection)', file: 'test_v10_meta_learning_suite.js' },
+    { name: '36. V10.1 Critical Integration & Validation (P0 Exports/0-Cycles, P1 Verification States, P2 Adversarial Evidence, P3 12-Step E2E/Overlay/Concurrency/Recovery/Rollback, P4 Live HTTP)', file: 'test_v10_1_integration_validation.js' }
 ];
 
 async function runSuite(suite) {
@@ -114,7 +105,7 @@ async function runSuite(suite) {
 
 async function main() {
     console.log('===============================================================');
-    console.log('🚀 CYBER AGENT PRO v5.5 — FULL AUTOMATED TEST SUITE');
+    console.log('🚀 CYBER AGENT PRO V10.1 — FULL AUTOMATED TEST SUITE');
     console.log('===============================================================\n');
 
     const results = [];

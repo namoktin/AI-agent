@@ -188,6 +188,22 @@ async function main() {
             }, {});
             assert.strictEqual(benchDec.trigger, false);
 
+            // Unknown verification on non-trivial task MUST stay UNKNOWN (never VERIFIED / quality 88)
+            const unknownTrace = collector.recordTrace({
+                domain: 'research',
+                mode: 'adaptive',
+                complexityScore: 2,
+                success: true,
+                output: 'Completed claim without verifier pass'
+            });
+            assert.strictEqual(unknownTrace.taskCompleted, true);
+            assert.strictEqual(unknownTrace.verificationStatus, 'UNKNOWN');
+            assert.strictEqual(unknownTrace.evidenceVerified, false);
+            assert.notStrictEqual(unknownTrace.qualityScore, 88, 'Task success alone must NEVER default qualityScore to 88!');
+            const unkDec = triggerPolicy.evaluate(unknownTrace, {});
+            assert.strictEqual(unkDec.trigger, true);
+            assert.strictEqual(unkDec.reason, 'verification_status_unknown');
+
             // Real failure trace SHOULD trigger
             const failTrace = collector.recordTrace({
                 domain: 'coding',
@@ -197,15 +213,17 @@ async function main() {
                 verification: { passed: false },
                 errors: ['Unit test failed']
             });
+            assert.strictEqual(failTrace.verificationStatus, 'FAILED');
+            assert.strictEqual(failTrace.evidenceVerified, false);
             const failDec = triggerPolicy.evaluate(failTrace, {});
             assert.strictEqual(failDec.trigger, true);
 
-            // Experience milestone trigger
+            // Experience milestone trigger (explicit VERIFIED trace)
             const expDec = triggerPolicy.evaluate({
                 mode: 'adaptive',
                 complexityScore: 2,
                 qualityScore: 92,
-                verified: true,
+                verification: { passed: true, score: 92 },
                 errors: []
             }, {
                 experienceCount: 15,

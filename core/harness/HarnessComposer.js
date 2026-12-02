@@ -84,7 +84,7 @@ class HarnessComposer {
         const warnings = [];
         const edits = candidate.edits || {};
 
-        if (comparison && comparison.tokenInflationRatio > this.maxComposeTokenInflation && comparison.weightedDelta < 22) {
+        if (comparison && comparison.tokenInflationRatio > this.maxComposeTokenInflation && (comparison.weightedDelta < 25 || comparison.tokenInflationRatio >= 1.75)) {
             warnings.push({
                 severity: 'high',
                 type: 'token_cost_inflation',

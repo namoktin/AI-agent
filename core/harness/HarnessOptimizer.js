@@ -131,21 +131,31 @@ class HarnessOptimizer {
                             maxOutputTokens: maxOutputTokens || 2048
                         }
                     };
-                    const res = await orchestrator._callModelApi({
-                        modelName: model,
-                        requestBody: body,
-                        timeoutMs: 30000,
-                        maxApiRetries: 0
-                    });
-                    if (!res || !res.ok) return { text: '', tokenUsage: { totalTokens: 0 } };
-                    const data = await res.json();
-                    const parts = data?.candidates?.[0]?.content?.parts || [];
-                    const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join('\n').trim()
-                        || parts.filter(p => p.text).map(p => p.text).join('\n').trim();
-                    const usage = orchestrator._extractTokensFromResponseData
-                        ? orchestrator._extractTokensFromResponseData(data, body, text)
-                        : { totalTokens: data?.usageMetadata?.totalTokenCount || 0 };
-                    return { text, tokenUsage: usage };
+                    const candidates = Array.from(new Set([
+                        model,
+                        process.env.GEMINI_MODEL_FAST || 'gemini-3.5-flash-lite',
+                        'gemini-3.1-flash-lite'
+                    ].filter(Boolean)));
+                    for (const m of candidates) {
+                        const res = await orchestrator._callModelApi({
+                            modelName: m,
+                            requestBody: body,
+                            timeoutMs: 30000,
+                            maxApiRetries: 0
+                        });
+                        if (res && res.ok) {
+                            const data = await res.json();
+                            const parts = data?.candidates?.[0]?.content?.parts || [];
+                            const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join('\n').trim()
+                                || parts.filter(p => p.text).map(p => p.text).join('\n').trim();
+                            const usage = orchestrator._extractTokensFromResponseData
+                                ? orchestrator._extractTokensFromResponseData(data, body, text)
+                                : { totalTokens: data?.usageMetadata?.totalTokenCount || 0 };
+                            return { text, tokenUsage: usage, modelUsed: m };
+                        }
+                        if (!res || (res.status !== 429 && res.status !== 503 && res.status !== 404)) break;
+                    }
+                    return { text: '', tokenUsage: { totalTokens: 0 } };
                 }
             });
         }

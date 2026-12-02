@@ -121,7 +121,7 @@ function registerAgentRoutes(app, ctx) {
                     approvalRequest: result.approvalRequest,
                     result: result.result,
                     stats: { executionTime: `${executionTime}ms`, totalTokens: stats.totalTokens || 0 },
-                    version: 'v5.9-adaptive'
+                    version: 'v10.1-meta-harness'
                 });
             }
 
@@ -135,7 +135,7 @@ function registerAgentRoutes(app, ctx) {
                     reason: result.reason,
                     message: result.message,
                     stats: { executionTime: `${executionTime}ms`, agentCalls: stats.agentCallsCount, totalTokens: stats.totalTokens || 0 },
-                    version: 'v5.9-adaptive'
+                    version: 'v10.1-meta-harness'
                 });
             }
 
@@ -167,12 +167,19 @@ function registerAgentRoutes(app, ctx) {
                     const recentStatuses = globalHarnessOptimizer.scheduler?.stateManager?.listJobs?.(5) || [];
                     const alreadyQueuedForTask = recentStatuses.some(j => j.createdAt && (Date.now() - Date.parse(j.createdAt)) < 5000);
                     if (!alreadyQueuedForTask) {
+                        const verObj = result.verification || result.audit || null;
+                        const verStatus = verObj
+                            ? ((verObj.passed === false || verObj.verified === false) ? 'FAILED' : ((verObj.passed === true || verObj.verified === true) ? 'VERIFIED' : 'UNKNOWN'))
+                            : (result.mode === 'fast' && result.success && !result.error ? 'NOT_REQUIRED' : 'UNKNOWN');
                         globalHarnessOptimizer.ingestCompletedTaskTrace({
                             taskId,
                             domain: context?.domain || 'general',
                             mode: result.mode,
-                            qualityScore: result.qualityScore,
-                            verification: result.verification || null,
+                            taskCompleted: Boolean(result.success && !result.error),
+                            verificationStatus: verStatus,
+                            qualityScore: Number.isFinite(result.qualityScore) ? result.qualityScore : null,
+                            evidenceScore: verObj?.score ?? result.evidenceScore ?? null,
+                            verification: verObj,
                             errors: result.error ? [result.error] : [],
                             latencyMs: executionTime,
                             tokenUsage: stats.taskUsage || { totalTokens: stats.totalTokens || 0 },
@@ -207,7 +214,7 @@ function registerAgentRoutes(app, ctx) {
                     billingUsage: stats.billingUsage || null,
                     model: (useCustomAi || context.useCustomAi) ? (process.env.CUSTOM_AI_MODEL || 'deepseek-v4-pro') : (process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite')
                 },
-                version: 'v5.9-adaptive'
+                version: 'v10.1-meta-harness'
             });
         } catch (error) {
             console.error('💥 V2 Execution Error:', error);
@@ -264,7 +271,7 @@ function registerAgentRoutes(app, ctx) {
                     cache: globalCacheManager.getStats(),
                     tools: globalToolExecutor.getCacheStats(),
                     agents: Object.keys(globalOrchestrator.agents),
-                    version: 'v5.9-adaptive',
+                    version: 'v10.1-meta-harness',
                     status: 'operational'
                 }
             });

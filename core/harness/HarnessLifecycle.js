@@ -30,6 +30,61 @@ const JOB_STATES = Object.freeze([
 
 const TERMINAL_JOB_STATES = new Set(['COMPLETED', 'FAILED', 'INVALIDATED', 'CANCELLED']);
 
+const VERIFICATION_STATES = Object.freeze({
+    VERIFIED: 'VERIFIED',
+    FAILED: 'FAILED',
+    UNKNOWN: 'UNKNOWN',
+    NOT_REQUIRED: 'NOT_REQUIRED'
+});
+
+/**
+ * Derive authoritative verification state without conflating task completion with evidence verification.
+ */
+function resolveTraceVerification(trace = {}) {
+    const errs = Array.isArray(trace.errors) ? trace.errors : (trace.error ? [trace.error] : []);
+    const mode = String(trace.mode || 'adaptive').toLowerCase();
+    const complexityScore = Number(trace.complexityScore ?? (mode === 'fast' ? 1 : 2));
+    const explicit = String(trace.verificationStatus || trace.verification?.status || '').toUpperCase();
+
+    if (Object.values(VERIFICATION_STATES).includes(explicit)) {
+        if (explicit === VERIFICATION_STATES.VERIFIED && errs.length > 0) {
+            return VERIFICATION_STATES.FAILED;
+        }
+        return explicit;
+    }
+
+    if (trace.verification && typeof trace.verification === 'object') {
+        if (trace.verification.passed === false || trace.verification.verified === false) {
+            return VERIFICATION_STATES.FAILED;
+        }
+        if (trace.verification.passed === true || trace.verification.verified === true) {
+            return errs.length === 0 ? VERIFICATION_STATES.VERIFIED : VERIFICATION_STATES.FAILED;
+        }
+        return VERIFICATION_STATES.UNKNOWN;
+    }
+
+    if (errs.length > 0 || trace.success === false || trace.taskCompleted === false) {
+        return VERIFICATION_STATES.FAILED;
+    }
+
+    // Explicit caller verification flag (used in controlled test assertions with verification=null)
+    if (trace.verified === false) return VERIFICATION_STATES.FAILED;
+    if (trace.verified === true && Number.isFinite(trace.qualityScore) && Number.isFinite(trace.evidenceScore)) {
+        return VERIFICATION_STATES.VERIFIED;
+    }
+
+    if (
+        trace.verificationNotRequired === true
+        || trace.verificationRequired === false
+        || (mode === 'fast' && complexityScore <= 1 && !trace.requiresEvidence && !trace.requireEvidence)
+    ) {
+        return VERIFICATION_STATES.NOT_REQUIRED;
+    }
+
+    // Default for unverified / non-trivial traces is strictly UNKNOWN — NEVER VERIFIED!
+    return VERIFICATION_STATES.UNKNOWN;
+}
+
 function atomicWriteJson(filePath, data) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
@@ -130,10 +185,41 @@ class ExecutionTraceCollector {
     recordTrace(rawTrace = {}) {
         const clean = stripAnswerLeakage(rawTrace);
         const errs = Array.isArray(clean.errors) ? clean.errors : (clean.error ? [clean.error] : []);
-        const verified = clean.verification ? (clean.verification.verified !== false && clean.verification.passed !== false) : true;
-        const qualityScore = Number(clean.qualityScore ?? (errs.length > 0 ? 40 : 88));
         const mode = String(clean.mode || 'adaptive').toLowerCase();
         const complexityScore = Number(clean.complexityScore ?? (mode === 'fast' ? 1 : 2));
+        const toolCallsList = Array.isArray(clean.toolCalls) ? clean.toolCalls.slice(0, 20) : [];
+        const evidenceCount = Array.isArray(clean.evidence) ? clean.evidence.length : 0;
+
+        // Strictly separate task completion from evidence verification (P1)
+        const taskCompleted = clean.taskCompleted !== undefined
+            ? Boolean(clean.taskCompleted)
+            : (clean.success !== undefined ? Boolean(clean.success && errs.length === 0) : errs.length === 0);
+        const verificationStatus = resolveTraceVerification({ ...clean, mode, complexityScore, errors: errs, taskCompleted });
+        const evidenceVerified = verificationStatus === VERIFICATION_STATES.VERIFIED;
+        const verificationCleared = evidenceVerified || verificationStatus === VERIFICATION_STATES.NOT_REQUIRED;
+
+        // Never assume task success === quality 88; derive quality honestly when missing or unverified
+        let qualityScore;
+        const hasExplicitQuality = clean.qualityScore !== null && clean.qualityScore !== undefined && Number.isFinite(Number(clean.qualityScore));
+        if (hasExplicitQuality && (verificationStatus !== VERIFICATION_STATES.UNKNOWN || clean.qualityMeasured === true)) {
+            qualityScore = Number(clean.qualityScore);
+        } else if (!taskCompleted || verificationStatus === VERIFICATION_STATES.FAILED) {
+            qualityScore = clean.evidenceScore !== null && clean.evidenceScore !== undefined
+                ? Math.max(10, Math.min(48, Math.round(Number(clean.evidenceScore) * 100)))
+                : 35;
+        } else if (verificationStatus === VERIFICATION_STATES.UNKNOWN) {
+            qualityScore = clean.evidenceScore !== null && clean.evidenceScore !== undefined
+                ? Math.min(72, Math.round(Number(clean.evidenceScore) * 100))
+                : ((toolCallsList.length > 0 || evidenceCount > 0) ? 58 : 38);
+        } else if (verificationStatus === VERIFICATION_STATES.NOT_REQUIRED) {
+            qualityScore = hasExplicitQuality
+                ? Number(clean.qualityScore)
+                : (String(clean.output || clean.result || '').trim().length > 0 ? 78 : 50);
+        } else {
+            qualityScore = clean.evidenceScore !== null && clean.evidenceScore !== undefined
+                ? Math.max(70, Math.round(Number(clean.evidenceScore) * 100))
+                : 84;
+        }
 
         const record = {
             traceId: clean.traceId || `tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -142,17 +228,23 @@ class ExecutionTraceCollector {
             domain: String(clean.domain || 'general').toLowerCase(),
             mode,
             complexityScore,
+            taskCompleted,
+            verificationStatus,
+            evidenceVerified,
+            verified: evidenceVerified,
+            verificationCleared,
+            evidenceScore: clean.evidenceScore !== null && clean.evidenceScore !== undefined ? Number(clean.evidenceScore) : null,
             qualityScore,
-            verified,
+            qualityScoreProvided: hasExplicitQuality,
             errors: errs,
             errorCount: errs.length,
             infraFailure: Boolean(clean.infraFailure),
             latencyMs: Number(clean.latencyMs || 0),
             tokenUsage: clean.tokenUsage || { totalTokens: Number(clean.tokensUsed || 0) },
             tokenBreakdown: clean.tokenBreakdown || null,
-            toolCallsCount: Array.isArray(clean.toolCalls) ? clean.toolCalls.length : 0,
-            toolCalls: Array.isArray(clean.toolCalls) ? clean.toolCalls.slice(0, 20) : [],
-            evidenceCount: Array.isArray(clean.evidence) ? clean.evidence.length : 0,
+            toolCallsCount: toolCallsList.length,
+            toolCalls: toolCallsList,
+            evidenceCount,
             outputExcerpt: String(clean.output || clean.result || '').slice(0, 600),
             isBenchmark: Boolean(clean.isBenchmark),
             experienceCountSnapshot: Number(clean.experienceCountSnapshot || 0)
@@ -188,15 +280,20 @@ class ExecutionTraceCollector {
         const list = Array.isArray(traces) ? traces : [];
         const n = list.length;
         if (n === 0) {
-            return { count: 0, failureRate: 0, avgQuality: 100, avgLatencyMs: 0, avgTokens: 0, deficitCount: 0 };
+            return { count: 0, failureRate: 0, avgQuality: 0, avgLatencyMs: 0, avgTokens: 0, deficitCount: 0, unverifiedCount: 0 };
         }
-        const deficits = list.filter(t => !t.verified || t.errorCount > 0 || t.qualityScore < 82).length;
-        const avgQuality = list.reduce((s, t) => s + t.qualityScore, 0) / n;
+        const isCleared = (t) => t.verificationStatus
+            ? (t.verificationStatus === VERIFICATION_STATES.VERIFIED || t.verificationStatus === VERIFICATION_STATES.NOT_REQUIRED)
+            : Boolean(t.evidenceVerified ?? t.verified);
+        const unverifiedCount = list.filter(t => t.verificationStatus === VERIFICATION_STATES.UNKNOWN || (!t.verificationStatus && !t.verified)).length;
+        const deficits = list.filter(t => !isCleared(t) || t.errorCount > 0 || Number(t.qualityScore || 0) < 82).length;
+        const avgQuality = list.reduce((s, t) => s + Number(t.qualityScore || 0), 0) / n;
         const avgLatencyMs = list.reduce((s, t) => s + t.latencyMs, 0) / n;
         const avgTokens = list.reduce((s, t) => s + (t.tokenUsage?.totalTokens || 0), 0) / n;
         return {
             count: n,
             deficitCount: deficits,
+            unverifiedCount,
             failureRate: Math.round((deficits / n) * 10000) / 10000,
             avgQuality: Math.round(avgQuality * 100) / 100,
             avgLatencyMs: Math.round(avgLatencyMs),
@@ -258,34 +355,48 @@ class HarnessTriggerPolicy {
             return { trigger: false, reason: 'concurrency_limit_reached' };
         }
 
-        const qualityScore = Number(trace.qualityScore ?? 100);
-        const verified = trace.verification ? (trace.verification.verified !== false && trace.verification.passed !== false) : (trace.verified !== false);
         const errCount = Array.isArray(trace.errors) ? trace.errors.length : (trace.error ? 1 : 0);
         const latencyMs = Number(trace.latencyMs || 0);
         const mode = String(trace.mode || 'standard').toLowerCase();
         const complexity = Number(trace.complexityScore ?? (mode === 'fast' ? 1 : 2));
+        const verificationStatus = resolveTraceVerification({ ...trace, mode, complexityScore: complexity, errors: Array.isArray(trace.errors) ? trace.errors : (trace.error ? [trace.error] : []) });
+        const evidenceVerified = verificationStatus === VERIFICATION_STATES.VERIFIED;
+        const verificationCleared = evidenceVerified || verificationStatus === VERIFICATION_STATES.NOT_REQUIRED;
+        const explicitQ = trace.qualityScore !== null && trace.qualityScore !== undefined && Number.isFinite(Number(trace.qualityScore));
+        const qualityScore = explicitQ
+            ? Number(trace.qualityScore)
+            : (verificationStatus === VERIFICATION_STATES.VERIFIED ? 85 : (verificationStatus === VERIFICATION_STATES.NOT_REQUIRED ? 78 : 45));
 
-        // Rule: Never waste optimization cycles on simple trivial clean tasks
-        if (mode === 'fast' && errCount === 0 && verified && qualityScore >= this.policy.qualityThreshold) {
-            return { trigger: false, reason: 'trivial_fast_task_clean' };
+        // Rule: Never waste optimization cycles on simple trivial clean tasks whose verification is NOT_REQUIRED or VERIFIED
+        if (mode === 'fast' && errCount === 0 && verificationCleared && qualityScore >= this.policy.qualityThreshold) {
+            return { trigger: false, reason: 'trivial_fast_task_clean', verificationStatus };
         }
-        if (complexity < this.policy.minComplexityScore && errCount === 0 && verified && qualityScore >= this.policy.qualityThreshold) {
-            return { trigger: false, reason: 'below_complexity_and_quality_thresholds' };
+        if (complexity < this.policy.minComplexityScore && errCount === 0 && verificationCleared && qualityScore >= this.policy.qualityThreshold) {
+            return { trigger: false, reason: 'below_complexity_and_quality_thresholds', verificationStatus };
         }
 
-        // Severe or single-task threshold triggers (non-trivial complexity)
-        if (!verified) return { trigger: true, reason: 'verification_deficit', severity: 'high' };
-        if (errCount > 0 && !trace.infraFailure) return { trigger: true, reason: 'execution_errors_detected', severity: 'high' };
-        if (qualityScore < this.policy.qualityThreshold) return { trigger: true, reason: `low_quality_score_${qualityScore}`, severity: 'medium' };
-        if (latencyMs > this.policy.latencyThresholdMs) return { trigger: true, reason: `high_latency_${latencyMs}ms`, severity: 'medium' };
+        // Severe or single-task threshold triggers (never treats UNKNOWN as VERIFIED!)
+        if (verificationStatus === VERIFICATION_STATES.FAILED) {
+            return { trigger: true, reason: 'verification_deficit', severity: 'high', verificationStatus };
+        }
+        if (verificationStatus === VERIFICATION_STATES.UNKNOWN) {
+            return { trigger: true, reason: 'verification_status_unknown', severity: 'medium', verificationStatus };
+        }
+        if (errCount > 0 && !trace.infraFailure) return { trigger: true, reason: 'execution_errors_detected', severity: 'high', verificationStatus };
+        if (qualityScore < this.policy.qualityThreshold) return { trigger: true, reason: `low_quality_score_${qualityScore}`, severity: 'medium', verificationStatus };
+        if (latencyMs > this.policy.latencyThresholdMs) return { trigger: true, reason: `high_latency_${latencyMs}ms`, severity: 'medium', verificationStatus };
 
         // Window failure-rate check
         const recentWindow = Array.isArray(runtimeState.recentTraces) ? runtimeState.recentTraces.slice(-this.policy.windowSize) : [];
         if (recentWindow.length >= 3) {
-            const fails = recentWindow.filter(t => !t.verified || t.errorCount > 0 || t.qualityScore < this.policy.qualityThreshold).length;
+            const fails = recentWindow.filter(t => {
+                const st = resolveTraceVerification(t);
+                const cleared = st === VERIFICATION_STATES.VERIFIED || st === VERIFICATION_STATES.NOT_REQUIRED;
+                return !cleared || t.errorCount > 0 || Number(t.qualityScore || 0) < this.policy.qualityThreshold;
+            }).length;
             const rate = fails / recentWindow.length;
             if (rate >= this.policy.windowFailureRateThreshold) {
-                return { trigger: true, reason: `window_failure_rate_${Math.round(rate * 100)}pct`, severity: 'medium' };
+                return { trigger: true, reason: `window_failure_rate_${Math.round(rate * 100)}pct`, severity: 'medium', verificationStatus };
             }
         }
 
@@ -293,10 +404,10 @@ class HarnessTriggerPolicy {
         const expNow = Number(runtimeState.experienceCount || trace.experienceCountSnapshot || 0);
         const expLast = Number(runtimeState.lastOptimizedExperienceCount || 0);
         if (expNow > 0 && expNow - expLast >= this.policy.experienceMilestoneStep) {
-            return { trigger: true, reason: `experience_milestone_delta_${expNow - expLast}`, severity: 'low' };
+            return { trigger: true, reason: `experience_milestone_delta_${expNow - expLast}`, severity: 'low', verificationStatus };
         }
 
-        return { trigger: false, reason: 'clean_high_performing_trace' };
+        return { trigger: false, reason: 'clean_high_performing_trace', verificationStatus };
     }
 }
 
@@ -674,6 +785,8 @@ class BackgroundOptimizationScheduler {
 module.exports = {
     JOB_STATES,
     TERMINAL_JOB_STATES,
+    VERIFICATION_STATES,
+    resolveTraceVerification,
     ExecutionTraceCollector,
     HarnessTriggerPolicy,
     HarnessExecutionAdapter,

@@ -1,5 +1,5 @@
 /**
- * server.js — Cyber Agent Pro v5.9 (Modular Production Bootstrap)
+ * server.js — Cyber Agent Pro V10.1 (Modular Meta-Learning Production Bootstrap)
  * Loads environment, security middleware (CORS, RateLimit, Auth), shared context,
  * mounts all modular route groups, and starts the HTTP server.
  */
@@ -97,7 +97,7 @@ registerAgentRoutes(app, ctx);
 const PORT = ctx.PORT;
 const serverInstance = app.listen(PORT, '127.0.0.1', () => {
     console.log('===============================================================');
-    console.log('🔥 CYBER AGENT PRO V10 // AUTONOMOUS META-LEARNING + HARNESS² ENGINE');
+    console.log('🔥 CYBER AGENT PRO V10.1 // AUTONOMOUS META-LEARNING + HARNESS² ENGINE');
     console.log(`🌐 Máy chủ: http://localhost:${PORT}`);
     console.log(`🧠 Kho trí nhớ: ${ctx.EXPERIENCES_FILE}`);
     console.log(`🔐 Bảo mật: Auth=${!!process.env.AGENT_SECRET_KEY ? 'ON' : 'OFF (localhost-only)'}, RateLimit=ON, CORS=restricted`);

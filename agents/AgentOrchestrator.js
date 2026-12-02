@@ -33,7 +33,7 @@ const { SMART_MODEL, SMART_FALLBACKS, pickAvailableKeyForModel } = require('../s
 const { runFinalSynthesis } = require('../core/orchestrator/FinalSynthesis');
 const { executeAdaptive } = require('../core/orchestrator/AdaptiveLoop');
 const { compactConversationWithScratchpad } = require('../core/orchestrator/ContextCompactor');
-const { HarnessRegistry, HarnessOptimizer } = require('../core/harness');
+const { HarnessRegistry, HarnessOptimizer, TokenBudgetManager, VERIFICATION_STATES } = require('../core/harness');
 
 let DynamicEnvironmentDiscoveryModule;
 try {
@@ -763,6 +763,24 @@ ${CORE_TIER5_AXIOMS}
                 if (!result.provider && taskStore.provider) result.provider = taskStore.provider;
             }
 
+            // Determine independent verification status strictly separate from task completion (P1)
+            const verObj = result?.verification || result?.audit || null;
+            const complexityInfo = this.adaptivePlanner?.analyzeTaskComplexity
+                ? this.adaptivePlanner.analyzeTaskComplexity(userRequest, context)
+                : null;
+            let traceVerificationStatus = VERIFICATION_STATES.UNKNOWN;
+            if (verObj && typeof verObj === 'object') {
+                if (verObj.passed === false || verObj.verified === false || verObj.status === 'FAILED') {
+                    traceVerificationStatus = VERIFICATION_STATES.FAILED;
+                } else if (verObj.passed === true || verObj.verified === true || verObj.status === 'VERIFIED') {
+                    traceVerificationStatus = result?.error ? VERIFICATION_STATES.FAILED : VERIFICATION_STATES.VERIFIED;
+                }
+            } else if (result?.error || result?.success === false) {
+                traceVerificationStatus = VERIFICATION_STATES.FAILED;
+            } else if (String(result?.mode || '').toLowerCase() === 'fast' && !complexityInfo?.requiresEvidence && result?.success) {
+                traceVerificationStatus = VERIFICATION_STATES.NOT_REQUIRED;
+            }
+
             // Record TokenBudgetManager metric (benchmark vs normal execution cleanly separated!)
             try {
                 if (this.harnessOptimizer?.tokenBudgetManager && result?.stats?.taskUsage?.totalTokens > 0) {
@@ -777,7 +795,7 @@ ${CORE_TIER5_AXIOMS}
                         totalTokens: result.stats.taskUsage.totalTokens,
                         latencyMs: dtMs,
                         success: Boolean(result?.success),
-                        verified: Boolean(result?.verification?.verified ?? result?.audit?.verified ?? result?.success),
+                        verified: traceVerificationStatus === VERIFICATION_STATES.VERIFIED,
                         source: result?.mode || 'orchestrator'
                     });
                 }
@@ -791,17 +809,18 @@ ${CORE_TIER5_AXIOMS}
                 && (this.enableAutoHarnessOptimize || context?.autoOptimize === true || process.env.HARNESS2_AUTO_OPTIMIZE === 'true');
             if (allowAutoIngest && this.harnessOptimizer?.ingestCompletedTaskTrace && result?.status !== 'WAITING_APPROVAL' && result?.status !== 'WAITING_CREDENTIALS') {
                 try {
-                    const complexity = this.adaptivePlanner?.analyzeTaskComplexity
-                        ? this.adaptivePlanner.analyzeTaskComplexity(userRequest, context)
-                        : null;
+                    const complexity = complexityInfo;
                     const compScore = complexity ? (complexity.toolBudget >= 5 ? 3 : (complexity.isAtomic ? 1 : 2)) : 2;
                     this.harnessOptimizer.ingestCompletedTaskTrace({
                         taskId,
                         domain: context?.domain || complexity?.category || 'general',
                         mode: result?.mode || 'adaptive',
                         complexityScore: context?.complexityScore ?? compScore,
-                        qualityScore: result?.qualityScore ?? (result?.success ? 88 : 40),
-                        verification: result?.verification || result?.audit || null,
+                        taskCompleted: Boolean(result?.success && !result?.error),
+                        verificationStatus: traceVerificationStatus,
+                        qualityScore: Number.isFinite(result?.qualityScore) ? result.qualityScore : null,
+                        evidenceScore: verObj?.score ?? result?.evidenceScore ?? null,
+                        verification: verObj,
                         errors: result?.error ? [result.error] : [],
                         infraFailure: Boolean(result?.infraFailure),
                         latencyMs: dtMs,
@@ -3214,7 +3233,6 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                             delete cleanTr.result.screenshotBase64;
                         }
                         if (trimOversized) {
-                            const { TokenBudgetManager } = require('../core/harness/TokenBudgetManager');
                             if (typeof cleanTr.output === 'string' && cleanTr.output.length > 6000) {
                                 cleanTr.output = TokenBudgetManager.compressToolResult(cleanTr.output, 5200).text;
                             } else if (typeof cleanTr.content === 'string' && cleanTr.content.length > 8000) {

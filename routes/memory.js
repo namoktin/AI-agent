@@ -5,7 +5,7 @@
 const fs = require('fs');
 const fsPromises = require('fs').promises;
 const path = require('path');
-const { withProcessFileLock } = require('../core/harness/HarnessLifecycle');
+const { withProcessFileLock } = require('../core/harness');
 
 function registerMemoryRoutes(app, ctx) {
     const {

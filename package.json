@@ -1,16 +1,20 @@
 {
-  "name": "cyber-ai-agent",
-  "version": "5.8.0",
-  "description": "Hệ thống AI Đa Tác Nhân tự học với phản biện khoa học và trí nhớ dài hạn",
+  "name": "cyber-agent-pro",
+  "version": "10.1.0",
+  "description": "Cyber Agent Pro V10.1 — Autonomous Multi-Agent & Harness² Recursive Self-Optimization Engine",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
     "check": "node --check server.js",
     "test": "node tests/run_all_tests.js",
+    "test:v10": "node tests/test_v10_meta_learning_suite.js",
+    "test:v10.1": "node tests/test_v10_1_integration_validation.js",
     "test:integration": "node tests/comprehensive_test_suite.js",
     "benchmark": "node tests/scientific_benchmark_harness.js",
-    "benchmark:20": "node tests/run_20_hell_tasks_benchmark.js"
+    "benchmark:20": "node tests/run_20_hell_tasks_benchmark.js",
+    "benchmark:v10": "node scripts/run_v10_system_benchmark.js",
+    "eval:gaia": "python benchmarks/gaia/runner/gaia_v10_split_and_eval.py --action eval_all"
   },
   "keywords": [
     "ai-agent",

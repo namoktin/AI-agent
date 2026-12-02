@@ -1,70 +1,75 @@
-# 🚀 CYBER AGENT PRO v5.8 // UPDATE 22 HARDENED CRASH RECOVERY & TRUE STATEGRAPH DAG
+# 🚀 CYBER AGENT PRO V10.1 — AUTONOMOUS META-LEARNING & HARNESS² ENGINE
 
-> **Nền tảng AI Đa Tác Nhân Tự Hành (Hierarchical & Graph-based Multi-Agent Framework) thế hệ mới: Tự lập kế hoạch thích ứng, điều phối đồ thị trạng thái (StateGraph), tương tác Web App động, kiểm chứng kết quả thực nghiệm và tự chữa lành lỗi (Self-Healing).**
+> **Autonomous Multi-Agent & Recursive Self-Optimization Platform (`Cyber Agent Pro V10.1`) combining Adaptive ReAct/CodeAct execution, hierarchical StateGraph orchestration, multi-axis adversarial evidence verification, and a closed-loop Harness² Meta-Learning Optimization Engine.**
 
 [![Node.js](https://img.shields.io/badge/Node.js-v18+-green.svg)](https://nodejs.org/)
 [![Express](https://img.shields.io/badge/Express-v5.x-blue.svg)](https://expressjs.com/)
-[![Puppeteer](https://img.shields.io/badge/Puppeteer-Stealth-orange.svg)](https://pptr.dev/)
 [![Gemini](https://img.shields.io/badge/AI-Google%20Gemini%203.x-8E75C2.svg)](https://ai.google.dev/)
-[![Architecture](https://img.shields.io/badge/Architecture-StateGraph%20%2B%20Orchestrator-00ffff.svg)](#-2-kiến-trúc-hệ-thống-v20)
-[![Tests](https://img.shields.io/badge/Tests-74%2F74%20Passing%20(100%25)-success.svg)](#-5-kiểm-thử-toàn-diện-automated-testing)
+[![Architecture](https://img.shields.io/badge/Architecture-Adaptive%20%2B%20StateGraph%20%2B%20Harness%C2%B2-00ffff.svg)](#-2-kiến-trúc-hệ-thống-v101)
+[![Suites](https://img.shields.io/badge/Test%20Suites-36%20Suites-success.svg)](#-6-kiểm-thử-tự-động--benchmark)
 [![License: ISC](https://img.shields.io/badge/License-ISC-yellow.svg)](https://opensource.org/licenses/ISC)
 
 ---
 
 ## 📖 1. Giới thiệu tổng quan
 
-**Cyber Agent Pro v2.0** là bước nhảy vọt từ hệ thống AI đàm thoại truyền thống sang nền tảng **AI Tự hành Kiến trúc Phân tầng & Đồ thị Trạng thái (Adaptive Graph-based Autonomous Agent)**. 
+**Cyber Agent Pro V10.1** nâng cấp toàn diện hệ thống từ nền tảng đa tác nhân thực thi nhiệm vụ lên kiến trúc **Autonomous Meta-Learning Agent** đạt 3 cấp độ năng lực:
 
-Hệ thống giải quyết triệt để vấn đề ảo giác (hallucination), mã giả lập (mocking) và kẹt tiến trình nhờ cơ chế **Hợp đồng Mục tiêu Tổng quát (Universal Goal Contract)**, **Thẩm định Độc lập 5 Tầng (Evidence-Based Independent Verifier)**, và **Bộ Tương tác Web App Động (Web App Interaction Engine)**.
-
-### 🌟 Tính năng đột phá phiên bản v2.0:
-- 🧭 **Điều phối Thích ứng & Đồ thị Trạng thái (Adaptive StateGraph):** Tự động phân loại bài toán thành các chế độ tối ưu: `fast` (trả lời nhanh), `standard` (tiêu chuẩn), `autonomous` (tự hành qua StateGraph có checkpoint), `deep_research` (nghiên cứu sâu).
-- ⚖️ **Hợp đồng Mục tiêu & Thẩm định Thực nghiệm (Universal Goal Contract & Evidence-Based Verifier):** Không tin vào câu trả lời lý thuyết của LLM; hệ thống tự động bóc tách số lượng đầu ra yêu cầu, quét tệp tin thực tế trên đĩa, kiểm tra cú pháp và chỉ nghiệm thu khi có bằng chứng thực nghiệm.
-- 🩺 **Tự Chữa Lành & Khám phá Môi trường (Self-Healing & Environment Discovery):** Tự động phát hiện công cụ hệ thống có sẵn (`ffmpeg`, `python`, `node`, `git`...), chủ động chọn phương án thay thế khả thi khi môi trường thiếu công cụ.
-- 🌐 **Web App Interaction Engine:** Tương tác trực tiếp với các ứng dụng Web phức tạp (SPA, Canvas, Timeline Video Editor như CapCut Web, ElevenLabs): Click theo tọa độ x/y, Drag-and-Drop, Hover, tự động dọn Modal/Backdrop.
-- 🚦 **Bộ Định Tuyến Mô Hình & Quản Lý Quota (Smart ModelRouter):** Hỗ trợ toàn bộ dòng mô hình Google Gemini mới nhất (`gemini-3.5-flash`, `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-3.1-flash-lite`), tự động chuyển pool (fallback), chống nghẽn quota HTTP 429 và quản lý slot lease linh hoạt.
-- ⚡ **Thực thi Bất đồng bộ Không Chặn (Async Non-blocking Pipeline):** Tách biệt tiến trình thực thi mã nguồn (`SmartIntentGuarantees`) sang async worker, giữ cho Node.js Event Loop luôn mượt mà.
-- 🔌 **Chuẩn giao thức MCP (Model Context Protocol):** Kết nối linh hoạt với các máy chủ công cụ ngoài chuẩn MCP.
+1. **Autonomous Execution**: Lập kế hoạch thích ứng (`AdaptivePlanner`), vòng lặp ReAct/CodeAct + Verification (`AdaptiveLoop` + `StateGraph`), điều phối công cụ đa luồng (`ToolExecutor`), và định tuyến mô hình chống nghẽn quota (`ModelRouter`).
+2. **Experience Learning**: Tích lũy và tiến hóa tri thức thực thi (`memory/experiences.json`, `agents/SkillLibrary.js`) tách biệt hoàn toàn khỏi bộ nhớ tự tối ưu Harness² (`memory/harness/`).
+3. **Recursive Self-Optimization (Harness²)**: Tự động ghi nhận execution trace với trạng thái xác minh tường minh (`VERIFIED | FAILED | UNKNOWN | NOT_REQUIRED`), phân tích thiếu hụt, đề xuất cấu hình cải tiến qua LLM (`HarnessProposer`), thử nghiệm công bằng cô lập cùng mô hình ghim (`HarnessProbeRunner`), ghép tối ưu Pareto (`HarnessComposer`), đánh giá bằng chứng 7 trục (`EvidenceQualityAssessor` + `HarnessEvaluator`), chọn lọc và rollback phiên bản an toàn (`HarnessAdoptionManager` + `HarnessRegistry`), và ghi nhận bài học dài hạn (`HarnessReflection`).
 
 ---
 
-## 🏛️ 2. Kiến trúc Hệ thống v2.0
+## 🏛️ 2. Kiến trúc Hệ thống V10.1
 
 ```mermaid
 flowchart TD
-    User([👤 Người dùng / Dashboard / API]) -->|Yêu cầu tác vụ| Orchestrator[🎯 AgentOrchestrator]
-    
-    subgraph Planning & Routing [🧭 Lập Kế Hoạch & Định Tuyến]
-        Orchestrator --> Planner[📋 AdaptivePlanner]
-        Planner -->|Phân tích Intent & Budget| ModeSelector{Chế độ thực thi}
-        ModeSelector -->|Fast Mode| FastExec[⚡ Fast Execution]
-        ModeSelector -->|Autonomous / Complex| StateGraph[🔄 StateGraph Engine]
-        ModeSelector -->|Deep Research| ResearchAgent[🔍 Deep Research Agent]
+    User([👤 User / REST API / Benchmark]) --> Routes[🌐 Express Routes: /api/v2/* & /api/harness/*]
+    Routes --> Orch[🎯 AgentOrchestrator]
+
+    subgraph Execution [⚡ Autonomous Execution Layer]
+        Orch -->|Load Active Overlay| Registry[(📦 HarnessRegistry)]
+        Orch --> Planner[📋 AdaptivePlanner]
+        Planner --> Loop[🔄 AdaptiveLoop & StateGraph]
+        Loop --> Router[🚦 ModelRouter & Quota Guard]
+        Loop --> Tools[🛠️ ToolExecutor: RUN_CODE, READ_URL, WEB_SEARCH, WRITE_FILE, Browser, MCP]
+        Tools --> Synth[📝 FinalSynthesis]
     end
 
-    subgraph Core Execution Engine [⚡ Thực Thi & Điều Phối]
-        StateGraph --> ToolExec[🛠️ ToolExecutor]
-        FastExec --> ToolExec
-        ToolExec --> BrowserEngine[🌐 Web App Interaction Engine]
-        ToolExec --> CodeSandbox[💻 Non-blocking Code Runner]
-        ToolExec --> MCP[🔌 MCP Client Manager]
-        
-        ToolExec --> Router[🚦 ModelRouter]
-        Router --> GeminiPool[🤖 Gemini 3.x Flash Pool & Circuit Breaker]
-    end
-
-    subgraph Verification & Healing [🛡️ Nghiệm Thu & Tự Chữa Lành]
-        ToolExec --> Contract[📜 Universal Goal Contract]
+    subgraph Verification [🛡️ Truth & Evidence Layer]
+        Synth --> Contract[📜 UniversalGoalContract & OutputValidator]
         Contract --> Verifier[🔬 IndependentVerifier]
-        Verifier -->|Thiếu file / Thất bại| Healer[🩺 Self-Healing Engine]
-        Healer -->|Đổi giải pháp / Chạy lại| StateGraph
-        Verifier -->|Đạt 100% Bằng chứng thực tế| Memory[(🧠 Long-Term Memory)]
+        Verifier --> Evidence[📐 7-Axis EvidenceQualityAssessor]
     end
 
-    Memory --> FinalOutput[✅ Kết Quả Hoàn Thiện Nghiệm Thu]
-    FinalOutput --> User
+    subgraph Harness2 [🧬 Harness² Recursive Meta-Learning Engine]
+        Orch -->|Record Execution Trace| Collector[📊 ExecutionTraceCollector]
+        Collector --> Policy[🎛️ HarnessTriggerPolicy]
+        Policy -->|Trigger Background Job| Scheduler[⏳ BackgroundOptimizationScheduler]
+        Scheduler --> Proposer[💡 HarnessProposer: Dynamic LLM + INV/DOM]
+        Proposer --> Probe[⚖️ HarnessProbeRunner: StrictPin + Interleaved Order]
+        Probe --> Compose[🧬 HarnessComposer: Pareto Synthesis]
+        Compose --> Eval[📈 HarnessEvaluator: Weighted Score + Security Gate]
+        Eval --> Adopt[✅ HarnessAdoptionManager & Rollback]
+        Adopt -->|Update Active Snapshot| Registry
+        Adopt --> Reflect[🪞 HarnessReflection]
+        Orch --> Budget[💰 TokenBudgetManager]
+    end
+
+    Adopt -->|Next Request Auto-Injected| Orch
 ```
+
+### 8 Thành phần tối ưu được kiểm soát trong `HarnessRegistry`
+Hệ thống cho phép thử nghiệm có kiểm soát (phiên bản hóa, checksum SHA-256, lịch sử diff và rollback tức thì) trên:
+1. `systemPrompts`
+2. `guardrails` *(chặn tuyệt đối thao tác tắt auth, path guard, SSRF, HITL hoặc lộ secrets)*
+3. `memoryPolicies`
+4. `toolGuidance`
+5. `subagentConfigs`
+6. `skills`
+7. `scripts`
+8. `pluginMcpConfigs`
 
 ---
 
@@ -72,148 +77,154 @@ flowchart TD
 
 ```text
 AI agent/
-├── agents/                          # 🤖 HỆ THỐNG AGENT & ĐIỀU PHỐI CỐT LÕI (v2.0)
-│   ├── AgentOrchestrator.js         # Nhạc trưởng điều phối trung tâm
-│   ├── StateGraph.js                # Đồ thị trạng thái, checkpoint & resumption
-│   ├── AdaptivePlanner.js           # Phân tích mục tiêu & phân bổ ngân sách tool
-│   ├── ModelRouter.js               # Định tuyến LLM, Lease Manager, Quota Guard chống 429
-│   ├── ToolExecutor.js              # Thực thi công cụ (Fast/Parallel, Write, Heavy)
-│   ├── UniversalGoalContract.js     # Hợp đồng mục tiêu, Anti-Mocking, kiểm toán đĩa
-│   ├── IndependentVerifier.js       # Thẩm định độc lập 5 tầng, Perceptual Verification
-│   ├── SelfHealingEngine.js         # Cơ chế tự phân tích lỗi & chữa lành tác vụ
-│   ├── DynamicEnvironmentDiscovery.js # Tự quét công cụ hệ thống (ffmpeg, python, v.v.)
-│   ├── BackgroundTaskManager.js     # Quản lý tác vụ ngầm, hủy tác vụ & stream log
-│   ├── ContextCacheManager.js       # Bộ nhớ ngữ cảnh ngắn hạn & tối ưu token
-│   ├── GeminiGrounding.js           # Tích hợp tìm kiếm thông tin Google Search Grounding
-│   ├── MCPClientManager.js          # Quản lý kết nối các công cụ Model Context Protocol
-│   └── orchestrator-integration.js  # Tích hợp các REST API endpoint vào máy chủ
+├── core/
+│   ├── harness/                         # 🧬 HARNESS² META-LEARNING ENGINE (V10.1)
+│   │   ├── index.js                     # Barrel export công khai (0 circular dependencies)
+│   │   ├── HarnessOptimizer.js          # Đóng vòng Propose -> Probe -> Compose -> Eval -> Adopt -> Reflect
+│   │   ├── HarnessProposer.js           # Dynamic LLM Proposer (scrubber bí mật/đáp án) + INV/DOM
+│   │   ├── HarnessProbeRunner.js        # Thực nghiệm cô lập, xen kẽ thứ tự, ghim model công bằng
+│   │   ├── HarnessComposer.js           # Ghép cấu hình Pareto tránh phình token
+│   │   ├── HarnessEvaluator.js          # Chấm điểm 6 chiều & cổng loại trừ bảo mật
+│   │   ├── EvidenceQualityAssessor.js   # Kiểm chứng 7 trục: claim extraction, entailment, citation, mâu thuẫn, thời gian
+│   │   ├── HarnessAdoptionManager.js    # Nghiệm thu đa mục tiêu Pareto & ngưỡng chống suy giảm
+│   │   ├── HarnessRegistry.js           # Quản lý phiên bản, checksum & rollback an toàn
+│   │   ├── HarnessReflection.js         # Lưu bài học tiến hóa & cách ly phiên bản lỗi
+│   │   ├── HarnessLifecycle.js          # TraceCollector, TriggerPolicy, StateManager, Scheduler, Process Lock
+│   │   ├── ExperimentResourceController.js # Giám sát sức khỏe Quota, Retry & Invalidation Fairness
+│   │   └── TokenBudgetManager.js        # Tách bạch chi phí Execution / Verification / Optimization / Benchmark
+│   └── orchestrator/                    # ⚡ CORE ADAPTIVE EXECUTION MODULES
+│       ├── AdaptiveLoop.js              # Vòng lặp ReAct/CodeAct + Best-of-2/3 Consensus + Judge
+│       ├── FinalSynthesis.js            # Tổng hợp câu trả lời bám sát bằng chứng
+│       ├── ContextCompactor.js          # Nén ngữ cảnh giữ dữ kiện chính
+│       └── MediaIngestion.js            # Tiền xử lý tệp đính kèm đa phương thức
 │
-├── utils/                           # 🛠️ CÔNG CỤ & TIỆN ÍCH HỆ THỐNG
-│   ├── browserActions.js            # Web App Engine (Canvas click, Drag-Drop, Modals)
-│   ├── mutex.js                     # Khóa đồng bộ truy xuất bộ nhớ chống race condition
-│   ├── pathSafety.js                # Bộ lọc an toàn đường dẫn (Anti-Path Traversal)
-│   └── rateLimiter.js               # Giới hạn tần suất request bảo vệ API
+├── agents/                              # 🤖 MULTI-AGENT CORE & VERIFICATION
+│   ├── AgentOrchestrator.js             # Điều phối chính, tích hợp Harness² overlay & trace hook
+│   ├── IndependentVerifier.js           # Kiểm chứng vật lý & gọi EvidenceQualityAssessor
+│   ├── ModelRouter.js                   # Định tuyến Gemini pool, cooldown 429, fallback an toàn
+│   ├── ToolExecutor.js                  # Thực thi công cụ & MCP
+│   ├── AdaptivePlanner.js               # Phân tích độ phức tạp & ngân sách bước
+│   ├── StateGraph.js                    # Đồ thị trạng thái có checkpoint
+│   ├── SkillLibrary.js                  # Kho kỹ năng thủ tục thực thi
+│   ├── CheckpointManager.js             # Lưu/phục hồi trạng thái tác vụ
+│   ├── GeminiGrounding.js               # Tìm kiếm kiểm chứng Google Grounding
+│   └── ...
 │
-├── memory/                          # 🧠 BỘ NÃO TRÍ NHỚ DÀI HẠN
-│   ├── experiences.json             # Cơ sở dữ liệu kinh nghiệm tự học (JSON)
-│   ├── EXPERIENCES.md               # Nhật ký bài học kinh nghiệm chi tiết
-│   └── claim_ledger.json            # Sổ cái kiểm chứng dữ kiện thực tế
+├── routes/                              # 🌐 MODULAR EXPRESS API ROUTES
+│   ├── agent.js                         # /api/v2/* & /api/harness/* endpoints
+│   ├── memory.js                        # CRUD & tìm kiếm kinh nghiệm thực thi (cross-process lock)
+│   ├── files.js / web.js / media.js / tasks.js / ai_studio.js
 │
-├── middleware/                      # 🛡️ CÁC TẦNG LỌC BẢO MẬT
-│   └── auth.js                      # Xác thực Bearer Token + Localhost Guard
+├── services/                            # 🔧 RUNTIME CONTEXT & SEARCH ADAPTERS
+│   ├── server_context.js                # Khởi tạo singleton orchestrator, path safety & lifecycle hooks
+│   ├── search_adapter.js / web_reader.js / llm_client.js / session_memory.js
 │
-├── public/                          # 🌐 GIAO DIỆN ĐIỀU KHIỂN WEB (DASHBOARD)
-│   └── index.html                   # Giao diện dashboard hiện đại, tương tác trực quan
+├── utils/                               # 🛠️ BẢO MẬT & BỘ XỬ LÝ TỆP CHUYÊN DỤNG
+│   ├── UniversalGoalContract.js / UniversalOutputValidator.js / pathSafety.js / mutex.js / rateLimiter.js
 │
-├── tests/                           # 🧪 TOÀN BỘ 8 BỘ TEST TỰ ĐỘNG (46/46 PASS)
-│   ├── run_all_tests.js             # Bộ điều phối chạy tất cả test suite
-│   ├── test_suite_architecture_v5_4.js # Test định mức token, consensus & safe command
-│   ├── test_critical_architecture_bugs_v5_3.js # Test DI HTTP, deserialization, slot lease
-│   ├── test_platform_hardened_stress.js # Test đa luồng, stress test & race condition
-│   ├── test_verifier_anti_phantom_v5_2.js # Test chống ảo giác & thẩm định độc lập
-│   ├── test_goal_completed_guard_v5_1.js # Test kiểm soát hạn mức & hoàn thành mục tiêu
-│   ├── test_safe_command_syntax.js  # Test cú pháp an toàn và kiểm thử mã nguồn
-│   ├── test_universal_goal_contract_v6_0.js # Test Universal Goal Contract & Self-Healing
-│   └── test_webapp_interaction_v6_1.js # Test tương tác Web App (CapCut, Canvas, Drag)
+├── scripts/                             # 🚀 LIVE BENCHMARK RUNNERS
+│   ├── run_v10_system_benchmark.js      # Benchmark 8 nhóm Unseen Holdout (Baseline v1.0.0 vs Adopted)
+│   └── run_harness2_live_benchmark.js
 │
-├── server.js                        # Máy chủ trung tâm Express 5.x (Bảo mật & Tự dọn lock Chrome)
-├── start.bat                        # File khởi động nhanh một chạm cho Windows
-├── package.json                     # Cấu hình dependency & kịch bản lệnh
-└── .env.example                     # Mẫu cấu hình biến môi trường
+├── benchmarks/gaia/                     # 🎯 GAIA DEV / VALIDATION / HOLDOUT BENCHMARK FRAMEWORK
+│   ├── runner/scoring.py                # Official GAIA scorer (bất biến)
+│   ├── runner/gaia_v10_split_and_eval.py # Chia split sạch & phân loại lỗi tự động
+│   └── results/                         # Báo cáo JSON kết quả thực nghiệm
+│
+├── memory/
+│   ├── experiences.json                 # Kho kinh nghiệm thực thi
+│   └── harness/                         # Bộ nhớ Harness² (registry, jobs, traces, reflections, token ledger)
+│
+├── tests/                               # 🧪 36 BỘ KIỂM THỬ TỰ ĐỘNG
+│   ├── run_all_tests.js                 # Trình chạy toàn bộ 36 suites
+│   ├── test_v90_harness2_optimization.js
+│   ├── test_v10_meta_learning_suite.js
+│   └── test_v10_1_integration_validation.js
+│
+├── server.js                            # Express Bootstrap + Startup Job Recovery + Graceful Shutdown
+├── package.json                         # Version 10.1.0 & scripts
+└── .env.example                         # Mẫu cấu hình biến môi trường
 ```
 
 ---
 
 ## ⚡ 4. Hướng dẫn Cài đặt & Khởi chạy
 
-### Điều kiện tiên quyết:
-- **Node.js**: Phiên bản 18.0 trở lên ([Tải tại đây](https://nodejs.org/)).
-- **Trình duyệt Google Chrome** (Hỗ trợ Web App Engine & Puppeteer).
-- **Khóa API Google Gemini** ([Lấy khóa miễn phí tại Google AI Studio](https://aistudio.google.com/)).
+### Yêu cầu hệ thống
+- **Node.js** `>= 18.0` (đã kiểm thử trên Node `v22.x`)
+- **Python** `>= 3.10` (cho `RUN_CODE`, extractor và bộ chấm GAIA `scoring.py`)
+- **Google Gemini API Key**
 
-### Bước 1: Clone kho mã nguồn
-```bash
-git clone https://github.com/namoktin/AI-agent.git
-cd "AI-agent"
-```
-
-### Bước 2: Cài đặt thư viện phụ thuộc
+### Cài đặt & Cấu hình
 ```bash
 npm install
-```
-
-### Bước 3: Cấu hình biến môi trường
-Sao chép `.env.example` thành `.env`:
-```bash
 copy .env.example .env
 ```
-Mở tệp `.env` và thiết lập khóa của bạn:
-```ini
-# Cổng máy chủ
-PORT=3000
 
-# Khóa API Google Gemini (Bắt buộc)
-GEMINI_API_KEY=AIzaSy...your_gemini_key
+Các biến môi trường quan trọng trong `.env`:
+- `PORT`: Cổng HTTP server (mặc định `3000`).
+- `GEMINI_API_KEY` *(bắt buộc)* & `GEMINI_API_KEYS` *(tùy chọn, phân tách bằng dấu phẩy cho rotation pool)*.
+- `GEMINI_MODEL` / `GEMINI_MODEL_FAST`: Model mặc định và model nhanh (`gemini-3.5-flash`, `gemini-3.5-flash-lite`).
+- `HARNESS2_AUTO_OPTIMIZE`: Đặt `true` để tự động kích hoạt tối ưu Harness² nền sau trace đạt điều kiện.
+- `TTS_PROVIDER`: Luôn đặt `google` khi chạy test/benchmark để không tiêu tốn credit ElevenLabs.
+- `AGENT_SECRET_KEY`: Bật xác thực API (nếu để trống, máy chủ chỉ nhận kết nối localhost).
 
-# Mã bí mật xác thực API (Tùy chọn cho môi trường nội bộ)
-AGENT_SECRET_KEY=your_secure_password_here
-
-# Thư mục xuất file kết quả
-OUTPUT_DIR=C:\Users\YourUser\Desktop\gemini
+### Khởi động
+```bash
+npm start
+# Kiểm tra cú pháp:
+npm run check
 ```
-
-### Bước 4: Khởi động hệ thống
-- **Trên Windows:** Nhấp đúp vào [start.bat](file:///C:/Users/Nam/Desktop/AI%20agent/start.bat) để tự động khởi động server và mở Dashboard trên trình duyệt.
-- **Hoặc qua Terminal:**
-  ```bash
-  npm start
-  ```
-  Dashboard sẽ khả dụng tại: `http://127.0.0.1:3000`
 
 ---
 
-## 🧪 5. Kiểm thử Toàn diện (Automated Testing)
+## 🌐 5. API Endpoints Chính (`/api/v2/*` & `/api/harness/*`)
 
-Hệ thống đi kèm **8 bộ test suites tự động** kiểm thử toàn bộ các khía cạnh kiến trúc:
+| Endpoint | Phương thức | Chức năng |
+|---|---|---|
+| `/api/v2/execute` | `POST` | Thực thi tác vụ qua `AgentOrchestrator` (hỗ trợ adaptive loop, session, HITL) |
+| `/api/v2/stats` | `GET` | Trạng thái orchestrator, cache, tools và danh sách agent |
+| `/api/harness/status` | `GET` | Trạng thái tổng thể HarnessOptimizer, phiên bản active & lịch sử quyết định |
+| `/api/harness/registry` | `GET` | Danh sách phiên bản Harness² và snapshot đang kích hoạt |
+| `/api/harness/jobs` | `GET` | Danh sách các background optimization jobs & scheduler status |
+| `/api/harness/optimize` | `POST` | Kích hoạt chu trình Propose → Probe → Compose → Adopt (nền hoặc đồng bộ) |
+| `/api/harness/cost-report` | `GET` | Báo cáo tách bạch token/chi phí (`execution`, `verification`, `optimization`, `reflection`, `benchmark`) |
+| `/api/harness/health` | `GET` | Trạng thái quota pool & điều kiện chạy background optimization |
+| `/api/harness/lessons` | `GET` | Các bài học tiến hóa đã lưu trong `HarnessReflection` |
+| `/api/harness/rollback` | `POST` | Rollback khẩn cấp về phiên bản Harness² an toàn trước đó |
+
+---
+
+## 🧪 6. Kiểm thử Tự động & Benchmark
+
+> **Lưu ý tiết kiệm quota:** Luôn đặt `TTS_PROVIDER=google` trước khi chạy test hoặc benchmark.
 
 ```bash
-# Chạy toàn bộ 8 bộ test suite (46 bài kiểm thử):
-node tests/run_all_tests.js
+# Chạy toàn bộ 36 bộ test suites tự động:
+npm test
+
+# Chạy riêng bộ V10.1 Integration & Validation (P0-P4):
+npm run test:v10.1
+
+# Chạy live benchmark 8 nhóm Unseen Holdout (Baseline vs Adopted):
+npm run benchmark:v10
+
+# Tổng hợp kết quả GAIA theo Dev / Validation / Holdout bằng scoring.py chính thức:
+npm run eval:gaia
 ```
 
-### Kết quả kiểm định chất lượng:
-```text
-===============================================================
-📊 CONSOLIDATED TEST SUMMARY:
-===============================================================
-  ✅ PASS - 1. Architecture & Benchmark Fixes (v5.4)
-  ✅ PASS - 2. Critical Architecture Bugs Fixes (v5.3)
-  ✅ PASS - 3. Platform Hardened Concurrency & Stress
-  ✅ PASS - 4. Verifier, Skill & Anti-Phantom Fixes
-  ✅ PASS - 5. Goal Completed, Quota Guard & Recovery
-  ✅ PASS - 6. Safe Command & Syntax Verification
-  ✅ PASS - 7. Universal Goal Contract & Self-Healing
-  ✅ PASS - 8. Web App Interaction Engine & Adaptive Navigation
-===============================================================
-🎉 ALL 8 SUITES (46/46 TESTS) PASSED PERFECTLY!
-```
+### Tóm tắt Thực nghiệm Ghi nhận Trực tiếp (V10.1)
+1. **Unseen 8-Category System Holdout (`benchmarks/gaia/results/v10_system_benchmark_report.json`)** trên cùng mô hình ghim **`gemini-3.5-flash-lite`** (`ModelDrift=0`, `Status=VALID`):
+   - **Baseline (`v1.0.0`)**: Weighted Score `62.3101`, Pass Rate `50.0%` (`4/8`), Evidence Score `0.5045`, Avg Latency `20,854 ms`, Tokens `198,721` *(ghi chú minh bạch: `1/8` task baseline — `holdout_06` — chạm giới hạn 429; `InfraSpread=0.125`)*.
+   - **Adopted Candidate (`v1.0.2` — `cand_inv_rigor`)**: Weighted Score **`80.0857`** (`+17.7756`), Pass Rate **`87.5%`** (`+37.5%`), Evidence Score **`0.6799`**, Avg Latency `18,393 ms`, Tokens **`164,169`** (`0.8261x`, giảm 17.4% token).
+   - **Chi phí đo tách biệt (`TokenBudgetManager`)**: `$0.072737` cho 30 lượt benchmark probe và `$0.056471` cho pha tối ưu.
+2. **GAIA Stored Baselines Split (`gaia_v10_split_and_eval.py`)**:
+   - **Level 2 (`86` tasks)**: First-Attempt `63.95%` (`55/86`), Final Verified `90.7%` (`78/86`) — Holdout (`23` tasks): `82.61%`.
+   - **Level 3 (`26` tasks)**: First-Attempt `26.92%` (`7/26`), Final Verified `42.31%` (`11/26`) — Holdout (`7` tasks): `42.86%`. *(Tại thời điểm nghiệm thu V10.1, `gemini-3.5-flash` và `gemini-3-flash-preview` đang trả `HTTP 429` theo quota ngày nên không ép chạy lại toàn bộ GAIA Level 2/3 live).*
 
 ---
 
-## 🛡️ 6. An toàn & Khả năng Chống lỗi (Fault Tolerance)
-
-| Cơ chế | Chi tiết Kỹ thuật |
-|---|---|
-| **Global Process Protection** | Tích hợp bộ bắt lỗi toàn cục `uncaughtException` và `unhandledRejection`, đảm bảo máy chủ không bị crash khi tiến trình con gặp lỗi. |
-| **Profile Lock Auto-Clean** | Tự động quét và dọn sạch các file khóa treo của Chrome (`SingletonLock`, `SingletonCookie`, `SingletonSocket`) trước khi mở trình duyệt, chống kẹt Puppeteer. |
-| **Async Non-blocking Exec** | Khâu chạy script tự động dùng mô hình async non-blocking thay thế `execSync`, giữ Node.js event loop luôn phản hồi. |
-| **Dynamic Slot Lease** | Cấp phát slot điều phối với thời hạn linh hoạt khớp thời gian chạy thực tế (tối đa 600s), giải phóng chính xác khi hoàn tất. |
-| **Circuit Breaker** | Tự động phát hiện lỗi 429 và chuyển tiếp yêu cầu sang các mô hình thay thế trong Pool một cách mượt mà. |
-| **Path Traversal & Command Guard** | Ngăn chặn hoàn toàn việc can thiệp trái phép vào hệ thống tệp và chỉ cho phép thực thi danh sách lệnh an toàn. |
-
----
-
-## 📄 7. Giấy phép (License)
-
-Dự án được phân phối dưới giấy phép **ISC License**. 
-Toàn bộ mã nguồn đã được tối ưu hóa, chuẩn hóa kiến trúc và kiểm thử 100%. Mọi đóng góp, báo lỗi (Issues) hoặc Pull Requests đều được hoan nghênh!
+## 🛡️ 7. An toàn & Toàn vẹn Kiến trúc
+- **Bất biến bảo mật HarnessRegistry**: Tự động chặn mọi proposal tắt auth/path guard/SSRF/HITL, chèn `eval`/`child_process`, sửa `scoring.py` hay làm lộ secrets.
+- **Khóa đồng bộ & Phục hồi Crash**: `withProcessFileLock` chống race condition khi chạy đa tiến trình; `recoverInterruptedJobs()` tự động nối lại optimization job dở dang sau khi server khởi động lại.
+- **Giấy phép**: ISC License.

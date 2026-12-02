@@ -3,8 +3,20 @@
  * Barrel export for Cyber Agent Pro V10 Autonomous Meta-Learning & Harness² Optimization Engine.
  */
 
-const { HarnessRegistry, HARNESS_COMPONENT_NAMES, computeChecksum, defaultBaselineComponents } = require('./HarnessRegistry');
-const { HarnessEvaluator, WEIGHTED_SCORE_WEIGHTS, buildDefaultBenchmarkSuite } = require('./HarnessEvaluator');
+const {
+    HarnessRegistry,
+    HARNESS_COMPONENT_NAMES,
+    ALWAYS_ON_COMPONENTS,
+    FORBIDDEN_SECURITY_EDIT_PATTERNS,
+    computeChecksum,
+    defaultBaselineComponents
+} = require('./HarnessRegistry');
+const {
+    HarnessEvaluator,
+    WEIGHTED_SCORE_WEIGHTS,
+    SECURITY_RUNTIME_VIOLATION_PATTERNS,
+    buildDefaultBenchmarkSuite
+} = require('./HarnessEvaluator');
 const { HarnessReflection, sanitizeDomainSlug, assertNoAnswerOrGraderLeak } = require('./HarnessReflection');
 const {
     HarnessProposer,
@@ -23,10 +35,18 @@ const {
     ProviderHealthMonitor,
     RetryPolicy,
     ExperimentInvalidationPolicy,
-    ExperimentResourceController
+    ExperimentResourceController,
+    stableHash,
+    createSeededRng
 } = require('./ExperimentResourceController');
-const { EvidenceQualityAssessor, classifyTaskModality } = require('./EvidenceQualityAssessor');
-const { TokenBudgetManager, TOKEN_CATEGORIES } = require('./TokenBudgetManager');
+const {
+    EvidenceQualityAssessor,
+    classifyTaskModality,
+    extractClaims,
+    evaluateClaimEntailment,
+    detectInterSourceContradictions
+} = require('./EvidenceQualityAssessor');
+const { TokenBudgetManager, TOKEN_CATEGORIES, DEFAULT_MODEL_RATES_PER_1M } = require('./TokenBudgetManager');
 const {
     ExecutionTraceCollector,
     HarnessTriggerPolicy,
@@ -34,7 +54,12 @@ const {
     HarnessOptimizationStateManager,
     BackgroundOptimizationScheduler,
     withProcessFileLock,
-    JOB_STATES
+    atomicWriteJson,
+    readJsonSafe,
+    resolveTraceVerification,
+    JOB_STATES,
+    TERMINAL_JOB_STATES,
+    VERIFICATION_STATES
 } = require('./HarnessLifecycle');
 
 module.exports = {
@@ -59,10 +84,16 @@ module.exports = {
     HarnessOptimizationStateManager,
     BackgroundOptimizationScheduler,
     HARNESS_COMPONENT_NAMES,
+    ALWAYS_ON_COMPONENTS,
+    FORBIDDEN_SECURITY_EDIT_PATTERNS,
+    SECURITY_RUNTIME_VIOLATION_PATTERNS,
     WEIGHTED_SCORE_WEIGHTS,
     DEFAULT_ADOPTION_POLICY,
     TOKEN_CATEGORIES,
+    DEFAULT_MODEL_RATES_PER_1M,
     JOB_STATES,
+    TERMINAL_JOB_STATES,
+    VERIFICATION_STATES,
     computeChecksum,
     defaultBaselineComponents,
     buildDefaultBenchmarkSuite,
@@ -76,5 +107,13 @@ module.exports = {
     computeObjectiveVector,
     dominates,
     classifyTaskModality,
-    withProcessFileLock
+    extractClaims,
+    evaluateClaimEntailment,
+    detectInterSourceContradictions,
+    withProcessFileLock,
+    atomicWriteJson,
+    readJsonSafe,
+    resolveTraceVerification,
+    stableHash,
+    createSeededRng
 };
