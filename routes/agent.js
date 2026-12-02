@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { HarnessExecutionAdapter } = require('../core/harness');
 const {
     loadSession,
     recordTurn,
@@ -52,10 +53,12 @@ function registerAgentRoutes(app, ctx) {
             const isBenchmarkTask = /FINAL ANSWER:|không viết lan man|ngắn gọn|GAIA/i.test(task || '') || !!context?.benchmark;
 
             let experiences = [];
+            let totalExperienceCount = 0;
             if (!isBenchmarkTask) {
                 try {
                     if (fs.existsSync(EXPERIENCES_FILE)) {
                         const rawExp = JSON.parse(await fs.promises.readFile(EXPERIENCES_FILE, 'utf8'));
+                        totalExperienceCount = Array.isArray(rawExp) ? rawExp.length : 0;
                         experiences = rawExp.slice(-5).map(e => ({
                             task: (e.task || '').slice(0, 120),
                             takeaway: (e.takeaway || '').slice(0, 200),
@@ -86,6 +89,7 @@ function registerAgentRoutes(app, ctx) {
                 sessionId: effectiveSessionId,
                 executionMode: context.executionMode || 'adaptive',
                 experiences: isBenchmarkTask ? [] : experiences.slice(-20),
+                experienceCountSnapshot: totalExperienceCount,
                 groundingResult,
                 ...context,
                 signal: reqController.signal,
@@ -156,41 +160,28 @@ function registerAgentRoutes(app, ctx) {
                 } catch (e) {}
             }
 
-            // Optional non-blocking Harness² self-optimization trigger on qualified traces (never delays user response)
-            if (globalHarnessOptimizer && !isBenchmarkTask && (context?.autoOptimize === true || process.env.HARNESS2_AUTO_OPTIMIZE === 'true')) {
+            // Lifecycle trace ingestion & conditional optimization handled inside AgentOrchestrator.execute();
+            // only force-schedule here if caller passed explicit custom overrides bypassing auto-ingest.
+            if (globalHarnessOptimizer && !isBenchmarkTask && context?.autoOptimize === true) {
                 try {
-                    const traceObj = {
-                        taskId,
-                        domain: context?.domain || 'general',
-                        mode: result.mode,
-                        qualityScore: result.qualityScore,
-                        verification: result.verification || null,
-                        errors: result.error ? [result.error] : [],
-                        latencyMs: executionTime,
-                        tokenUsage: stats.taskUsage || { totalTokens: stats.totalTokens || 0 },
-                        output: String(result.result || ''),
-                        isBenchmark: isBenchmarkTask
-                    };
-                    globalHarnessOptimizer.scheduleBackgroundOptimization({
-                        trace: traceObj,
-                        executor: async (isolatedEnv, benchTask) => {
-                            const t0 = Date.now();
-                            const r = await globalOrchestrator.execute(benchTask.prompt, {
-                                taskId: `probe_${benchTask.id}_${Date.now()}`,
-                                executionMode: 'adaptive',
-                                harnessOverride: isolatedEnv,
-                                maxToolIterations: isolatedEnv.controlInvariants.maxToolIterations,
-                                benchmark: true
-                            });
-                            return {
-                                success: Boolean(r.success),
-                                output: r.result || '',
-                                latencyMs: Date.now() - t0,
-                                tokenUsage: r.stats?.taskUsage || { totalTokens: r.stats?.totalTokens || 0 },
-                                verification: r.verification || null
-                            };
-                        }
-                    });
+                    const recentStatuses = globalHarnessOptimizer.scheduler?.stateManager?.listJobs?.(5) || [];
+                    const alreadyQueuedForTask = recentStatuses.some(j => j.createdAt && (Date.now() - Date.parse(j.createdAt)) < 5000);
+                    if (!alreadyQueuedForTask) {
+                        globalHarnessOptimizer.ingestCompletedTaskTrace({
+                            taskId,
+                            domain: context?.domain || 'general',
+                            mode: result.mode,
+                            qualityScore: result.qualityScore,
+                            verification: result.verification || null,
+                            errors: result.error ? [result.error] : [],
+                            latencyMs: executionTime,
+                            tokenUsage: stats.taskUsage || { totalTokens: stats.totalTokens || 0 },
+                            toolCalls: result.toolCalls || [],
+                            evidence: result.evidence || [],
+                            output: String(result.result || ''),
+                            isBenchmark: isBenchmarkTask
+                        }, { autoOptimize: true });
+                    }
                 } catch (_) {}
             }
 
@@ -433,23 +424,9 @@ function registerAgentRoutes(app, ctx) {
 
             const { globalOrchestrator, globalHarnessOptimizer } = getOrchestrator();
             const tasks = globalHarnessOptimizer.evaluator.getBenchmarkSuite(categories).slice(0, Number(req.body?.maxTasks || 4));
-            const liveExecutor = async (isolatedEnv, benchTask) => {
-                const t0 = Date.now();
-                const r = await globalOrchestrator.execute(benchTask.prompt, {
-                    taskId: `harness_probe_${benchTask.id}_${Date.now()}`,
-                    executionMode: 'adaptive',
-                    harnessOverride: isolatedEnv,
-                    maxToolIterations: isolatedEnv.controlInvariants.maxToolIterations,
-                    benchmark: true
-                });
-                return {
-                    success: Boolean(r.success),
-                    output: r.result || '',
-                    latencyMs: Date.now() - t0,
-                    tokenUsage: r.stats?.taskUsage || { totalTokens: r.stats?.totalTokens || 0 },
-                    verification: r.verification || null
-                };
-            };
+            const liveExecutor = HarnessExecutionAdapter.createOrchestratorExecutor(globalOrchestrator, {
+                timeoutMs: Number(req.body?.timeoutMs || 120000)
+            });
 
             if (!wait) {
                 const scheduled = globalHarnessOptimizer.scheduleBackgroundOptimization({
@@ -471,6 +448,57 @@ function registerAgentRoutes(app, ctx) {
                 policyOverrides: { minRunsRequired: Number(runsPerTask) }
             });
             return res.json(report);
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/harness/jobs', (req, res) => {
+        try {
+            const { globalHarnessOptimizer } = getOrchestrator();
+            res.json({
+                success: true,
+                scheduler: globalHarnessOptimizer.scheduler.getStatus(),
+                jobs: globalHarnessOptimizer.stateManager.listJobs(Number(req.query.limit || 25))
+            });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/harness/cost-report', (req, res) => {
+        try {
+            const { globalHarnessOptimizer } = getOrchestrator();
+            const windowMs = req.query.windowMs ? Number(req.query.windowMs) : null;
+            res.json({
+                success: true,
+                report: globalHarnessOptimizer.tokenBudgetManager.getReport(windowMs)
+            });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/harness/health', (req, res) => {
+        try {
+            const { globalOrchestrator, globalHarnessOptimizer } = getOrchestrator();
+            const health = globalHarnessOptimizer.resourceController.healthMonitor.canRunBackgroundWork(globalOrchestrator.modelRouter);
+            res.json({
+                success: true,
+                healthSummary: globalHarnessOptimizer.resourceController.healthMonitor.getHealthSummary(),
+                backgroundQuotaCheck: health,
+                routerBudget: globalOrchestrator.modelRouter?.getBudgetStatus?.() || null
+            });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/harness/consolidate', (req, res) => {
+        try {
+            const { globalHarnessOptimizer } = getOrchestrator();
+            const summary = globalHarnessOptimizer.reflection.consolidateAndPrune();
+            res.json({ success: true, summary });
         } catch (err) {
             res.status(500).json({ success: false, error: err.message });
         }

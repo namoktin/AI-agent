@@ -710,13 +710,21 @@ def get_youtube_transcript(video_id, search_query=None):
 
     try:
         api = YouTubeTranscriptApi()
+        snippets = None
         if hasattr(api, 'fetch'):
-            snippets = api.fetch(video_id)
+            try:
+                snippets = api.fetch(video_id)
+            except Exception:
+                if hasattr(api, 'list'):
+                    tlist = api.list(video_id)
+                    for tr in tlist:
+                        snippets = tr.fetch()
+                        break
         else:
             snippets = YouTubeTranscriptApi.get_transcript(video_id)
 
         full_text_list = []
-        for s in snippets:
+        for s in (snippets or []):
             t = getattr(s, 'text', '') if not isinstance(s, dict) else s.get('text', '')
             st = getattr(s, 'start', 0.0) if not isinstance(s, dict) else s.get('start', 0.0)
             dur = getattr(s, 'duration', 0.0) if not isinstance(s, dict) else s.get('duration', 0.0)
@@ -742,6 +750,34 @@ def get_youtube_transcript(video_id, search_query=None):
     except Exception as e:
         transcript_err = str(e)
 
+    # Secondary VTT/SRT auto-subtitle fallback via yt-dlp when YouTubeTranscriptApi returns empty/blocked
+    if not full_transcript:
+        try:
+            import subprocess, tempfile, glob
+            with tempfile.TemporaryDirectory() as sub_tmp:
+                out_tmpl = os.path.join(sub_tmp, f"{video_id}.%(ext)s")
+                cmd_sub = [
+                    'yt-dlp', '--skip-download', '--write-auto-sub', '--write-sub',
+                    '--sub-langs', 'en.*,en', '--sub-format', 'vtt/srt',
+                    '-o', out_tmpl, video_url
+                ]
+                subprocess.run(cmd_sub, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                sub_files = glob.glob(os.path.join(sub_tmp, f"{video_id}.*"))
+                if sub_files:
+                    raw_sub = Path(sub_files[0]).read_text(encoding='utf-8', errors='ignore')
+                    clean_lines = []
+                    prev_line = None
+                    for ln in raw_sub.splitlines():
+                        s_ln = re.sub(r'<[^>]+>', '', ln).strip()
+                        if not s_ln or s_ln.startswith(('WEBVTT', 'Kind:', 'Language:')) or '-->' in s_ln or re.match(r'^\d+$', s_ln):
+                            continue
+                        if s_ln != prev_line:
+                            clean_lines.append(s_ln)
+                            prev_line = s_ln
+                    full_transcript = " ".join(clean_lines)
+        except Exception as ysub_err:
+            _log(f"yt-dlp subtitle fallback note: {ysub_err}")
+
     # Run Native Multimodal YouTube Video Vision+Audio Analysis when focus_query is provided OR subtitles are unavailable
     native_analysis = None
     if search_query or not full_transcript:
@@ -756,8 +792,8 @@ def get_youtube_transcript(video_id, search_query=None):
             "data": {
                 "video_id": video_id,
                 "video_url": video_url,
-                "visual_and_audio_analysis": native_analysis[:10000] if native_analysis else None,
-                "full_transcript": full_transcript[:12000] if full_transcript else None,
+                "visual_and_audio_analysis": native_analysis[:14000] if native_analysis else None,
+                "full_transcript": full_transcript[:24000] if full_transcript else None,
                 "matched_context": matched_context,
                 "total_segments": len(segments)
             },

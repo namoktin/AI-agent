@@ -49,7 +49,8 @@ const suites = [
     { name: '31. v8.6 Zero-Regression Shield (No 429 Ping-Pong, 12s RPM Cooldown, Judge Pool-Skip, Broad Refusals, USGS Alligator, Accurate Video Seek)', file: 'test_v86_regression_shield.js' },
     { name: '32. v8.7 Forensic Root-Cause Fixes (Met v1.1 + Object Reader, GitHub List + Paginated Timeline + Author Profile, LRCLIB Lyrics, Strict Fact-Check & Person-Name Guards)', file: 'test_v87_root_cause_fixes.js' },
     { name: '33. v8.8 Ceiling-Breaker Upgrades (HTML <0.1% Table/Img Preservation, Wiki imageOnly BinarySearch, OpenReview Challenge Bypass, DOI OA, Whitney/SAAM Readers, arXiv AutoTeX)', file: 'test_v88_ceiling_upgrades.js' },
-    { name: '34. v9.0 Harness² Recursive Self-Optimization Engine & Level 3 Upgrades (Propose/Probe/Compose, Weighted Eval, Adoption, Rollback, Security, Memory Separation)', file: 'test_v90_harness2_optimization.js' }
+    { name: '34. v9.0 Harness² Recursive Self-Optimization Engine & Level 3 Upgrades (Propose/Probe/Compose, Weighted Eval, Adoption, Rollback, Security, Memory Separation)', file: 'test_v90_harness2_optimization.js' },
+    { name: '35. V10 Autonomous Meta-Learning & Recursive Self-Optimization (Lifecycle, Dynamic LLM Proposer, Fair Pinned Probe, Pareto Adoption, 7-Axis Evidence, TokenBudget, Reflection)', file: 'test_v10_meta_learning_suite.js' }
 ];
 
 async function runSuite(suite) {

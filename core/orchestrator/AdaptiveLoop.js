@@ -12,6 +12,49 @@ const fs = require('fs');
 const path = require('path');
 const { runFinalSynthesis, sanitizeFinalAnswerFormatting } = require('./FinalSynthesis');
 const { SMART_FALLBACKS, FAST_MODELS } = require('../../services/llm_client');
+const { TokenBudgetManager } = require('../harness/TokenBudgetManager');
+
+/**
+ * Extract structured toolCalls, evidence snippets, and artifact paths from conversation turns.
+ */
+function extractStructuredToolsAndEvidence(conversationContents = []) {
+    const toolCalls = [];
+    const evidence = [];
+    const artifactPaths = [];
+    for (const turn of (Array.isArray(conversationContents) ? conversationContents : [])) {
+        if (!turn || !Array.isArray(turn.parts)) continue;
+        for (const p of turn.parts) {
+            if (p.functionCall) {
+                toolCalls.push({
+                    name: p.functionCall.name,
+                    args: p.functionCall.args || {}
+                });
+            }
+            if (p.functionResponse) {
+                const name = p.functionResponse.name || 'TOOL';
+                const raw = p.functionResponse.response?.content ?? p.functionResponse.response;
+                const str = typeof raw === 'string' ? raw : JSON.stringify(raw || '');
+                const comp = TokenBudgetManager.compressToolResult(str, 650);
+                evidence.push({ source: name, snippet: comp.text });
+                if (raw && typeof raw === 'object') {
+                    if (Array.isArray(raw.artifacts)) artifactPaths.push(...raw.artifacts);
+                    if (raw.filePath) artifactPaths.push(raw.filePath);
+                    if (raw.path) artifactPaths.push(raw.path);
+                }
+                const lastTc = toolCalls.slice().reverse().find(tc => tc.name === name && !tc.outputSnippet);
+                if (lastTc) {
+                    lastTc.outputSnippet = comp.text;
+                    lastTc.success = !(raw && (raw.status === 'error' || raw.success === false));
+                }
+            }
+        }
+    }
+    return {
+        toolCalls,
+        evidence,
+        artifactPaths: Array.from(new Set(artifactPaths.filter(Boolean)))
+    };
+}
 
 /**
  * Detect whether text looks like an unexecuted code leak or hanging thought rather than a genuine final answer.
@@ -553,20 +596,35 @@ async function runSingleTrajectory(orchestrator, effectiveRequest, context = {},
     let verificationReason = 'standard_verified';
 
     if (!finalResponse && (primaryResult?.status === 'QUOTA_WAITING' || primaryResult?.status === 'INCOMPLETE_RESPONSE')) {
-        orchestrator.log(`⏳ [AdaptiveLoop:${trajLabel}] Lượt 1 gặp trạng thái ${primaryResult.status}. Tạm dừng 4s để hồi quota...`);
-        await new Promise(r => setTimeout(r, 4000));
+        if (primaryResult?.infraFailure && context?.strictPinnedModel) {
+            orchestrator.log(`🛑 [AdaptiveLoop:${trajLabel}] Pinned model gặp infra/quota deferral (${primaryResult.status}) — dừng công bằng không fallback.`);
+        } else {
+            orchestrator.log(`⏳ [AdaptiveLoop:${trajLabel}] Lượt 1 gặp trạng thái ${primaryResult.status}. Tạm dừng 4s để hồi quota...`);
+            await new Promise(r => setTimeout(r, 4000));
+        }
     }
 
-    // Stage B: Conditional Verification Mode (Only if triggered AND >= 65s remains before deadline)
-    const verifyCheck = opts.skipStageB ? { verify: false, reason: 'consensus_fast_path' } : shouldTriggerVerification(effectiveRequest, primaryResult, context);
+    // Stage B: Conditional Verification Mode (Only if triggered AND budget permits)
+    const verifyBudget = TokenBudgetManager.allocateVerificationBudget({
+        primaryStepCount: primaryResult?.toolIterations || 0,
+        remainingMs: taskDeadlineMs - Date.now(),
+        taskLevel: Number(context?.level || 1)
+    });
+    const skipForPinnedInfra = Boolean(primaryResult?.infraFailure && context?.strictPinnedModel);
+    const verifyCheck = (opts.skipStageB || skipForPinnedInfra)
+        ? { verify: false, reason: skipForPinnedInfra ? 'pinned_infra_failure' : 'consensus_fast_path' }
+        : shouldTriggerVerification(effectiveRequest, primaryResult, context);
     const remainingBudgetMs = taskDeadlineMs - Date.now();
-    if (verifyCheck.verify && remainingBudgetMs < 65000) {
+    if (verifyCheck.verify && (!verifyBudget.allowVerification || remainingBudgetMs < 65000)) {
         orchestrator.log(`⏱️ [Global Deadline Guard] Bỏ qua Stage B (${verifyCheck.reason}) vì chỉ còn ${Math.round(remainingBudgetMs / 1000)}s trước hạn tổng — đảm bảo trả kết quả an toàn không timeout.`);
     }
-    if (verifyCheck.verify && remainingBudgetMs >= 65000) {
+    if (verifyCheck.verify && verifyBudget.allowVerification && remainingBudgetMs >= 65000) {
         verificationRan = true;
         verificationReason = verifyCheck.reason;
-        orchestrator.log(`🔍 [AdaptiveLoop Verification Mode] Kích hoạt kiểm chứng độc lập (Lý do: ${verifyCheck.reason} | Còn ${Math.round(remainingBudgetMs / 1000)}s)...`);
+        const verifierCfg = harnessComp.subagentConfigs?.adaptiveVerifier || {};
+        const maxVerifySteps = Math.min(Number(verifierCfg.maxToolIterations || verifyBudget.maxVerifySteps || 7), 12);
+        const compressedDraft = TokenBudgetManager.compressToolResult(finalResponse, 3200).text;
+        orchestrator.log(`🔍 [AdaptiveLoop Verification Mode] Kích hoạt kiểm chứng độc lập (Lý do: ${verifyCheck.reason} | Steps=${maxVerifySteps} | Còn ${Math.round(remainingBudgetMs / 1000)}s)...`);
 
         const verifyTaskPrompt = `NHIỆM VỤ KIỂM CHỨNG & SỬA LỖI ĐỘC LẬP (VERIFICATION MODE):
 Câu hỏi gốc:
@@ -576,7 +634,7 @@ ${effectiveRequest}
 
 Kết quả lượt 1 (CẦN KIỂM TRA/SỬA LỖI — Lý do: ${verifyCheck.reason}):
 """
-${finalResponse.slice(0, 4000)}
+${compressedDraft}
 """
 
 YÊU CẦU BẮT BUỘC:
@@ -593,8 +651,8 @@ YÊU CẦU BẮT BUỘC:
                     ...context,
                     taskId,
                     taskDeadlineMs,
-                    maxToolIterations: (Number(context?.level) >= 2) ? 9 : 7,
-                    temperature: 0.3,
+                    maxToolIterations: maxVerifySteps,
+                    temperature: typeof verifierCfg.temperature === 'number' ? verifierCfg.temperature : 0.25,
                     executionMode: 'adaptive_verify'
                 }
             }, 1, 0);
@@ -619,12 +677,13 @@ YÊU CẦU BẮT BUỘC:
         }
     }
 
-    // Stage C Clean Emergency Synthesis (v8.1: triggers on empty, missing FINAL ANSWER, OR hanging thought/tool leak, merging Stage A + Stage B evidence!)
-    const isBenchmarkTaskStageC = /FINAL ANSWER:/i.test(effectiveRequest || '') || !!context?.benchmark;
+    // Stage C Clean Emergency Synthesis (v8.1+: triggers on empty, missing FINAL ANSWER on GAIA prompts, OR hanging thought/tool leak, preserving StrictPin!)
+    const isBenchmarkTaskStageC = /FINAL ANSWER:/i.test(effectiveRequest || '') || (!!context?.benchmark && !context?.harnessProbe);
     const needsStageCSynthesis = (
         !finalResponse
         || !finalResponse.trim()
-        || (isBenchmarkTaskStageC && (!/FINAL ANSWER:\s*\S+/i.test(finalResponse) || looksLikeCodeLeak(finalResponse) || /\[TOOL (?:RESULT|FILE):/i.test(finalResponse)))
+        || /\[TOOL (?:RESULT|FILE):/i.test(finalResponse)
+        || (isBenchmarkTaskStageC && (!/FINAL ANSWER:\s*\S+/i.test(finalResponse) || looksLikeCodeLeak(finalResponse)))
     );
     if (needsStageCSynthesis) {
         const convA = Array.isArray(primaryResult?.conversationContents) ? primaryResult.conversationContents : [];
@@ -634,11 +693,11 @@ YÊU CẦU BẮT BUỘC:
             try {
                 orchestrator.log(`🛡️ [AdaptiveLoop Stage C] Kích hoạt tổng hợp sạch từ bằng chứng gộp Stage A+B (${conv.length} lượt — xử lý đầu ra rỗng/thiếu FINAL ANSWER/rò rỉ suy nghĩ)...`);
                 const stageC = await runFinalSynthesis(orchestrator, {
-                    payload: { userRequest: effectiveRequest, task: effectiveRequest },
+                    payload: { userRequest: effectiveRequest, task: effectiveRequest, context },
                     requestBody: { systemInstruction: { parts: [{ text: 'Synthesize the exact verified final answer strictly from the collected tool evidence. Never output raw tool tags, queries, or planning sentences.' }] } },
                     conversationContents: conv,
                     currentText: '',
-                    modelName: 'gemini-3.5-flash-lite',
+                    modelName: context?.strictPinnedModel && context?.model ? context.model : 'gemini-3.5-flash-lite',
                     externalSignal: context?.signal || null,
                     isUsingCustomAi: Boolean(context?.useCustomAi),
                     isBenchmarkOrFactual: isBenchmarkTaskStageC,
@@ -690,6 +749,14 @@ YÊU CẦU BẮT BUỘC:
         ? orchestrator._extractAllToolEvidence(mergedConvForSummary).slice(-4500)
         : '';
     const toolsSummary = summarizeExecutedTools(mergedConvForSummary);
+    const structuredTrace = extractStructuredToolsAndEvidence(mergedConvForSummary);
+    const infraFailure = Boolean(
+        primaryResult?.infraFailure
+        || primaryResult?.quotaDeferred
+        || primaryResult?.status === 'QUOTA_WAITING'
+        || primaryResult?.status === 'INFRA_QUOTA_ERROR'
+    );
+    const modelUsed = verifyResult?.metadata?.model || primaryResult?.metadata?.model || context?.model || null;
 
     const extractedVal = extractFinalAnswerValue(finalResponse);
     const finalProvenance = extractedVal
@@ -712,6 +779,14 @@ YÊU CẦU BẮT BUỘC:
         provenanceReason: finalProvenance.reason,
         evidenceSummary,
         toolsSummary,
+        toolCalls: structuredTrace.toolCalls,
+        evidence: structuredTrace.evidence,
+        artifactPaths: structuredTrace.artifactPaths,
+        infraFailure,
+        infraFailureReason: primaryResult?.infraFailureReason || (primaryResult?.quotaDeferred ? 'QUOTA_429' : null),
+        httpStatus: Number(primaryResult?.httpStatus || (infraFailure ? 429 : 200)),
+        modelUsed,
+        provider: context?.useCustomAi ? 'custom_ai' : 'google_gemini',
         toolIterations: (primaryResult?.toolIterations || 0) + (verifyResult?.toolIterations || 0),
         elapsedMs: Date.now() - startTime
     };
@@ -805,10 +880,12 @@ FINAL ANSWER: [EXACT LITERAL ANSWER VALUE]`;
         const judgePoolKeys = (judgeStore?.apiKeys && judgeStore.apiKeys.length > 0)
             ? judgeStore.apiKeys
             : (Array.isArray(orchestrator.apiKeys) ? orchestrator.apiKeys : []);
-        const judgeModels = Array.from(new Set([
-            ...(Array.isArray(SMART_FALLBACKS) ? SMART_FALLBACKS : ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview']),
-            ...(Array.isArray(FAST_MODELS) ? FAST_MODELS : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite-preview'])
-        ]));
+        const judgeModels = (context?.strictPinnedModel && context?.model)
+            ? [context.model]
+            : Array.from(new Set([
+                ...(Array.isArray(SMART_FALLBACKS) ? SMART_FALLBACKS : ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview']),
+                ...(Array.isArray(FAST_MODELS) ? FAST_MODELS : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite-preview'])
+            ]));
         for (const jm of judgeModels) {
             if (deadlineMs && Date.now() >= deadlineMs - 12000) break;
             if (orchestrator.modelRouter?.isModelAvailableInPool && judgePoolKeys.length > 0) {
@@ -900,6 +977,15 @@ async function executeAdaptive(orchestrator, userRequest, context = {}, taskStor
                 verdict: fastVerify && !fastVerify.verified ? 'NEEDS_REVISION' : 'APPROVED',
                 auditStatus: single.verificationRan ? `VERIFIED_${single.verificationReason.toUpperCase()}` : 'ADAPTIVE_STANDARD'
             },
+            toolCalls: single.toolCalls || [],
+            evidence: single.evidence || [],
+            artifactPaths: single.artifactPaths || [],
+            executionLog: taskStore?.executionLog || orchestrator.executionLog || [],
+            infraFailure: Boolean(single.infraFailure),
+            infraFailureReason: single.infraFailureReason || null,
+            httpStatus: single.httpStatus || 200,
+            modelUsed: single.modelUsed || context?.model || null,
+            provider: single.provider || 'google_gemini',
             executionTimeMs: totalMs,
             stats
         };
@@ -951,7 +1037,7 @@ async function executeAdaptive(orchestrator, userRequest, context = {}, taskStor
         // Fast 2/2 Agreement Early-Exit (empirically ~93% precision -> zero Path 3 latency!)
         // v8.5 Zero-Tool 2/2 Guard: NEVER fast-exit when BOTH paths used 0 tools on an analytical/external-lookup task!
         const eitherUsedTools = (traj1.toolIterations || 0) > 0 || (traj2.toolIterations || 0) > 0;
-        const needsToolGrounding = Boolean(context?.attachment) || /\b(?:wikipedia|arxiv|world\s*bank|usgs|openreview|doi|http|how\s+many|calculate|newton'?s?\s+method|westernmost|easternmost|furthest|farthest)\b/i.test(effectiveRequest);
+        const needsToolGrounding = Boolean(context?.attachment) || /\b(?:wikipedia|arxiv|world\s*bank|usgs|openreview|pubchem|orcid|youtube\.com|youtu\.be|doi|http|how\s+many|calculate|newton'?s?\s+method|westernmost|easternmost|furthest|farthest)\b/i.test(effectiveRequest);
         if (traj1.clean && traj2.clean && answersMatchForConsensus(traj1.answer, traj2.answer) && (eitherUsedTools || !needsToolGrounding)) {
             const winner = (traj1.answer.length >= traj2.answer.length) ? traj1 : traj2;
             const totalMs = Date.now() - startTime;
@@ -962,6 +1048,13 @@ async function executeAdaptive(orchestrator, userRequest, context = {}, taskStor
                 result: winner.response,
                 qualityScore: 95,
                 critique: { score: 95, verdict: 'APPROVED', auditStatus: 'CONSENSUS_2OF2_AGREE' },
+                toolCalls: winner.toolCalls || [],
+                evidence: winner.evidence || [],
+                artifactPaths: winner.artifactPaths || [],
+                executionLog: taskStore?.executionLog || orchestrator.executionLog || [],
+                infraFailure: Boolean(winner.infraFailure),
+                modelUsed: winner.modelUsed || context?.model || null,
+                provider: winner.provider || 'google_gemini',
                 executionTimeMs: totalMs,
                 stats: orchestrator.getStats(taskStore)
             };
@@ -1007,6 +1100,10 @@ FINAL ANSWER: [YOUR ANSWER]`;
     const finalText = judged.response || traj1.response || '';
     orchestrator.log(`🏆 [v8.0 Consensus] Hoàn tất trong ${totalMs}ms | Mode: ${judged.mode} | Ans: "${extractFinalAnswerValue(finalText)}"`);
 
+    const mergedToolCalls = trajectories.flatMap(t => t?.toolCalls || []);
+    const mergedEvidence = trajectories.flatMap(t => t?.evidence || []);
+    const mergedArtifacts = Array.from(new Set(trajectories.flatMap(t => t?.artifactPaths || [])));
+
     return {
         success: Boolean(finalText && finalText.trim().length > 0),
         mode: judged.mode,
@@ -1017,6 +1114,13 @@ FINAL ANSWER: [YOUR ANSWER]`;
             verdict: 'APPROVED',
             auditStatus: judged.mode.toUpperCase()
         },
+        toolCalls: mergedToolCalls,
+        evidence: mergedEvidence,
+        artifactPaths: mergedArtifacts,
+        executionLog: taskStore?.executionLog || orchestrator.executionLog || [],
+        infraFailure: trajectories.every(t => t?.infraFailure),
+        modelUsed: trajectories[trajectories.length - 1]?.modelUsed || context?.model || null,
+        provider: trajectories[0]?.provider || 'google_gemini',
         executionTimeMs: totalMs,
         stats: orchestrator.getStats(taskStore)
     };

@@ -1747,6 +1747,21 @@ class IndependentVerifier {
             details: `Đã kiểm chứng tính toàn vẹn của đáp án đích ('${rawAnswer}'). Không dính bẫy code hay từ chối.`
         };
     }
+
+    /**
+     * Phase 5: Unified 7-Axis Evidence Quality Assessment tailored by task modality & UniversalGoalContract.
+     */
+    async assessEvidenceQuality(task = {}, executionResult = {}) {
+        const { EvidenceQualityAssessor } = require('../core/harness/EvidenceQualityAssessor');
+        const UniversalGoalContract = require('../utils/UniversalGoalContract');
+        const goalContract = new UniversalGoalContract(this.baseDir);
+        return EvidenceQualityAssessor.assess({
+            task,
+            executionResult,
+            verifier: this,
+            goalContract
+        });
+    }
 }
 
 module.exports = {

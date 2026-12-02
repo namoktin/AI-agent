@@ -52,6 +52,44 @@ def inspect_pdf(file_path, action="summary", keyword=None, page_num=None):
             return {"success": True, "file": str(file_path), "page": p_idx + 1, "text": txt}
         return {"success": False, "error": f"Trang {page_num} nằm ngoài phạm vi (1-{total_pages})"}
 
+    elif action == "render_pages":
+        out_dir = Path(__file__).resolve().parent.parent / "output" / "rendered_pages"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        rendered = []
+        p_target = int(page_num) if page_num else None
+        try:
+            try:
+                import pymupdf as fitz
+            except ImportError:
+                import fitz
+            doc = fitz.open(str(file_path))
+            page_indices = [p_target - 1] if (p_target and 1 <= p_target <= len(doc)) else list(range(min(len(doc), 6)))
+            for idx in page_indices:
+                page = doc[idx]
+                pix = page.get_pixmap(dpi=200)
+                img_path = out_dir / f"{Path(file_path).stem}_p{idx + 1}.png"
+                pix.save(str(img_path))
+                rendered.append({"page": idx + 1, "image_path": str(img_path), "width": pix.width, "height": pix.height})
+            doc.close()
+        except Exception as fitz_err:
+            import pypdfium2 as pdfium
+            pdf = pdfium.PdfDocument(str(file_path))
+            page_indices = [p_target - 1] if (p_target and 1 <= p_target <= len(pdf)) else list(range(min(len(pdf), 6)))
+            for idx in page_indices:
+                pil_img = pdf[idx].render(scale=2.5).to_pil()
+                img_path = out_dir / f"{Path(file_path).stem}_p{idx + 1}.png"
+                pil_img.save(str(img_path))
+                rendered.append({"page": idx + 1, "image_path": str(img_path), "width": pil_img.width, "height": pil_img.height})
+        return {
+            "success": len(rendered) > 0,
+            "file": str(file_path),
+            "type": "PDF",
+            "total_pages": total_pages,
+            "rendered_pages": rendered,
+            "artifacts": [r["image_path"] for r in rendered],
+            "note": "Use ANALYZE_IMAGE(filePath=...) on the rendered PNG image paths to read charts, curves, and non-text diagrams accurately."
+        }
+
     elif action in ("all_pages", "extract_all"):
         pages_data = []
         try:
@@ -60,15 +98,20 @@ def inspect_pdf(file_path, action="summary", keyword=None, page_num=None):
                 for idx, page in enumerate(pdf.pages):
                     txt = (page.extract_text() or "").strip()
                     tables = page.extract_tables() or []
+                    has_visuals = bool(getattr(page, "images", None) or len(getattr(page, "curves", [])) > 15)
                     tables_formatted = []
                     for t in tables:
                         t_clean = [" | ".join([(c or "").strip().replace("\n", " ") for c in row]) for row in t if any(row)]
                         if t_clean:
                             tables_formatted.append("\n".join(t_clean))
+                    note = ""
+                    if (len(txt) < 120 or has_visuals):
+                        note = f"[VISUAL/CHART HINT: Page {idx + 1} has embedded chart/figure or sparse text — call INSPECT_DOCUMENT(action='render_pages', page={idx + 1}) + ANALYZE_IMAGE if reading plot curves/values!]"
                     pages_data.append({
                         "page": idx + 1,
-                        "text": txt[:2500],
-                        "tables": tables_formatted
+                        "text": (txt[:2500] + ("\n" + note if note else "")).strip(),
+                        "tables": tables_formatted,
+                        "has_visuals": has_visuals
                     })
         except Exception:
             for idx, page in enumerate(reader.pages):
@@ -296,6 +339,8 @@ def main():
         act = "all_slides"
     elif act in ("search", "find", "search_keyword"):
         act = "search_keyword"
+    elif act in ("render_pages", "render", "render_page", "to_images", "images"):
+        act = "render_pages"
     args.action = act
     
     p = Path(args.file)

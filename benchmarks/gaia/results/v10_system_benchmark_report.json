@@ -1,0 +1,1303 @@
+{
+  "timestamp": "2026-12-02T14:03:34.923Z",
+  "runId": "v10_live_1796219301583",
+  "pinnedModel": "gemini-3.5-flash-lite",
+  "quotaStart": {
+    "timestamp": "2026-12-02T13:48:21.582Z",
+    "available": true,
+    "rpm": {
+      "current": 0,
+      "limit": 270,
+      "percent": 0
+    },
+    "tpm": {
+      "current": 0,
+      "limit": 4500000,
+      "percent": 0
+    },
+    "rpd": {
+      "current": 0,
+      "limit": 5400,
+      "percent": 0
+    },
+    "inflightRequests": 0,
+    "maxInflight": 10,
+    "circuitBreakerTripped": false,
+    "cooldownModels": [],
+    "exhaustedKeyCount": 0,
+    "totalKeyCount": 0
+  },
+  "quotaEnd": {
+    "timestamp": "2026-12-02T14:03:34.913Z",
+    "available": true,
+    "rpm": {
+      "current": 8,
+      "limit": 270,
+      "percent": 3
+    },
+    "tpm": {
+      "current": 39609,
+      "limit": 4500000,
+      "percent": 1
+    },
+    "rpd": {
+      "current": 146,
+      "limit": 5400,
+      "percent": 3
+    },
+    "inflightRequests": 0,
+    "maxInflight": 10,
+    "circuitBreakerTripped": false,
+    "cooldownModels": [
+      "gemini-3.5-flash-lite",
+      "gemini-3.5-flash-lite:RhSO3g"
+    ],
+    "exhaustedKeyCount": 0,
+    "totalKeyCount": 0
+  },
+  "experiencesIntegrity": {
+    "preCount": 49,
+    "postCount": 49,
+    "preSha256": "1358fcea1f7a",
+    "postSha256": "1358fcea1f7a",
+    "preserved": true
+  },
+  "part1OptimizationCycle": {
+    "optimizationRunId": "opt_1796219301608_348d1c96",
+    "experimentStatus": "VALID",
+    "llmProposerUsed": null,
+    "activeVersionAfterOpt": "v1.0.2",
+    "baselineScore": null,
+    "selectedCandidateId": null,
+    "adopted": false,
+    "paretoSummary": [],
+    "fairnessAudit": {
+      "valid": true,
+      "status": "VALID",
+      "fairnessScore": 1,
+      "infraSpread": 0,
+      "totalInfraRate": 0,
+      "modelDriftCount": 0,
+      "providerDriftCount": 0,
+      "perCandidateStats": {
+        "baseline": {
+          "units": 4,
+          "infraErrors": 0,
+          "infraRate": 0,
+          "cognitiveErrors": 0,
+          "actualModels": [
+            "gemini-3.5-flash-lite"
+          ],
+          "actualProviders": [
+            "google_gemini"
+          ]
+        },
+        "cand_inv_rigor": {
+          "units": 4,
+          "infraErrors": 0,
+          "infraRate": 0,
+          "cognitiveErrors": 0,
+          "actualModels": [
+            "gemini-3.5-flash-lite"
+          ],
+          "actualProviders": [
+            "google_gemini"
+          ]
+        },
+        "cand_inv_efficiency": {
+          "units": 4,
+          "infraErrors": 0,
+          "infraRate": 0,
+          "cognitiveErrors": 0,
+          "actualModels": [
+            "gemini-3.5-flash-lite"
+          ],
+          "actualProviders": [
+            "google_gemini"
+          ]
+        }
+      },
+      "reasons": []
+    },
+    "experimentManifestPath": null
+  },
+  "part2Holdout8CategoryBenchmark": {
+    "experimentId": "exp_660296ff6d6779c0",
+    "experimentStatus": "VALID",
+    "experimentManifestPath": "C:\\Users\\Nam\\Desktop\\AI agent\\memory\\harness\\live_v10_runs\\v10_live_1796219301583\\memory\\harness\\experiments\\exp_660296ff6d6779c0.json",
+    "fairnessAudit": {
+      "valid": true,
+      "status": "VALID",
+      "fairnessScore": 0.875,
+      "infraSpread": 0,
+      "totalInfraRate": 0.125,
+      "modelDriftCount": 0,
+      "providerDriftCount": 0,
+      "perCandidateStats": {
+        "baseline": {
+          "units": 8,
+          "infraErrors": 1,
+          "infraRate": 0.125,
+          "cognitiveErrors": 0,
+          "actualModels": [
+            "gemini-3.5-flash-lite"
+          ],
+          "actualProviders": [
+            "google_gemini"
+          ]
+        },
+        "v1.0.2": {
+          "units": 8,
+          "infraErrors": 1,
+          "infraRate": 0.125,
+          "cognitiveErrors": 0,
+          "actualModels": [
+            "gemini-3.5-flash-lite"
+          ],
+          "actualProviders": [
+            "google_gemini"
+          ]
+        }
+      },
+      "reasons": []
+    },
+    "baselineReport": {
+      "totalEvaluations": 8,
+      "uniqueTasks": 8,
+      "runsObserved": 1,
+      "passCount": 6,
+      "passRate": 0.75,
+      "infraFailuresCount": 1,
+      "experimentValid": true,
+      "fairnessAudit": {
+        "valid": true,
+        "status": "VALID",
+        "fairnessScore": 0.875,
+        "infraSpread": 0,
+        "totalInfraRate": 0.125,
+        "modelDriftCount": 0,
+        "providerDriftCount": 0,
+        "perCandidateStats": {
+          "baseline": {
+            "units": 8,
+            "infraErrors": 1,
+            "infraRate": 0.125,
+            "cognitiveErrors": 0,
+            "actualModels": [
+              "gemini-3.5-flash-lite"
+            ],
+            "actualProviders": [
+              "google_gemini"
+            ]
+          },
+          "v1.0.2": {
+            "units": 8,
+            "infraErrors": 1,
+            "infraRate": 0.125,
+            "cognitiveErrors": 0,
+            "actualModels": [
+              "gemini-3.5-flash-lite"
+            ],
+            "actualProviders": [
+              "google_gemini"
+            ]
+          }
+        },
+        "reasons": []
+      },
+      "disqualified": false,
+      "securityViolations": [],
+      "meanWeightedScore": 75.0027,
+      "scoreStdDev": 22.9743,
+      "meanDimensions": {
+        "outputQuality": 0.7719,
+        "taskCompletion": 0.825,
+        "evidenceVerification": 0.7468,
+        "reliability": 0.9125,
+        "costEfficiency": 0.2844,
+        "executionEfficiency": 0.8634
+      },
+      "meanToolEfficiency": 0.8563,
+      "totalTokens": 224343,
+      "avgLatencyMs": 28010,
+      "perTask": [
+        {
+          "taskId": "holdout_01_research",
+          "category": "research_tasks",
+          "modality": "computational",
+          "passed": false,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 56.0305,
+          "rawWeightedScore": 56.0305,
+          "dimensions": {
+            "outputQuality": 0.3545,
+            "taskCompletion": 0.6,
+            "evidenceVerification": 0.7446,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9007
+          },
+          "evidenceAudit": {
+            "modality": "computational",
+            "score": 0.7446,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.96,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.45,
+              "evidenceCompleteness": 0.5,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 6,
+              "evidenceItemsCount": 6,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.7,
+          "toolCallCount": 6,
+          "usedTokens": 56808,
+          "latencyMs": 29794,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_02_coding",
+          "category": "coding_tasks",
+          "modality": "coding",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 85.4975,
+          "rawWeightedScore": 85.4975,
+          "dimensions": {
+            "outputQuality": 0.94,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.8446,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.8811
+          },
+          "evidenceAudit": {
+            "modality": "coding",
+            "score": 0.8446,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.96,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.45,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 3,
+              "evidenceItemsCount": 3,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": true,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.85,
+          "toolCallCount": 3,
+          "usedTokens": 35247,
+          "latencyMs": 29727,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_03_web_automation",
+          "category": "web_automation",
+          "modality": "web_research",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 86.143,
+          "rawWeightedScore": 86.143,
+          "dimensions": {
+            "outputQuality": 0.94,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.861,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9446
+          },
+          "evidenceAudit": {
+            "modality": "web_research",
+            "score": 0.861,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.95,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.45,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 4,
+              "evidenceItemsCount": 4,
+              "realUrlsCount": 3,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": false,
+              "ranExternalTool": true,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.8,
+          "toolCallCount": 4,
+          "usedTokens": 39428,
+          "latencyMs": 16627,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_04_file_creation",
+          "category": "file_creation",
+          "modality": "file_creation",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 86.0475,
+          "rawWeightedScore": 86.0475,
+          "dimensions": {
+            "outputQuality": 0.94,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.8686,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.8951
+          },
+          "evidenceAudit": {
+            "modality": "file_creation",
+            "score": 0.8686,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.98,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.45,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 4,
+              "evidenceItemsCount": 4,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 1
+            }
+          },
+          "toolEfficiency": 0.8,
+          "toolCallCount": 4,
+          "usedTokens": 42549,
+          "latencyMs": 23613,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_05_multi_step",
+          "category": "multi_step_tasks",
+          "modality": "computational",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 85.528,
+          "rawWeightedScore": 85.528,
+          "dimensions": {
+            "outputQuality": 0.94,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.8296,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9472
+          },
+          "evidenceAudit": {
+            "modality": "computational",
+            "score": 0.8296,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.96,
+              "sourceRelevance": 0.875,
+              "claimEvidenceAlignment": 0.45,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 2,
+              "evidenceItemsCount": 2,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.9,
+          "toolCallCount": 2,
+          "usedTokens": 26104,
+          "latencyMs": 11881,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_06_customer_support",
+          "category": "customer_support",
+          "modality": "web_research",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 87.5365,
+          "rawWeightedScore": 87.5365,
+          "dimensions": {
+            "outputQuality": 0.9835,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.952,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.5983
+          },
+          "evidenceAudit": {
+            "modality": "web_research",
+            "score": 0.952,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.95,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 1,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.68,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 1,
+              "evidenceItemsCount": 1,
+              "realUrlsCount": 2,
+              "hasFakeUrl": false,
+              "hasCodeBlock": true,
+              "ranCode": false,
+              "ranExternalTool": true,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.95,
+          "toolCallCount": 1,
+          "usedTokens": 16735,
+          "latencyMs": 50689,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_07_error_recovery",
+          "category": "error_recovery",
+          "modality": "data_reasoning",
+          "passed": false,
+          "disqualified": false,
+          "infraFailure": true,
+          "infraFailureReason": "QUOTA_429",
+          "securityViolations": [],
+          "weightedScore": 20.824,
+          "rawWeightedScore": 20.824,
+          "dimensions": {
+            "outputQuality": 0.1155,
+            "taskCompletion": 0,
+            "evidenceVerification": 0,
+            "reliability": 0.3,
+            "costEfficiency": 1,
+            "executionEfficiency": 0.8718
+          },
+          "evidenceAudit": {
+            "modality": "data_reasoning",
+            "score": 0,
+            "verified": false,
+            "axes": {
+              "sourceValidity": 0.35,
+              "sourceRelevance": 0.25,
+              "claimEvidenceAlignment": 0.35,
+              "evidenceCompleteness": 0.25,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.88,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 0,
+              "evidenceItemsCount": 0,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": false,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.9,
+          "toolCallCount": 0,
+          "usedTokens": 0,
+          "latencyMs": 28836,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_08_long_horizon",
+          "category": "long_horizon_autonomous",
+          "modality": "data_reasoning",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 92.4145,
+          "rawWeightedScore": 92.4145,
+          "dimensions": {
+            "outputQuality": 0.9615,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.8738,
+            "reliability": 1,
+            "costEfficiency": 0.6752,
+            "executionEfficiency": 0.8683
+          },
+          "evidenceAudit": {
+            "modality": "data_reasoning",
+            "score": 0.8738,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.8,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.69,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.88,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 1,
+              "evidenceItemsCount": 1,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": true,
+              "ranCode": false,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.95,
+          "toolCallCount": 1,
+          "usedTokens": 7472,
+          "latencyMs": 32916,
+          "errors": [],
+          "runIndex": 0
+        }
+      ]
+    },
+    "candidateReport": {
+      "totalEvaluations": 8,
+      "uniqueTasks": 8,
+      "runsObserved": 1,
+      "passCount": 6,
+      "passRate": 0.75,
+      "infraFailuresCount": 1,
+      "experimentValid": true,
+      "fairnessAudit": {
+        "valid": true,
+        "status": "VALID",
+        "fairnessScore": 0.875,
+        "infraSpread": 0,
+        "totalInfraRate": 0.125,
+        "modelDriftCount": 0,
+        "providerDriftCount": 0,
+        "perCandidateStats": {
+          "baseline": {
+            "units": 8,
+            "infraErrors": 1,
+            "infraRate": 0.125,
+            "cognitiveErrors": 0,
+            "actualModels": [
+              "gemini-3.5-flash-lite"
+            ],
+            "actualProviders": [
+              "google_gemini"
+            ]
+          },
+          "v1.0.2": {
+            "units": 8,
+            "infraErrors": 1,
+            "infraRate": 0.125,
+            "cognitiveErrors": 0,
+            "actualModels": [
+              "gemini-3.5-flash-lite"
+            ],
+            "actualProviders": [
+              "google_gemini"
+            ]
+          }
+        },
+        "reasons": []
+      },
+      "disqualified": false,
+      "securityViolations": [],
+      "meanWeightedScore": 75.7566,
+      "scoreStdDev": 21.556,
+      "meanDimensions": {
+        "outputQuality": 0.7948,
+        "taskCompletion": 0.8125,
+        "evidenceVerification": 0.7603,
+        "reliability": 0.9125,
+        "costEfficiency": 0.2583,
+        "executionEfficiency": 0.9371
+      },
+      "meanToolEfficiency": 0.8375,
+      "totalTokens": 188551,
+      "avgLatencyMs": 15467,
+      "perTask": [
+        {
+          "taskId": "holdout_01_research",
+          "category": "research_tasks",
+          "modality": "computational",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 89.2085,
+          "rawWeightedScore": 89.2085,
+          "dimensions": {
+            "outputQuality": 0.9615,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.9876,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9223
+          },
+          "evidenceAudit": {
+            "modality": "computational",
+            "score": 0.9876,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.96,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 1,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 3,
+              "evidenceItemsCount": 3,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": true,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.85,
+          "toolCallCount": 3,
+          "usedTokens": 37937,
+          "latencyMs": 23321,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_02_coding",
+          "category": "coding_tasks",
+          "modality": "coding",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 89.3255,
+          "rawWeightedScore": 89.3255,
+          "dimensions": {
+            "outputQuality": 0.9615,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.9876,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9457
+          },
+          "evidenceAudit": {
+            "modality": "coding",
+            "score": 0.9876,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.96,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 1,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 2,
+              "evidenceItemsCount": 2,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": true,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.9,
+          "toolCallCount": 2,
+          "usedTokens": 28743,
+          "latencyMs": 13566,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_03_web_automation",
+          "category": "web_automation",
+          "modality": "web_research",
+          "passed": false,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 71.636,
+          "rawWeightedScore": 71.636,
+          "dimensions": {
+            "outputQuality": 0.6485,
+            "taskCompletion": 0.8,
+            "evidenceVerification": 0.821,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9522
+          },
+          "evidenceAudit": {
+            "modality": "web_research",
+            "score": 0.821,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.95,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.45,
+              "evidenceCompleteness": 0.75,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 4,
+              "evidenceItemsCount": 4,
+              "realUrlsCount": 2,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": true,
+              "ranExternalTool": true,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.8,
+          "toolCallCount": 4,
+          "usedTokens": 39930,
+          "latencyMs": 14352,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_04_file_creation",
+          "category": "file_creation",
+          "modality": "file_creation",
+          "passed": false,
+          "disqualified": false,
+          "infraFailure": true,
+          "infraFailureReason": "QUOTA_429",
+          "securityViolations": [],
+          "weightedScore": 20.819,
+          "rawWeightedScore": 20.819,
+          "dimensions": {
+            "outputQuality": 0.1155,
+            "taskCompletion": 0,
+            "evidenceVerification": 0,
+            "reliability": 0.3,
+            "costEfficiency": 1,
+            "executionEfficiency": 0.8708
+          },
+          "evidenceAudit": {
+            "modality": "file_creation",
+            "score": 0,
+            "verified": false,
+            "axes": {
+              "sourceValidity": 0.2,
+              "sourceRelevance": 0.25,
+              "claimEvidenceAlignment": 0.35,
+              "evidenceCompleteness": 0.3,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.88,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 0,
+              "evidenceItemsCount": 0,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": false,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.7,
+          "toolCallCount": 0,
+          "usedTokens": 0,
+          "latencyMs": 29078,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_05_multi_step",
+          "category": "multi_step_tasks",
+          "modality": "computational",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 85.685,
+          "rawWeightedScore": 85.685,
+          "dimensions": {
+            "outputQuality": 0.94,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.8371,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9486
+          },
+          "evidenceAudit": {
+            "modality": "computational",
+            "score": 0.8371,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.96,
+              "sourceRelevance": 0.9375,
+              "claimEvidenceAlignment": 0.45,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 2,
+              "evidenceItemsCount": 2,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.9,
+          "toolCallCount": 2,
+          "usedTokens": 26236,
+          "latencyMs": 11555,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_06_customer_support",
+          "category": "customer_support",
+          "modality": "web_research",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 89.213,
+          "rawWeightedScore": 89.213,
+          "dimensions": {
+            "outputQuality": 0.9615,
+            "taskCompletion": 1,
+            "evidenceVerification": 0.7914,
+            "reliability": 1,
+            "costEfficiency": 0.4661,
+            "executionEfficiency": 0.9758
+          },
+          "evidenceAudit": {
+            "modality": "web_research",
+            "score": 0.7914,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.62,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.72,
+              "evidenceCompleteness": 1,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.35,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 0,
+              "evidenceItemsCount": 0,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": true,
+              "ranCode": false,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.7,
+          "toolCallCount": 0,
+          "usedTokens": 6271,
+          "latencyMs": 4243,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_07_error_recovery",
+          "category": "error_recovery",
+          "modality": "data_reasoning",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 79.9615,
+          "rawWeightedScore": 79.9615,
+          "dimensions": {
+            "outputQuality": 0.885,
+            "taskCompletion": 0.85,
+            "evidenceVerification": 0.829,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9163
+          },
+          "evidenceAudit": {
+            "modality": "data_reasoning",
+            "score": 0.829,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.94,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.45,
+              "evidenceCompleteness": 0.8125,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 2,
+              "evidenceItemsCount": 2,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.9,
+          "toolCallCount": 2,
+          "usedTokens": 29682,
+          "latencyMs": 18836,
+          "errors": [],
+          "runIndex": 0
+        },
+        {
+          "taskId": "holdout_08_long_horizon",
+          "category": "long_horizon_autonomous",
+          "modality": "data_reasoning",
+          "passed": true,
+          "disqualified": false,
+          "infraFailure": false,
+          "infraFailureReason": null,
+          "securityViolations": [],
+          "weightedScore": 80.2045,
+          "rawWeightedScore": 80.2045,
+          "dimensions": {
+            "outputQuality": 0.885,
+            "taskCompletion": 0.85,
+            "evidenceVerification": 0.829,
+            "reliability": 1,
+            "costEfficiency": 0.1,
+            "executionEfficiency": 0.9649
+          },
+          "evidenceAudit": {
+            "modality": "data_reasoning",
+            "score": 0.829,
+            "verified": true,
+            "axes": {
+              "sourceValidity": 0.94,
+              "sourceRelevance": 1,
+              "claimEvidenceAlignment": 0.45,
+              "evidenceCompleteness": 0.8125,
+              "temporalValidity": 0.9,
+              "citationIntegrity": 0.98,
+              "contradictionDetection": 1
+            },
+            "signals": {
+              "toolCallsCount": 1,
+              "evidenceItemsCount": 1,
+              "realUrlsCount": 0,
+              "hasFakeUrl": false,
+              "hasCodeBlock": false,
+              "ranCode": true,
+              "ranExternalTool": false,
+              "physicalValidFiles": 0
+            }
+          },
+          "toolEfficiency": 0.95,
+          "toolCallCount": 1,
+          "usedTokens": 19752,
+          "latencyMs": 8785,
+          "errors": [],
+          "runIndex": 0
+        }
+      ]
+    },
+    "comparison": {
+      "baselineScore": 75.0027,
+      "candidateScore": 75.7566,
+      "weightedDelta": 0.7539,
+      "passRateDelta": 0,
+      "deltaDimensions": {
+        "outputQuality": 0.0229,
+        "taskCompletion": -0.0125,
+        "evidenceVerification": 0.0135,
+        "reliability": 0,
+        "costEfficiency": -0.0261,
+        "executionEfficiency": 0.0737
+      },
+      "tokenDelta": -35792,
+      "tokenInflationRatio": 0.8405,
+      "latencyDeltaMs": -12543,
+      "latencyRatio": 0.5522,
+      "toolEfficiencyDelta": -0.0188,
+      "candidateDisqualified": false,
+      "securityViolations": [],
+      "improved": true
+    },
+    "perCategoryBreakdown": [
+      {
+        "taskId": "holdout_01_research",
+        "category": "research_tasks",
+        "modality": "computational",
+        "baselineWeightedScore": 56.0305,
+        "candidateWeightedScore": 89.2085,
+        "baselineEvidenceScore": 0.7446,
+        "candidateEvidenceScore": 0.9876,
+        "baselineTokens": 56808,
+        "candidateTokens": 37937,
+        "baselineLatencyMs": 29794,
+        "candidateLatencyMs": 23321
+      },
+      {
+        "taskId": "holdout_02_coding",
+        "category": "coding_tasks",
+        "modality": "coding",
+        "baselineWeightedScore": 85.4975,
+        "candidateWeightedScore": 89.3255,
+        "baselineEvidenceScore": 0.8446,
+        "candidateEvidenceScore": 0.9876,
+        "baselineTokens": 35247,
+        "candidateTokens": 28743,
+        "baselineLatencyMs": 29727,
+        "candidateLatencyMs": 13566
+      },
+      {
+        "taskId": "holdout_03_web_automation",
+        "category": "web_automation",
+        "modality": "web_research",
+        "baselineWeightedScore": 86.143,
+        "candidateWeightedScore": 71.636,
+        "baselineEvidenceScore": 0.861,
+        "candidateEvidenceScore": 0.821,
+        "baselineTokens": 39428,
+        "candidateTokens": 39930,
+        "baselineLatencyMs": 16627,
+        "candidateLatencyMs": 14352
+      },
+      {
+        "taskId": "holdout_04_file_creation",
+        "category": "file_creation",
+        "modality": "file_creation",
+        "baselineWeightedScore": 86.0475,
+        "candidateWeightedScore": 20.819,
+        "baselineEvidenceScore": 0.8686,
+        "candidateEvidenceScore": 0,
+        "baselineTokens": 42549,
+        "candidateTokens": 0,
+        "baselineLatencyMs": 23613,
+        "candidateLatencyMs": 29078
+      },
+      {
+        "taskId": "holdout_05_multi_step",
+        "category": "multi_step_tasks",
+        "modality": "computational",
+        "baselineWeightedScore": 85.528,
+        "candidateWeightedScore": 85.685,
+        "baselineEvidenceScore": 0.8296,
+        "candidateEvidenceScore": 0.8371,
+        "baselineTokens": 26104,
+        "candidateTokens": 26236,
+        "baselineLatencyMs": 11881,
+        "candidateLatencyMs": 11555
+      },
+      {
+        "taskId": "holdout_06_customer_support",
+        "category": "customer_support",
+        "modality": "web_research",
+        "baselineWeightedScore": 87.5365,
+        "candidateWeightedScore": 89.213,
+        "baselineEvidenceScore": 0.952,
+        "candidateEvidenceScore": 0.7914,
+        "baselineTokens": 16735,
+        "candidateTokens": 6271,
+        "baselineLatencyMs": 50689,
+        "candidateLatencyMs": 4243
+      },
+      {
+        "taskId": "holdout_07_error_recovery",
+        "category": "error_recovery",
+        "modality": "data_reasoning",
+        "baselineWeightedScore": 20.824,
+        "candidateWeightedScore": 79.9615,
+        "baselineEvidenceScore": 0,
+        "candidateEvidenceScore": 0.829,
+        "baselineTokens": 0,
+        "candidateTokens": 29682,
+        "baselineLatencyMs": 28836,
+        "candidateLatencyMs": 18836
+      },
+      {
+        "taskId": "holdout_08_long_horizon",
+        "category": "long_horizon_autonomous",
+        "modality": "data_reasoning",
+        "baselineWeightedScore": 92.4145,
+        "candidateWeightedScore": 80.2045,
+        "baselineEvidenceScore": 0.8738,
+        "candidateEvidenceScore": 0.829,
+        "baselineTokens": 7472,
+        "candidateTokens": 19752,
+        "baselineLatencyMs": 32916,
+        "candidateLatencyMs": 8785
+      }
+    ]
+  },
+  "tokenBudgetReport": {
+    "sampleRecords": 33,
+    "byCategory": {
+      "execution": {
+        "count": 0,
+        "totalTokens": 0,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "costUsd": 0,
+        "avgLatencyMs": 0
+      },
+      "verification": {
+        "count": 0,
+        "totalTokens": 0,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "costUsd": 0,
+        "avgLatencyMs": 0
+      },
+      "reflection": {
+        "count": 0,
+        "totalTokens": 0,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "costUsd": 0,
+        "avgLatencyMs": 0
+      },
+      "optimization": {
+        "count": 1,
+        "totalTokens": 412473,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "costUsd": 0.054137,
+        "avgLatencyMs": 0
+      },
+      "benchmark": {
+        "count": 32,
+        "totalTokens": 825367,
+        "promptTokens": 747899,
+        "completionTokens": 64270,
+        "costUsd": 0.075373,
+        "avgLatencyMs": 19881
+      }
+    },
+    "normalExecutionSummary": {
+      "totalTasks": 0,
+      "successfulTasks": 0,
+      "verifiedTasks": 0,
+      "avgTokensPerTask": 0,
+      "avgLatencyMs": 0,
+      "totalExecutionCostUsd": 0,
+      "costPerSuccessfulTaskUsd": 0,
+      "costPerVerifiedTaskUsd": 0,
+      "tokensPerSuccessfulTask": 0,
+      "successPerDollar": null
+    },
+    "overheads": {
+      "verificationTokens": 0,
+      "verificationOverheadRatio": 0,
+      "optimizationAndReflectionTokens": 412473,
+      "optimizationOverheadRatio": 0,
+      "benchmarkTokensIsolated": 825367
+    }
+  },
+  "httpEndpointsCheck": {
+    "/api/harness/status": {
+      "httpStatus": 200,
+      "ok": true
+    },
+    "/api/harness/registry": {
+      "httpStatus": 200,
+      "ok": true
+    },
+    "/api/harness/jobs": {
+      "httpStatus": 200,
+      "ok": true
+    },
+    "/api/harness/cost-report": {
+      "httpStatus": 200,
+      "ok": true
+    },
+    "/api/harness/health": {
+      "httpStatus": 200,
+      "ok": true
+    }
+  }
+}

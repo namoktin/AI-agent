@@ -46,7 +46,14 @@ benchmarks/gaia/results/raw_dumps/
 memory/web_search_cache.json
 memory/sessions/
 memory/harness/probes/
+memory/harness/experiments/
+memory/harness/jobs/
 memory/harness/live_benchmark_runs/
+memory/harness/live_v10_runs/
+memory/harness/.optimizer.lock
+memory/harness/execution_traces.json
+memory/harness/token_cost_ledger.json
+memory/harness/optimizer_state.json
 extracted_frames/
 frames/
 

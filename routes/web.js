@@ -5,7 +5,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { fetchWikipediaApiStructured, fetchGithubApiStructured, fetchMetMuseumObjectStructured, fetchOpenReviewStructured, fetchWhitneyMuseumStructured, fetchLyricsFallback, fetchArxivListStructured, extractOnlinePdfAsync, fetchWaybackSnapshot, preserveStructureHtmlToText } = require('../services/web_reader');
+const { fetchWikipediaApiStructured, fetchGithubApiStructured, fetchMetMuseumObjectStructured, fetchOpenReviewStructured, fetchWhitneyMuseumStructured, fetchPubChemStructured, fetchOrcidStructured, fetchLyricsFallback, fetchArxivListStructured, extractOnlinePdfAsync, fetchWaybackSnapshot, preserveStructureHtmlToText } = require('../services/web_reader');
 const { searchSemanticScholarFree, searchArxivFree, searchAuthorBibliographyFree } = require('../services/search_adapter');
 
 /**
@@ -187,6 +187,32 @@ app.post('/api/fetch-webpage', async (req, res) => {
             title: whitneyStructured.title,
             url,
             bypassEngine: whitneyStructured.engine,
+            content: cleanSlice + (truncated ? '\n\n... [Nội dung còn tiếp đã được cắt ngắn] ...' : '')
+        });
+    }
+
+    const pubchemStructured = await fetchPubChemStructured(url);
+    if (pubchemStructured && pubchemStructured.content) {
+        const { cleanSlice, truncated } = sliceAroundFindText(pubchemStructured.content, findText, findAfter, url, 45000);
+        console.log(`🧪 [PubChemAPI] Trích xuất sạch ${cleanSlice.length} ký tự (${pubchemStructured.engine})`);
+        return res.json({
+            success: true,
+            title: pubchemStructured.title,
+            url,
+            bypassEngine: pubchemStructured.engine,
+            content: cleanSlice + (truncated ? '\n\n... [Nội dung còn tiếp đã được cắt ngắn] ...' : '')
+        });
+    }
+
+    const orcidStructured = await fetchOrcidStructured(url);
+    if (orcidStructured && orcidStructured.content) {
+        const { cleanSlice, truncated } = sliceAroundFindText(orcidStructured.content, findText, findAfter, url, 45000);
+        console.log(`🆔 [ORCID API] Trích xuất sạch ${cleanSlice.length} ký tự (${orcidStructured.engine})`);
+        return res.json({
+            success: true,
+            title: orcidStructured.title,
+            url,
+            bypassEngine: orcidStructured.engine,
             content: cleanSlice + (truncated ? '\n\n... [Nội dung còn tiếp đã được cắt ngắn] ...' : '')
         });
     }

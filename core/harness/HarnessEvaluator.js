@@ -11,6 +11,7 @@ const UniversalGoalContract = require('../../utils/UniversalGoalContract');
 const { UniversalOutputValidator } = require('../../utils/UniversalOutputValidator');
 const { PerformanceBenchmark } = require('../../agents/PerformanceBenchmark');
 const { FORBIDDEN_SECURITY_EDIT_PATTERNS } = require('./HarnessRegistry');
+const { EvidenceQualityAssessor } = require('./EvidenceQualityAssessor');
 
 const WEIGHTED_SCORE_WEIGHTS = Object.freeze({
     outputQuality: 0.30,
@@ -296,26 +297,29 @@ class HarnessEvaluator {
         }
         const taskCompletion = round4(clamp01(completionScore));
 
-        // 3. Evidence & Verification (20%) — primary tool evidence + verification audit
-        let evidenceScore = 0.5;
-        if (executionResult.verification && typeof executionResult.verification.passRatio === 'number') {
-            evidenceScore = clamp01(executionResult.verification.passRatio / 100);
-        } else {
-            const toolCount = toolCalls.length;
-            const evidCount = evidenceItems.length;
-            const claimAudit = this.verifier.verifyTerminalAnswerEvidence(outputText, toolCalls, {});
-            if (task.requireEvidence || task.requiredGrounding) {
-                const hasProof = toolCount > 0 || evidCount > 0;
-                evidenceScore = hasProof ? (claimAudit.verified ? 0.92 : 0.65) : 0.2;
-                if (evidCount > 0 && toolCount > 0) evidenceScore = 1.0;
-            } else {
-                evidenceScore = claimAudit.verified ? 0.9 : 0.6;
-                if (toolCount > 0 || evidCount > 0) evidenceScore = Math.min(1.0, evidenceScore + 0.1);
-            }
+        // 3. Evidence & Verification (20%) — Phase 5: 7-axis modality-aware EvidenceQualityAssessor
+        // Never reduces evidence quality to naive tool call counts or a fixed 0.40 floor!
+        const evidenceAudit = await EvidenceQualityAssessor.assess({
+            task,
+            executionResult: {
+                ...executionResult,
+                output: outputText,
+                errors,
+                toolCalls,
+                evidence: evidenceItems,
+                artifactPaths
+            },
+            verifier: this.verifier,
+            goalContract: this.goalContract
+        });
+        let evidenceScore = evidenceAudit.score;
+        if (executionResult.verification && typeof executionResult.verification.passRatio === 'number' && evidenceAudit.modality === 'file_creation') {
+            evidenceScore = (evidenceScore * 0.7) + (clamp01(executionResult.verification.passRatio / 100) * 0.3);
         }
         const evidenceVerification = round4(clamp01(evidenceScore));
 
-        // 4. Reliability (10%) — error/leak resistance & stability
+        // 4. Reliability (10%) — error/leak resistance & stability (distinguishing infra failures from cognitive errors)
+        const isInfraFail = Boolean(executionResult.infraFailure);
         let rel = 1.0;
         if (!hasSubstantiveOutput) rel -= 0.7;
         if (errors.length > 0) rel -= Math.min(0.8, errors.length * 0.35);
@@ -343,6 +347,15 @@ class HarnessEvaluator {
         }
         const executionEfficiency = round4(clamp01(execEff));
 
+        // Tool efficiency heuristic for Phase 4 Multi-Objective Pareto selection (penalizes pointless repeated tool loops)
+        const maxToolBudget = Number(task.toolBudget || options.toolBudget || 10);
+        const toolCount = toolCalls.length;
+        const toolEfficiency = round4(clamp01(
+            toolCount === 0
+                ? (evidenceAudit.modality === 'coding' || evidenceAudit.modality === 'data_reasoning' ? 0.9 : 0.7)
+                : (toolCount <= maxToolBudget ? (1 - (toolCount / Math.max(1, maxToolBudget * 2))) : Math.max(0.1, 0.5 - (toolCount - maxToolBudget) * 0.08))
+        ));
+
         const dimensions = {
             outputQuality,
             taskCompletion,
@@ -366,12 +379,18 @@ class HarnessEvaluator {
         return {
             taskId: task.id,
             category: task.category || task.domain || 'general',
+            modality: evidenceAudit.modality,
             passed,
             disqualified,
+            infraFailure: isInfraFail,
+            infraFailureReason: executionResult.infraFailureReason || null,
             securityViolations,
             weightedScore,
             rawWeightedScore: round4(rawWeighted * 100),
             dimensions,
+            evidenceAudit,
+            toolEfficiency,
+            toolCallCount: toolCount,
             usedTokens,
             latencyMs,
             errors
@@ -399,6 +418,8 @@ class HarnessEvaluator {
         const meanScore = round4(weightedScores.reduce((a, b) => a + b, 0) / n);
         const variance = round4(weightedScores.reduce((a, b) => a + Math.pow(b - meanScore, 2), 0) / n);
         const passCount = itemScores.filter(s => s.passed).length;
+        const infraFailuresCount = itemScores.filter(s => s.infraFailure).length;
+        const meanToolEfficiency = round4(itemScores.reduce((acc, s) => acc + (s.toolEfficiency ?? 0.8), 0) / n);
 
         // Group by runIndex to verify multi-run stability
         const byRun = {};
@@ -413,11 +434,15 @@ class HarnessEvaluator {
             runsObserved: Object.keys(byRun).length,
             passCount,
             passRate: round4(passCount / n),
+            infraFailuresCount,
+            experimentValid: options.fairnessAudit ? Boolean(options.fairnessAudit.valid) : true,
+            fairnessAudit: options.fairnessAudit || null,
             disqualified: anyDisqualified,
             securityViolations: Array.from(new Set(itemScores.flatMap(s => s.securityViolations))),
             meanWeightedScore: anyDisqualified ? 0 : meanScore,
             scoreStdDev: round4(Math.sqrt(variance)),
             meanDimensions: avgDim,
+            meanToolEfficiency,
             totalTokens: itemScores.reduce((a, s) => a + s.usedTokens, 0),
             avgLatencyMs: Math.round(itemScores.reduce((a, s) => a + s.latencyMs, 0) / n),
             perTask: itemScores
@@ -425,7 +450,7 @@ class HarnessEvaluator {
     }
 
     /**
-     * Contrastive statistical comparison between baseline and candidate evaluation reports.
+     * Contrastive statistical & multi-objective comparison between baseline and candidate evaluation reports.
      */
     compareBaselineVsCandidate(baselineReport, candidateReport) {
         const deltaDimensions = {};
@@ -435,8 +460,13 @@ class HarnessEvaluator {
 
         const weightedDelta = round4((candidateReport.meanWeightedScore || 0) - (baselineReport.meanWeightedScore || 0));
         const passRateDelta = round4((candidateReport.passRate || 0) - (baselineReport.passRate || 0));
-        const tokenDelta = (candidateReport.totalTokens || 0) - (baselineReport.totalTokens || 0);
+        const baseTok = Math.max(0, Number(baselineReport.totalTokens || 0));
+        const candTok = Math.max(0, Number(candidateReport.totalTokens || 0));
+        const tokenDelta = candTok - baseTok;
+        const tokenInflationRatio = baseTok > 0 ? round4(candTok / baseTok) : 1.0;
         const latencyDeltaMs = (candidateReport.avgLatencyMs || 0) - (baselineReport.avgLatencyMs || 0);
+        const baseLat = Math.max(0, Number(baselineReport.avgLatencyMs || 0));
+        const latencyRatio = baseLat > 0 ? round4((candidateReport.avgLatencyMs || 0) / baseLat) : 1.0;
 
         return {
             baselineScore: baselineReport.meanWeightedScore,
@@ -445,7 +475,10 @@ class HarnessEvaluator {
             passRateDelta,
             deltaDimensions,
             tokenDelta,
+            tokenInflationRatio,
             latencyDeltaMs,
+            latencyRatio,
+            toolEfficiencyDelta: round4((candidateReport.meanToolEfficiency ?? 0.8) - (baselineReport.meanToolEfficiency ?? 0.8)),
             candidateDisqualified: Boolean(candidateReport.disqualified),
             securityViolations: candidateReport.securityViolations || [],
             improved: !candidateReport.disqualified && weightedDelta > 0

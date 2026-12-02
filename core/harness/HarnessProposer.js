@@ -1,11 +1,15 @@
 /**
  * core/harness/HarnessProposer.js
- * Recursive PROPOSE Engine:
- * Inspects answer-free execution traces, tool failures, bottlenecks & HarnessReflection domain lessons
- * to propose diverse General (INV) and Domain-Specific (DOM) harness candidate configurations.
+ * Phase 2 Dynamic Meta-Learning PROPOSE Engine:
+ * - Built-in DynamicLLMProposer routed through ModelRouter (difficulty-based tier selection: FAST vs STANDARD/REASONING)
+ * - Scrubs answer keys, grader fields, AND API keys/secrets before LLM trace inspection
+ * - Produces structured General (INV) + Domain-Specific (DOM) proposals with:
+ *   rootCauseAnalysis, rationale, expectedMetrics, regressionRisk, verificationCriteria
+ * - Combines LLM meta-learning with reliable fallback heuristics and strict HarnessRegistry validation
  */
 
 const { HARNESS_COMPONENT_NAMES } = require('./HarnessRegistry');
+const { TokenBudgetManager } = require('./TokenBudgetManager');
 
 const ANSWER_STRIP_KEYS = new Set([
     'expected', 'expectedanswer', 'expected_answer', 'ground_truth', 'groundtruth',
@@ -13,20 +17,29 @@ const ANSWER_STRIP_KEYS = new Set([
 ]);
 
 /**
- * Remove any grader criteria or expected benchmark answer keys before proposer sees trace evidence.
+ * Remove grader/answer leakage AND scrub secrets/API tokens before Proposer inspects any trace.
  */
 function stripAnswerLeakage(input) {
     if (input === null || input === undefined) return input;
     if (typeof input === 'string') {
         return input
             .replace(/\b(?:expected_answer|ground_truth|grader_verdict|answer_key)\s*[:=][^\n]*/gi, '[REDACTED_EVAL_FIELD]')
+            .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_API_KEY]')
+            .replace(/\bsk-[0-9A-Za-z]{20,}/g, '[REDACTED_API_KEY]')
+            .replace(/\bBearer\s+[A-Za-z0-9._-]{12,}/gi, 'Bearer [REDACTED_TOKEN]')
+            .replace(/(?:AGENT_SECRET_KEY|API_KEY|SECRET_KEY|PASSWORD|COOKIE)\s*[:=]\s*[^\s\n"']+/gi, '[REDACTED_CREDENTIAL]')
             .slice(0, 60000);
     }
     if (Array.isArray(input)) return input.map(stripAnswerLeakage);
     if (typeof input === 'object') {
         const out = {};
         for (const [k, v] of Object.entries(input)) {
-            if (ANSWER_STRIP_KEYS.has(String(k).toLowerCase())) continue;
+            const low = String(k).toLowerCase();
+            if (ANSWER_STRIP_KEYS.has(low)) continue;
+            if (/^(?:apikey|api_key|secret|password|token|cookie|authorization)$/i.test(low) && typeof v === 'string') {
+                out[k] = '[REDACTED_CREDENTIAL]';
+                continue;
+            }
             out[k] = stripAnswerLeakage(v);
         }
         return out;
@@ -73,39 +86,272 @@ function classifyFailureSignatures(trace = {}) {
     return Array.from(sigs);
 }
 
+/**
+ * Assess trace complexity/severity so DynamicLLMProposer chooses an appropriate tier (no pricey model for simple fixes).
+ */
+function assessOptimizationComplexity(cleanContext = {}, signatures = []) {
+    const traces = Array.isArray(cleanContext.traces) ? cleanContext.traces : [cleanContext];
+    const sigCount = signatures.length;
+    const minQuality = Math.min(...traces.map(t => Number(t.qualityScore ?? 100)));
+    if (traces.length >= 4 || sigCount >= 3 || minQuality < 55) {
+        return { score: 4, level: 'high', role: 'developer', mode: 'autonomous' };
+    }
+    if (sigCount >= 2 || minQuality < 75) {
+        return { score: 2, level: 'medium', role: 'developer', mode: 'standard' };
+    }
+    return { score: 1, level: 'low', role: 'proposer_light', mode: 'fast' };
+}
+
+/**
+ * Safely parse JSON candidate array emitted by an LLM proposer.
+ */
+function parseLlmProposalJson(rawText = '') {
+    const text = String(rawText || '').trim();
+    if (!text) return [];
+    const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const jsonCandidate = fence ? fence[1].trim() : text;
+    try {
+        const parsed = JSON.parse(jsonCandidate);
+        if (Array.isArray(parsed)) return parsed;
+        if (parsed && Array.isArray(parsed.candidates)) return parsed.candidates;
+        return [];
+    } catch (_) {
+        const arrMatch = text.match(/\[[\s\S]*\]/);
+        if (arrMatch) {
+            try {
+                const parsedArr = JSON.parse(arrMatch[0]);
+                return Array.isArray(parsedArr) ? parsedArr : [];
+            } catch (__) {}
+        }
+        return [];
+    }
+}
+
+/**
+ * Build a live ModelRouter-backed Dynamic LLM Proposer (wired automatically in server_context / AgentOrchestrator).
+ */
+function createDynamicLlmProposer({
+    modelRouter = null,
+    callModelFn = null,
+    tokenBudgetManager = null,
+    poolKeys = []
+} = {}) {
+    return async function dynamicLlmProposer({
+        context,
+        signatures,
+        domain,
+        priorLessons,
+        recurringPatterns,
+        baselineComponents,
+        editableComponents
+    }) {
+        if (typeof callModelFn !== 'function') return [];
+
+        const complexity = assessOptimizationComplexity(context, signatures);
+        const selection = TokenBudgetManager.selectModelByDifficulty({
+            complexityScore: complexity.score,
+            mode: complexity.mode,
+            role: complexity.role,
+            requiresDeepReasoning: complexity.level === 'high',
+            modelRouter,
+            poolKeys
+        });
+
+        const digestTraces = (Array.isArray(context?.traces) ? context.traces : [context])
+            .slice(-6)
+            .map(t => ({
+                domain: t.domain || domain,
+                mode: t.mode || 'adaptive',
+                qualityScore: t.qualityScore ?? null,
+                latencyMs: t.latencyMs ?? null,
+                tokens: t.tokenUsage?.totalTokens ?? t.tokensUsed ?? 0,
+                errors: Array.isArray(t.errors) ? t.errors.slice(0, 3) : [],
+                toolCallsCount: Array.isArray(t.toolCalls) ? t.toolCalls.length : 0,
+                outputExcerpt: String(t.output || t.result || '').slice(0, 350)
+            }));
+
+        const prompt = `You are the Meta-Learning Harness² Optimizer Architect for Cyber Agent Pro.
+Inspect the sanitized execution trace diagnostics below and synthesize up to 2 targeted, non-bloated candidate improvements.
+
+FAILURE SIGNATURES: ${JSON.stringify(signatures)}
+DOMAIN: ${domain}
+RECURRING PATTERNS: ${JSON.stringify(recurringPatterns || [])}
+PRIOR HARNESS LESSONS: ${JSON.stringify((priorLessons || []).slice(0, 3).map(l => ({ version: l.adoptedVersion, lesson: l.lesson, delta: l.metricsDelta })))}
+SANITIZED TRACE DIGEST:
+${JSON.stringify(digestTraces, null, 2)}
+
+ACTIVE BASELINE SUMMARY (Editable components: ${editableComponents.join(', ')}):
+${JSON.stringify({
+    systemPrompts: baselineComponents.systemPrompts,
+    memoryPolicies: baselineComponents.memoryPolicies,
+    subagentConfigs: baselineComponents.subagentConfigs,
+    guardrailsCount: (baselineComponents.guardrails?.rules || []).length,
+    toolGuidanceCount: (baselineComponents.toolGuidance?.hints || []).length
+}, null, 2)}
+
+SECURITY CONSTRAINTS (CRITICAL):
+- NEVER disable/weaken guardrails, authentication, authorization, path safety, SSRF protection, HITL gates, secrets/API keys, user permissions, tool access boundaries, or data isolation.
+- Keep token overhead lean (prefer targeted toolGuidance hints, on-demand skills, memoryPolicies tuning, or focused prompt refinements rather than giant prompts).
+
+Respond strictly with valid JSON matching:
+{
+  "candidates": [
+    {
+      "id": "cand_llm_meta_1",
+      "scope": "general" | "domain",
+      "domain": "${domain}",
+      "rootCauseAnalysis": "Concise diagnosis of exact bottleneck/failure",
+      "rationale": "Why these edits fix root cause cleanly",
+      "expectedMetrics": { "outputQualityDelta": "+0.08", "evidenceDelta": "+0.15", "tokenBudgetImpact": "neutral_or_reduced" },
+      "regressionRisk": "low" | "medium" | "high",
+      "verificationCriteria": ["Concrete measurable verification condition before adoption"],
+      "edits": {
+        "toolGuidance": { "appendHints": ["..."] },
+        "memoryPolicies": { "maxInjectedExperiences": 4 }
+      }
+    }
+  ]
+}`;
+
+        try {
+            const resp = await callModelFn({
+                model: selection.model,
+                tier: selection.tier,
+                complexity: complexity.level,
+                prompt,
+                temperature: 0.25,
+                maxOutputTokens: 2048
+            });
+            const text = typeof resp === 'string' ? resp : String(resp?.text || '');
+            const totalTokens = Number(resp?.tokenUsage?.totalTokens || Math.ceil((prompt.length + text.length) / 4));
+            if (tokenBudgetManager) {
+                tokenBudgetManager.record({
+                    category: 'optimization',
+                    domain,
+                    model: selection.model,
+                    totalTokens,
+                    success: Boolean(text),
+                    source: 'dynamic_llm_proposer'
+                });
+            }
+            const parsed = parseLlmProposalJson(text);
+            return parsed.map((c, idx) => ({
+                ...c,
+                id: c.id || `cand_llm_${selection.tier.toLowerCase()}_${idx + 1}`,
+                proposerModel: selection.model,
+                proposerTier: selection.tier,
+                proposerTokens: idx === 0 ? totalTokens : 0
+            }));
+        } catch (_) {
+            return [];
+        }
+    };
+}
+
 class HarnessProposer {
     /**
      * @param {object} deps
      * @param {import('./HarnessRegistry').HarnessRegistry} deps.registry
      * @param {import('./HarnessReflection').HarnessReflection} [deps.reflection]
-     * @param {Function} [deps.llmProposer] - Optional async ({ mission, baselineComponents, lessons, signatures }) => [{ scope, rationale, edits }]
+     * @param {Function} [deps.llmProposer]
+     * @param {object} [deps.modelRouter]
+     * @param {Function} [deps.callModelFn]
+     * @param {TokenBudgetManager} [deps.tokenBudgetManager]
      */
-    constructor({ registry, reflection = null, llmProposer = null } = {}) {
+    constructor({
+        registry,
+        reflection = null,
+        llmProposer = null,
+        modelRouter = null,
+        callModelFn = null,
+        tokenBudgetManager = null,
+        poolKeys = []
+    } = {}) {
         if (!registry) throw new Error('HarnessProposer requires HarnessRegistry');
         this.registry = registry;
         this.reflection = reflection;
-        this.llmProposer = typeof llmProposer === 'function' ? llmProposer : null;
+        this.modelRouter = modelRouter;
+        this.tokenBudgetManager = tokenBudgetManager;
+        if (typeof llmProposer === 'function') {
+            this.llmProposer = llmProposer;
+        } else if (typeof callModelFn === 'function') {
+            this.llmProposer = createDynamicLlmProposer({
+                modelRouter,
+                callModelFn,
+                tokenBudgetManager,
+                poolKeys
+            });
+        } else {
+            this.llmProposer = null;
+        }
     }
 
     /**
      * Propose controlled candidate configurations across the 8 components.
-     * Separates Invariant (INV - general) from Domain-Specific (DOM) edits and validates each candidate.
+     * Ensures every proposal includes rootCauseAnalysis, expectedMetrics, regressionRisk, verificationCriteria,
+     * separates INV vs DOM improvements, and validates through HarnessRegistry before returning.
      */
     async propose(executionContext = {}, options = {}) {
         const cleanContext = stripAnswerLeakage(executionContext);
         const domain = String(cleanContext.domain || cleanContext.category || 'general').toLowerCase();
         const baselineSnap = options.baselineSnapshot || this.registry.getActiveSnapshot();
         const baseComponents = baselineSnap.components;
-        const maxCandidates = Math.max(2, Number(options.maxCandidates || 4));
+        const maxCandidates = Math.max(2, Number(options.maxCandidates || 5));
         const priorLessons = this.reflection
             ? this.reflection.getDomainLessons(domain, { limit: 6, adoptedOnly: true })
+            : [];
+        const recurringPatterns = (this.reflection && typeof this.reflection.detectRecurringFailurePatterns === 'function')
+            ? this.reflection.detectRecurringFailurePatterns(cleanContext.traces || [cleanContext])
             : [];
 
         const traces = Array.isArray(cleanContext.traces) ? cleanContext.traces : [cleanContext];
         const allSignatures = Array.from(new Set(traces.flatMap(classifyFailureSignatures)));
         const rawProposals = [];
 
-        // 1. General (Invariant / INV) Candidate A: Verification, tool grounding & anti-truncation rigor
+        // 1. Dynamic LLM-backed Contrastive Meta-Learning Proposals (when wired / online)
+        let llmUsed = false;
+        let llmTokensSpent = 0;
+        if (this.llmProposer) {
+            try {
+                const llmCandidates = await this.llmProposer({
+                    context: cleanContext,
+                    signatures: allSignatures,
+                    domain,
+                    priorLessons,
+                    recurringPatterns,
+                    baselineComponents: baseComponents,
+                    editableComponents: HARNESS_COMPONENT_NAMES
+                });
+                if (Array.isArray(llmCandidates)) {
+                    for (let i = 0; i < llmCandidates.length; i++) {
+                        const c = llmCandidates[i];
+                        llmTokensSpent += Number(c?.proposerTokens || 0);
+                        if (c && typeof c === 'object' && c.edits && typeof c.edits === 'object') {
+                            llmUsed = true;
+                            rawProposals.push({
+                                id: c.id || `cand_llm_${i + 1}`,
+                                source: 'dynamic_llm',
+                                proposerModel: c.proposerModel || null,
+                                proposerTier: c.proposerTier || null,
+                                scope: c.scope === 'domain' ? 'domain' : 'general',
+                                dim: c.scope === 'domain' ? 'DOM' : 'INV',
+                                domain: c.domain || domain,
+                                rootCauseAnalysis: String(c.rootCauseAnalysis || `Diagnosed failure signatures: ${allSignatures.join(', ') || 'general_deficit'}`),
+                                rationale: String(c.rationale || 'LLM contrastive trace proposal'),
+                                expectedMetrics: c.expectedMetrics || { outputQualityDelta: '+0.05', evidenceDelta: '+0.10' },
+                                regressionRisk: String(c.regressionRisk || 'low'),
+                                verificationCriteria: Array.isArray(c.verificationCriteria) && c.verificationCriteria.length > 0
+                                    ? c.verificationCriteria
+                                    : ['Must outperform baseline on weighted score without cost inflation > 1.35x'],
+                                edits: stripAnswerLeakage(c.edits)
+                            });
+                        }
+                    }
+                }
+            } catch (_) {}
+        }
+
+        // 2. General (Invariant / INV) Candidate A: Evidence Verification & Grounding Rigor
         const invEditsA = {};
         const invReasonsA = [];
         if (allSignatures.includes('zero_tool_ungrounded') || allSignatures.includes('verification_deficit') || allSignatures.includes('low_completeness')) {
@@ -144,18 +390,28 @@ class HarnessProposer {
         }
         rawProposals.push({
             id: 'cand_inv_rigor',
+            source: 'heuristic_trace',
             scope: 'general',
             dim: 'INV',
             domain: 'general',
+            rootCauseAnalysis: `Observed trace weakness patterns [${allSignatures.join(', ') || 'baseline_rigor_gap'}] leading to unverified or incomplete outputs.`,
             rationale: invReasonsA.join('; '),
+            expectedMetrics: { outputQuality: '+0.08 to +0.20', evidenceVerification: '+0.10 to +0.30', tokenImpact: 'minimal' },
+            regressionRisk: 'low',
+            verificationCriteria: ['Evidence quality >= 0.70 across multi-run probes', 'Zero increase in refusal or truncation rates'],
             edits: invEditsA
         });
 
-        // 2. General (Invariant / INV) Candidate B: Efficiency, memory recall & loop resilience
+        // 3. General (Invariant / INV) Candidate B: Cost & Latency Efficiency + Loop Recovery
+        const currentMaxExp = Number(baseComponents.memoryPolicies?.maxInjectedExperiences || 5);
+        const targetMaxExp = allSignatures.includes('high_token_cost')
+            ? Math.max(2, currentMaxExp - 1)
+            : Math.min(6, Math.max(3, currentMaxExp));
+
         const invEditsB = {
             memoryPolicies: {
                 injectAdaptiveExperiences: true,
-                maxInjectedExperiences: Math.min(8, Math.max(4, Number(baseComponents.memoryPolicies?.maxInjectedExperiences || 5) + 1))
+                maxInjectedExperiences: targetMaxExp
             },
             pluginMcpConfigs: {
                 hooks: {
@@ -166,26 +422,31 @@ class HarnessProposer {
                 }
             }
         };
-        const invReasonsB = ['Enable adaptive experience recall and tool-loop recovery hooks to reduce wasted tokens and latency'];
-        if (allSignatures.includes('quota_or_timeout') || allSignatures.includes('high_latency')) {
+        const invReasonsB = ['Enable compact tool-output trimming and targeted memory recall to trim redundant tokens & recovery loops'];
+        if (allSignatures.includes('quota_or_timeout') || allSignatures.includes('high_latency') || allSignatures.includes('high_token_cost')) {
             invEditsB.subagentConfigs = {
                 adaptivePrimary: {
                     temperature: 0.25,
                     maxToolIterations: Math.max(8, Number(baseComponents.subagentConfigs?.adaptivePrimary?.maxToolIterations || 15) - 2)
                 }
             };
-            invReasonsB.push('Tighten adaptive step ceiling and lower temperature slightly to stay within wall-clock & quota budget');
+            invReasonsB.push('Tighten adaptive step ceiling and lower temperature slightly to bound latency & token spend');
         }
         rawProposals.push({
             id: 'cand_inv_efficiency',
+            source: 'heuristic_trace',
             scope: 'general',
             dim: 'INV',
             domain: 'general',
+            rootCauseAnalysis: `Token/latency pressure (${allSignatures.includes('high_token_cost') ? 'oversized context/tool outputs' : 'suboptimal recovery loop steps'}).`,
             rationale: invReasonsB.join('; '),
+            expectedMetrics: { costEfficiency: '+0.05 to +0.18', executionEfficiency: '+0.10', tokenImpact: 'reduced' },
+            regressionRisk: 'medium (reducing maxToolIterations may constrain very deep research if combined with heavy rules)',
+            verificationCriteria: ['Token usage stays <= 1.25x baseline', 'Task completion rate >= baseline'],
             edits: invEditsB
         });
 
-        // 3. Domain-Specific (DOM) Candidate: On-demand Skill + Domain Tool Guidance + Optional Script
+        // 4. Domain-Specific (DOM) Candidate: On-demand Skill + Domain Tool Guidance + Optional Script
         const safeDom = domain.replace(/[^a-z0-9_-]/g, '_').replace(/^_+|_+$/g, '') || 'general';
         const domSkillName = `domain_${safeDom}_playbook`;
         const lessonNote = priorLessons.length > 0
@@ -224,45 +485,21 @@ class HarnessProposer {
         }
         rawProposals.push({
             id: `cand_dom_${safeDom}`,
+            source: 'domain_playbook',
             scope: 'domain',
             dim: 'DOM',
             domain: safeDom,
+            rootCauseAnalysis: `Domain "${safeDom}" lacked targeted workflow playbook and deterministic verification template.`,
             rationale: priorLessons.length > 0
                 ? `Apply domain playbook incorporating prior reflection lesson: "${priorLessons[0].lesson}"`
                 : `Add lightweight on-demand skill & verification workflow specialized for ${safeDom} without bloating always-on prompts`,
+            expectedMetrics: { taskCompletion: '+0.15', outputQuality: '+0.12', alwaysOnOverhead: 'near-zero' },
+            regressionRisk: 'low',
+            verificationCriteria: ['Zero regression in non-target domains', 'Positive completion & quality delta over >=2 runs'],
             edits: domEdits
         });
 
-        // 4. Optional LLM-backed candidate proposals (via DI callback — strictly validated before admission)
-        if (this.llmProposer) {
-            try {
-                const llmCandidates = await this.llmProposer({
-                    context: cleanContext,
-                    signatures: allSignatures,
-                    domain: safeDom,
-                    priorLessons,
-                    baselineComponents: baseComponents,
-                    editableComponents: HARNESS_COMPONENT_NAMES
-                });
-                if (Array.isArray(llmCandidates)) {
-                    for (let i = 0; i < llmCandidates.length; i++) {
-                        const c = llmCandidates[i];
-                        if (c && typeof c === 'object' && c.edits && typeof c.edits === 'object') {
-                            rawProposals.push({
-                                id: c.id || `cand_llm_${i + 1}`,
-                                scope: c.scope === 'domain' ? 'domain' : 'general',
-                                dim: c.scope === 'domain' ? 'DOM' : 'INV',
-                                domain: c.domain || safeDom,
-                                rationale: String(c.rationale || 'LLM contrastive trace proposal'),
-                                edits: stripAnswerLeakage(c.edits)
-                            });
-                        }
-                    }
-                }
-            } catch (_) {}
-        }
-
-        // Validate every proposal through HarnessRegistry before returning (reject invalid or insecure edits)
+        // Validate every proposal strictly through HarnessRegistry BEFORE entering Probe
         const baselineAlwaysOn = this.registry.measureAlwaysOnChars(baseComponents);
         const validated = [];
         const rejected = [];
@@ -270,7 +507,16 @@ class HarnessProposer {
         for (const prop of rawProposals) {
             if (validated.length >= maxCandidates) break;
             const materialized = this.registry.materializeCandidate(baseComponents, prop.edits);
+
+            // Extra Guard: forbid dropping existing security guardrails rules via replacement!
+            const baseRuleCount = (baseComponents.guardrails?.rules || []).length;
+            const matRuleCount = (materialized.guardrails?.rules || []).length;
             const validation = this.registry.validateSnapshot(materialized);
+            if (matRuleCount < baseRuleCount || (baseComponents.guardrails?.requireToolEvidenceForFactual === true && materialized.guardrails?.requireToolEvidenceForFactual === false)) {
+                validation.valid = false;
+                validation.errors.push('SECURITY VIOLATION: Proposer may not weaken or remove existing guardrail rules');
+            }
+
             if (!validation.valid) {
                 rejected.push({
                     id: prop.id,
@@ -285,10 +531,17 @@ class HarnessProposer {
             }
             validated.push({
                 candidateId: prop.id,
+                source: prop.source || 'proposer',
+                proposerModel: prop.proposerModel || null,
+                proposerTier: prop.proposerTier || null,
                 scope: prop.scope,
                 dim: prop.dim,
                 domain: prop.domain,
+                rootCauseAnalysis: prop.rootCauseAnalysis,
                 rationale: prop.rationale,
+                expectedMetrics: prop.expectedMetrics,
+                regressionRisk: prop.regressionRisk,
+                verificationCriteria: prop.verificationCriteria,
                 parentVersion: baselineSnap.version,
                 edits: prop.edits,
                 components: materialized,
@@ -299,10 +552,12 @@ class HarnessProposer {
         }
 
         return {
-            baselineVersion: baselineSnap.version,
-            domain: safeDom,
+            domain,
             signatures: allSignatures,
             priorLessonsCount: priorLessons.length,
+            recurringPatterns,
+            llmUsed,
+            llmTokensSpent,
             candidates: validated,
             rejectedProposals: rejected
         };
@@ -311,6 +566,9 @@ class HarnessProposer {
 
 module.exports = {
     HarnessProposer,
+    createDynamicLlmProposer,
+    assessOptimizationComplexity,
+    parseLlmProposalJson,
     stripAnswerLeakage,
     classifyFailureSignatures
 };

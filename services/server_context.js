@@ -802,6 +802,13 @@ function extractContentAndJobLinks(rawHtml, baseUrl) {
     const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(rawHtml);
     const title = titleMatch ? titleMatch[1].trim() : baseUrl;
 
+    // Preserve Schema.org JSON-LD blocks before <script> tags are stripped later
+    let jsonLdMetaHeader = '';
+    try {
+        const { extractJsonLdSummary } = require('./web_reader');
+        jsonLdMetaHeader = extractJsonLdSummary(rawHtml);
+    } catch (_) {}
+
     // 0. Trích xuất Academic Repository <meta name="citation_*"> tags (citation_pdf_url, citation_doi, citation_title, citation_author)
     // để DSpace/EPrints/OJS/HAL repositories luôn lộ link tải PDF trực tiếp ở đầu kết quả trước khi cắt 45KB.
     const metaFields = [];
@@ -936,7 +943,7 @@ function extractContentAndJobLinks(rawHtml, baseUrl) {
         }
     }
 
-    return { title, cleanText: (academicMetaHeader + cleanText).trim(), deepJobLinks };
+    return { title, cleanText: (academicMetaHeader + cleanText + jsonLdMetaHeader).trim(), deepJobLinks };
 }
 
 // Hàm tra cứu đa nguồn Internet (Ưu tiên Tavily/Serper nếu có key trong .env -> tự động fallback bộ search miễn phí + Real Browser Web Search)
@@ -1256,13 +1263,18 @@ function getOrchestrator() {
             adaptivePlanner,
             harnessRegistry: globalHarnessRegistry,
             harnessOptimizer: globalHarnessOptimizer,
+            enableAutoHarnessOptimize: true,
             useCustomAi: process.env.USE_CUSTOM_AI === 'true'
         });
+
+        if (typeof globalHarnessOptimizer.bindOrchestrator === 'function') {
+            globalHarnessOptimizer.bindOrchestrator(globalOrchestrator);
+        }
 
         globalCacheManager = new ContextCacheManager(apiKey);
         globalGrounding = new GeminiGrounding(apiKey);
 
-        console.log('🚀 Ultimate Multi-Agent Orchestrator + Harness² Engine initialized');
+        console.log('🚀 Ultimate Multi-Agent Orchestrator + Harness² V10 Meta-Learning Engine initialized');
     }
 
     return {
@@ -1273,6 +1285,34 @@ function getOrchestrator() {
         globalHarnessRegistry,
         globalHarnessOptimizer
     };
+}
+
+function recoverHarnessJobs() {
+    try {
+        if (!process.env.GEMINI_API_KEY) return [];
+        const { globalHarnessOptimizer } = getOrchestrator();
+        if (globalHarnessOptimizer && typeof globalHarnessOptimizer.recoverInterruptedJobs === 'function') {
+            const resumed = globalHarnessOptimizer.recoverInterruptedJobs();
+            if (resumed.length > 0) {
+                console.log(`🔄 [HarnessLifecycle] Resumed ${resumed.length} interrupted optimization job(s): ${resumed.join(', ')}`);
+            }
+            return resumed;
+        }
+    } catch (err) {
+        console.warn('⚠️ [HarnessLifecycle] Job recovery skipped:', err.message);
+    }
+    return [];
+}
+
+async function shutdownHarness() {
+    try {
+        if (globalHarnessOptimizer && typeof globalHarnessOptimizer.shutdown === 'function') {
+            return await globalHarnessOptimizer.shutdown({ timeoutMs: 4000 });
+        }
+    } catch (err) {
+        console.warn('⚠️ [HarnessLifecycle] Shutdown warning:', err.message);
+    }
+    return { drained: true };
 }
 
 function resetOrchestrator() {
@@ -1336,5 +1376,7 @@ module.exports = {
     multiSourceWebSearch,
     PerformanceBenchmark,
     getOrchestrator,
-    resetOrchestrator
+    resetOrchestrator,
+    recoverHarnessJobs,
+    shutdownHarness
 };

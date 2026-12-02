@@ -1,9 +1,9 @@
 /**
  * core/harness/HarnessOptimizer.js
- * Top-Level Google Research Harness² Recursive Self-Optimization Engine:
- *   Execution Trace -> Trigger Governance -> Propose (INV + DOM) -> Probe (Isolated, Controlled)
- *   -> Compose (Contrastive, Conflict-Free) -> Evaluate (Weighted + Security Disqualify)
- *   -> Adoption Manager -> Versioned Registry + Separated HarnessReflection Library -> Future Executions.
+ * V10 Top-Level Autonomous Meta-Learning & Recursive Self-Optimization Engine:
+ *   Execution Trace -> TraceCollector -> TriggerPolicy -> Persistent StateManager/Scheduler
+ *   -> Dynamic Propose (LLM + INV/DOM) -> Fair Isolated Pinned Probe -> Pareto Compose
+ *   -> Multi-Axis Evidence Evaluation -> Multi-Objective Adoption/Rollback -> Evolutionary Reflection.
  */
 
 const { HarnessRegistry } = require('./HarnessRegistry');
@@ -13,6 +13,15 @@ const { HarnessProposer, stripAnswerLeakage } = require('./HarnessProposer');
 const { HarnessProbeRunner } = require('./HarnessProbeRunner');
 const { HarnessComposer } = require('./HarnessComposer');
 const { HarnessAdoptionManager } = require('./HarnessAdoptionManager');
+const { ExperimentResourceController } = require('./ExperimentResourceController');
+const { TokenBudgetManager } = require('./TokenBudgetManager');
+const {
+    ExecutionTraceCollector,
+    HarnessTriggerPolicy,
+    HarnessExecutionAdapter,
+    HarnessOptimizationStateManager,
+    BackgroundOptimizationScheduler
+} = require('./HarnessLifecycle');
 
 class HarnessOptimizer {
     /**
@@ -20,7 +29,11 @@ class HarnessOptimizer {
      */
     constructor(options = {}) {
         this.baseDir = options.baseDir || process.cwd();
+        this.modelRouter = options.modelRouter || null;
+        this.defaultExecutor = typeof options.defaultExecutor === 'function' ? options.defaultExecutor : null;
+
         this.registry = options.registry || new HarnessRegistry(this.baseDir, options.registryOptions || {});
+        this.tokenBudgetManager = options.tokenBudgetManager || new TokenBudgetManager(this.baseDir, options.budgetOptions || {});
         this.evaluator = options.evaluator || new HarnessEvaluator(this.baseDir, {
             verifier: options.verifier,
             perfBenchmark: options.perfBenchmark,
@@ -32,11 +45,23 @@ class HarnessOptimizer {
         this.proposer = options.proposer || new HarnessProposer({
             registry: this.registry,
             reflection: this.reflection,
-            llmProposer: options.llmProposer || null
+            llmProposer: options.llmProposer || null,
+            modelRouter: this.modelRouter,
+            callModelFn: options.callModelFn || null,
+            tokenBudgetManager: this.tokenBudgetManager,
+            poolKeys: options.poolKeys || []
+        });
+        this.resourceController = options.resourceController || new ExperimentResourceController({
+            modelRouter: this.modelRouter,
+            healthOptions: options.healthOptions || {},
+            retryPolicy: options.retryPolicy || {},
+            invalidationPolicy: options.invalidationPolicy || {}
         });
         this.probeRunner = options.probeRunner || new HarnessProbeRunner({
             registry: this.registry,
-            baseDir: this.baseDir
+            baseDir: this.baseDir,
+            resourceController: this.resourceController,
+            modelRouter: this.modelRouter
         });
         this.composer = options.composer || new HarnessComposer({
             registry: this.registry,
@@ -48,25 +73,87 @@ class HarnessOptimizer {
             policy: options.adoptionPolicy || {}
         });
 
+        this.traceCollector = options.traceCollector || new ExecutionTraceCollector(this.baseDir);
         this.triggerPolicy = {
             minComplexityScore: 2,
             qualityThreshold: 82,
             latencyThresholdMs: 90000,
             cooldownMs: 60000,
             maxOptimizationBudgetTokens: 120000,
+            windowSize: 6,
+            windowFailureRateThreshold: 0.25,
+            experienceMilestoneStep: 10,
             ...(options.triggerPolicy || {})
         };
-
-        this._lastOptimizationAt = 0;
-        this._optimizationTokensSpent = 0;
-        this._runningCount = 0;
+        this.triggerPolicyEngine = options.triggerPolicyEngine || new HarnessTriggerPolicy(this.triggerPolicy);
+        this.stateManager = options.stateManager || new HarnessOptimizationStateManager(this.baseDir);
         this._maxConcurrent = Number(options.maxConcurrent || 1);
+        this.scheduler = options.scheduler || new BackgroundOptimizationScheduler({
+            optimizer: this,
+            stateManager: this.stateManager,
+            maxConcurrent: this._maxConcurrent
+        });
+
+        // Restore persistent runtime counters across restarts (Phase 1 & 11)
+        const persistedMeta = this.stateManager.loadOptimizerRuntimeMeta();
+        this._lastOptimizationAt = Number(persistedMeta.lastOptimizationAt || 0);
+        this._optimizationTokensSpent = Number(persistedMeta.optimizationTokensSpent || 0);
+        this._runningCount = 0;
         this._mutexQueue = Promise.resolve();
         this._backgroundJobs = new Map();
     }
 
     /**
-     * Serialize mutating optimization cycles cleanly so concurrent optimization calls never corrupt registry state.
+     * Attach live AgentOrchestrator so background optimization & restart recovery use real execution automatically.
+     */
+    bindOrchestrator(orchestrator) {
+        if (!orchestrator) return this;
+        if (!this.modelRouter && orchestrator.modelRouter) {
+            this.modelRouter = orchestrator.modelRouter;
+            this.resourceController.modelRouter = orchestrator.modelRouter;
+            this.probeRunner.modelRouter = orchestrator.modelRouter;
+            this.proposer.modelRouter = orchestrator.modelRouter;
+        }
+        this.defaultExecutor = HarnessExecutionAdapter.createOrchestratorExecutor(orchestrator);
+
+        // Auto-wire live Dynamic LLM Proposer onto AgentOrchestrator._callModelApi if not explicitly injected
+        if (!this.proposer.llmProposer && typeof orchestrator._callModelApi === 'function') {
+            const { createDynamicLlmProposer } = require('./HarnessProposer');
+            this.proposer.llmProposer = createDynamicLlmProposer({
+                modelRouter: this.modelRouter,
+                tokenBudgetManager: this.tokenBudgetManager,
+                poolKeys: orchestrator.apiKeys || [],
+                callModelFn: async ({ model, prompt, temperature, maxOutputTokens }) => {
+                    const body = {
+                        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                        generationConfig: {
+                            temperature: temperature ?? 0.25,
+                            maxOutputTokens: maxOutputTokens || 2048
+                        }
+                    };
+                    const res = await orchestrator._callModelApi({
+                        modelName: model,
+                        requestBody: body,
+                        timeoutMs: 30000,
+                        maxApiRetries: 0
+                    });
+                    if (!res || !res.ok) return { text: '', tokenUsage: { totalTokens: 0 } };
+                    const data = await res.json();
+                    const parts = data?.candidates?.[0]?.content?.parts || [];
+                    const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join('\n').trim()
+                        || parts.filter(p => p.text).map(p => p.text).join('\n').trim();
+                    const usage = orchestrator._extractTokensFromResponseData
+                        ? orchestrator._extractTokensFromResponseData(data, body, text)
+                        : { totalTokens: data?.usageMetadata?.totalTokenCount || 0 };
+                    return { text, tokenUsage: usage };
+                }
+            });
+        }
+        return this;
+    }
+
+    /**
+     * In-process + cross-process lock serialization so concurrent cycles never corrupt registry or jobs.
      */
     async _withLock(fn) {
         let release;
@@ -75,78 +162,114 @@ class HarnessOptimizer {
         this._mutexQueue = next;
         await prev;
         try {
-            return await fn();
+            return await this.stateManager.withLock(fn);
         } finally {
             release();
         }
     }
 
     /**
-     * Decide whether an execution trace warrants expensive Harness² recursive optimization.
-     * Prevents wasting tokens optimizing trivial 'fast' clean queries.
+     * Evaluate whether an execution trace warrants triggering Harness² optimization.
      */
     shouldTriggerOptimization(trace = {}, opts = {}) {
-        if (opts.force === true) {
-            return { trigger: true, reason: 'explicit_force_trigger' };
-        }
-        if (trace.isBenchmark && !opts.allowBenchmarkTrigger) {
-            return { trigger: false, reason: 'benchmark_auto_trigger_suppressed' };
-        }
-        const now = Date.now();
-        if (now - this._lastOptimizationAt < this.triggerPolicy.cooldownMs && !opts.ignoreCooldown) {
-            return { trigger: false, reason: 'cooldown_active' };
-        }
-        if (this._optimizationTokensSpent >= this.triggerPolicy.maxOptimizationBudgetTokens && !opts.ignoreBudget) {
-            return { trigger: false, reason: 'optimization_token_budget_exhausted' };
-        }
-        if (this._runningCount >= this._maxConcurrent) {
-            return { trigger: false, reason: 'concurrency_limit_reached' };
-        }
-
-        const qualityScore = Number(trace.qualityScore ?? 100);
-        const verified = trace.verification ? trace.verification.verified !== false : true;
-        const errCount = Array.isArray(trace.errors) ? trace.errors.length : (trace.error ? 1 : 0);
-        const latencyMs = Number(trace.latencyMs || 0);
-        const mode = String(trace.mode || 'standard').toLowerCase();
-        const complexity = Number(trace.complexityScore ?? (mode === 'fast' ? 1 : 2));
-
-        // Skip trivial fast tasks when clean & high quality
-        if (mode === 'fast' && errCount === 0 && verified && qualityScore >= this.triggerPolicy.qualityThreshold) {
-            return { trigger: false, reason: 'trivial_fast_task_clean' };
-        }
-        if (complexity < this.triggerPolicy.minComplexityScore && errCount === 0 && verified && qualityScore >= this.triggerPolicy.qualityThreshold) {
-            return { trigger: false, reason: 'below_complexity_and_quality_thresholds' };
-        }
-
-        if (!verified) return { trigger: true, reason: 'verification_deficit' };
-        if (errCount > 0) return { trigger: true, reason: 'execution_errors_detected' };
-        if (qualityScore < this.triggerPolicy.qualityThreshold) return { trigger: true, reason: `low_quality_score_${qualityScore}` };
-        if (latencyMs > this.triggerPolicy.latencyThresholdMs) return { trigger: true, reason: `high_latency_${latencyMs}ms` };
-
-        return { trigger: false, reason: 'clean_high_performing_trace' };
+        return this.triggerPolicyEngine.evaluate(trace, {
+            lastOptimizationAt: this._lastOptimizationAt,
+            optimizationTokensSpent: this._optimizationTokensSpent,
+            runningCount: this._runningCount,
+            maxConcurrent: this._maxConcurrent,
+            tokenBudgetManager: this.tokenBudgetManager,
+            healthMonitor: this.resourceController.healthMonitor,
+            modelRouter: this.modelRouter,
+            pinnedModel: opts.model || process.env.GEMINI_MODEL || 'gemini-3.5-flash',
+            recentTraces: this.traceCollector.getRecentTraces({ domain: trace.domain || null, limit: 12 }),
+            experienceCount: opts.experienceCount || trace.experienceCountSnapshot || 0,
+            lastOptimizedExperienceCount: this.traceCollector.getLastOptimizedExperienceCount()
+        }, opts);
     }
 
     /**
-     * Full closed-loop Propose -> Probe -> Compose -> Evaluate -> Adopt -> Reflect cycle.
-     * Supports sequential recursion depth `k >= 1` (`sequentialRounds`).
+     * Automatic Phase 1 Entrypoint: ingest trace from any completed task -> analyze window -> conditionally schedule background optimization.
+     */
+    ingestCompletedTaskTrace(trace = {}, opts = {}) {
+        const stored = this.traceCollector.recordTrace(trace);
+        const autoAllowed = opts.autoOptimize === true
+            || process.env.HARNESS2_AUTO_OPTIMIZE === 'true'
+            || Boolean(this.defaultExecutor);
+
+        if (!autoAllowed && opts.force !== true) {
+            return { recorded: true, traceId: stored.traceId, scheduled: false, reason: 'auto_optimize_not_bound' };
+        }
+
+        const recentTraces = this.traceCollector.getRecentTraces({ domain: stored.domain, limit: 10 });
+        const windowStats = this.traceCollector.analyzeTraceWindow(recentTraces);
+        const check = this.shouldTriggerOptimization(trace, opts);
+        if (!check.trigger) {
+            return { recorded: true, traceId: stored.traceId, windowStats, scheduled: false, reason: check.reason };
+        }
+
+        const execFn = opts.executor || this.defaultExecutor;
+        if (typeof execFn !== 'function') {
+            return { recorded: true, traceId: stored.traceId, windowStats, scheduled: false, reason: 'no_executor_bound' };
+        }
+
+        const sched = this.scheduler.schedule({
+            trace: {
+                ...stored,
+                traces: recentTraces.slice(-4),
+                windowStats
+            },
+            tasks: opts.tasks || null,
+            executor: execFn,
+            policyOverrides: opts.policyOverrides || {},
+            controlInvariants: opts.controlInvariants || {},
+            reason: check.reason
+        });
+
+        return {
+            recorded: true,
+            traceId: stored.traceId,
+            windowStats,
+            ...sched
+        };
+    }
+
+    /**
+     * Full closed-loop Propose -> Fair Probe -> Pareto Compose -> Evaluate -> Adopt -> Reflect cycle.
      */
     async runOptimizationCycle({
         trace = {},
         tasks = null,
-        executor,
+        executor = null,
         controlInvariants = {},
         maxConcurrency = 2,
         sequentialRounds = 1,
         policyOverrides = {},
-        sessionId = `opt_${Date.now()}`
+        sessionId = null,
+        optimizationRunId = null
     } = {}) {
-        if (typeof executor !== 'function') {
+        const effectiveExecutor = executor || this.defaultExecutor;
+        if (typeof effectiveExecutor !== 'function') {
             throw new Error('HarnessOptimizer.runOptimizationCycle requires an executor(isolatedEnv, task, runIndex) function');
         }
 
+        const runId = optimizationRunId || this.stateManager.generateRunId('opt');
+        const effectiveSessionId = sessionId || runId;
+
         return this._withLock(async () => {
+            if (!this.stateManager.getJob(runId)) {
+                this.stateManager.createJob({
+                    optimizationRunId: runId,
+                    trace,
+                    tasks,
+                    policyOverrides,
+                    controlInvariants,
+                    reason: policyOverrides.force ? 'explicit_cycle' : 'lifecycle_cycle'
+                });
+            }
+
             this._runningCount++;
             this._lastOptimizationAt = Date.now();
+            this.stateManager.saveOptimizerRuntimeMeta({ lastOptimizationAt: this._lastOptimizationAt });
             const cycleStart = Date.now();
             const benchmarkTasks = Array.isArray(tasks) && tasks.length > 0
                 ? tasks
@@ -155,19 +278,24 @@ class HarnessOptimizer {
             const roundReports = [];
             let workingTrace = stripAnswerLeakage(trace);
             let finalAdoptedSnapshot = null;
+            let lastExperimentStatus = 'VALID';
 
             try {
+                this.stateManager.transitionJob(runId, 'TRACE_ANALYSIS');
                 for (let round = 1; round <= Math.max(1, sequentialRounds); round++) {
                     const baselineSnapshot = this.registry.getActiveSnapshot();
 
-                    // 1. PROPOSE (Invariant + Domain candidates, answer-free)
+                    // 1. PROPOSE (Dynamic LLM + Invariant + Domain candidates, answer- & secret-free)
+                    this.stateManager.transitionJob(runId, 'PROPOSING');
                     const proposalResult = await this.proposer.propose(workingTrace, {
-                        baselineSnapshot
+                        baselineSnapshot,
+                        maxCandidates: policyOverrides.maxCandidates
                     });
 
                     if (proposalResult.candidates.length === 0) {
                         roundReports.push({
                             round,
+                            optimizationRunId: runId,
                             baselineVersion: baselineSnapshot.version,
                             skipped: true,
                             reason: 'No valid candidate configurations generated'
@@ -175,16 +303,18 @@ class HarnessOptimizer {
                         break;
                     }
 
-                    // 2. PROBE baseline + candidates in strict isolation
+                    // 2. PROBE baseline + candidates in strict isolation & fair interleaved order
+                    this.stateManager.transitionJob(runId, 'PROBING');
                     const configsToProbe = [
                         { candidateId: 'baseline', components: baselineSnapshot.components },
                         ...proposalResult.candidates
                     ];
-                    const probeOutcome = await this.probeRunner.probeMatrix({
-                        sessionId: `${sessionId}_r${round}`,
+                    let probeOutcome = await this.probeRunner.probeMatrix({
+                        sessionId: `${effectiveSessionId}_r${round}`,
+                        optimizationRunId: runId,
                         configs: configsToProbe,
                         tasks: benchmarkTasks,
-                        executor,
+                        executor: effectiveExecutor,
                         controlInvariants: {
                             runsPerTask: policyOverrides.minRunsRequired || this.adoptionManager.policy.minRunsRequired || 2,
                             ...controlInvariants
@@ -192,107 +322,213 @@ class HarnessOptimizer {
                         maxConcurrency
                     });
 
-                    // 3. Evaluate baseline and every candidate empirically
+                    // Retry invalidated transient 429/503 experiment ONCE after provider recovery if enabled
+                    if (probeOutcome.experimentStatus === 'INVALID' && controlInvariants.retryOnInvalid !== false) {
+                        const waitRes = await this.resourceController.healthMonitor.waitForRecovery({
+                            modelRouter: this.modelRouter,
+                            pinnedModel: probeOutcome.controlInvariants.model,
+                            maxWaitMs: Number(controlInvariants.recoveryWaitMs || 2500)
+                        });
+                        if (waitRes.recovered && probeOutcome.fairnessAudit?.modelDriftCount === 0) {
+                            probeOutcome = await this.probeRunner.probeMatrix({
+                                sessionId: `${effectiveSessionId}_r${round}_retry`,
+                                optimizationRunId: runId,
+                                configs: configsToProbe,
+                                tasks: benchmarkTasks,
+                                executor: effectiveExecutor,
+                                controlInvariants: probeOutcome.controlInvariants,
+                                maxConcurrency,
+                                resume: false
+                            });
+                        }
+                    }
+
+                    lastExperimentStatus = probeOutcome.experimentStatus;
+
+                    // 3. EVALUATE baseline and every candidate empirically
+                    this.stateManager.transitionJob(runId, 'EVALUATING');
                     const baselineEval = await this.evaluator.evaluateBatch(
                         probeOutcome.byCandidate.baseline.pairs,
-                        { candidateSnapshot: baselineSnapshot }
+                        { candidateSnapshot: baselineSnapshot, fairnessAudit: probeOutcome.fairnessAudit }
                     );
 
                     const candidateEvals = [];
                     for (const cand of proposalResult.candidates) {
                         const evalRep = await this.evaluator.evaluateBatch(
                             probeOutcome.byCandidate[cand.candidateId].pairs,
-                            { candidateSnapshot: cand }
+                            { candidateSnapshot: cand, fairnessAudit: probeOutcome.fairnessAudit }
                         );
                         candidateEvals.push({ candidate: cand, evalReport: evalRep });
                     }
 
-                    // 4. COMPOSE contrastively (conflict-free merge) + verify composed candidate via fresh probe if >1 edits merged
+                    // If experiment was poisoned by 429/503 asymmetry or model mismatch -> INVALIDATE & never adopt!
+                    if (probeOutcome.experimentStatus === 'INVALID') {
+                        const invReasons = probeOutcome.fairnessAudit?.reasons || ['Experiment failed fairness check'];
+                        const tokensInvalid = (baselineEval.totalTokens || 0) +
+                            candidateEvals.reduce((a, c) => a + (c.evalReport.totalTokens || 0), 0);
+                        this._optimizationTokensSpent += tokensInvalid;
+                        this.stateManager.saveOptimizerRuntimeMeta({ optimizationTokensSpent: this._optimizationTokensSpent });
+
+                        this.reflection.recordOptimizationOutcome({
+                            optimizationRunId: runId,
+                            experimentId: probeOutcome.experimentId,
+                            experimentConditions: probeOutcome.controlInvariants,
+                            domain: proposalResult.domain,
+                            adopted: false,
+                            baselineVersion: baselineSnapshot.version,
+                            cue: `Invalidated experiment for ${proposalResult.domain}`,
+                            lesson: `Experiment ${probeOutcome.experimentId} marked INVALID: ${invReasons.join('; ')}`,
+                            evidence: `Fairness score=${probeOutcome.fairnessAudit?.fairnessScore}, infraSpread=${probeOutcome.fairnessAudit?.infraSpread}`,
+                            confidence: 'low',
+                            rejectedReasons: invReasons
+                        });
+
+                        roundReports.push({
+                            round,
+                            optimizationRunId: runId,
+                            experimentId: probeOutcome.experimentId,
+                            experimentStatus: 'INVALID',
+                            fairnessAudit: probeOutcome.fairnessAudit,
+                            adoption: { adopted: false, baselineVersion: baselineSnapshot.version, adoptedVersion: null, reasons: invReasons },
+                            tokensSpent: tokensInvalid
+                        });
+                        break;
+                    }
+
+                    // 4. COMPOSE contrastively (multiple Pareto-aware variants, avoiding blind bloat)
+                    this.stateManager.transitionJob(runId, 'COMPOSING');
                     const composed = this.composer.compose(baselineSnapshot, baselineEval, candidateEvals);
-                    let composedEval = baselineEval;
+                    const evaluatedMapByChecksum = new Map();
+                    for (const ce of candidateEvals) {
+                        evaluatedMapByChecksum.set(ce.candidate.checksum || ce.candidate.components && this.probeRunner.buildIsolatedEnv(ce.candidate, probeOutcome.controlInvariants).checksum, ce);
+                    }
 
-                    if (composed.hasChanges && composed.validation.valid) {
-                        const bestSingle = candidateEvals
-                            .slice()
-                            .sort((a, b) => b.evalReport.meanWeightedScore - a.evalReport.meanWeightedScore)[0];
-
-                        // If composition touched edits from multiple candidates (or single winning edit differs), probe composed directly!
-                        const sourcesUsed = new Set(composed.editProvenance.map(p => p.sourceCandidateId));
-                        if (sourcesUsed.size === 1 && bestSingle && sourcesUsed.has(bestSingle.candidate.candidateId)) {
-                            composedEval = bestSingle.evalReport;
+                    const composedVariantEvals = [];
+                    const variantsToProbe = [];
+                    for (const variant of (composed.composedVariants || [])) {
+                        const existingMatch = candidateEvals.find(ce => {
+                            const cs = this.registry.diffComponents(ce.candidate.components, variant.components);
+                            return cs.modified.length === 0;
+                        });
+                        if (existingMatch) {
+                            composedVariantEvals.push({ candidate: variant, evalReport: existingMatch.evalReport });
                         } else {
-                            const compProbe = await this.probeRunner.probeMatrix({
-                                sessionId: `${sessionId}_r${round}_composed`,
-                                configs: [{ candidateId: composed.candidateId, components: composed.components }],
-                                tasks: benchmarkTasks,
-                                executor,
-                                controlInvariants: probeOutcome.controlInvariants,
-                                maxConcurrency
-                            });
-                            composedEval = await this.evaluator.evaluateBatch(
-                                compProbe.byCandidate[composed.candidateId].pairs,
-                                { candidateSnapshot: composed }
-                            );
+                            variantsToProbe.push(variant);
                         }
                     }
 
-                    // 5. ADOPTION GATE (strict evidence & regression check)
-                    const adoption = composed.hasChanges
-                        ? this.adoptionManager.evaluateAndAdopt({
-                            baselineReport: baselineEval,
-                            candidateReport: composedEval,
-                            candidateComponents: composed.components,
-                            rationale: composed.rationale,
-                            editProvenance: composed.editProvenance,
-                            policyOverrides
-                        })
+                    let extraComposedTokens = 0;
+                    if (variantsToProbe.length > 0) {
+                        const compProbe = await this.probeRunner.probeMatrix({
+                            sessionId: `${effectiveSessionId}_r${round}_composed`,
+                            optimizationRunId: runId,
+                            configs: variantsToProbe.map(v => ({ candidateId: v.candidateId, components: v.components })),
+                            tasks: benchmarkTasks,
+                            executor: effectiveExecutor,
+                            controlInvariants: probeOutcome.controlInvariants,
+                            maxConcurrency
+                        });
+                        for (const v of variantsToProbe) {
+                            const cEval = await this.evaluator.evaluateBatch(
+                                compProbe.byCandidate[v.candidateId].pairs,
+                                { candidateSnapshot: v, fairnessAudit: compProbe.fairnessAudit }
+                            );
+                            extraComposedTokens += cEval.totalTokens || 0;
+                            composedVariantEvals.push({ candidate: v, evalReport: cEval });
+                        }
+                    }
+
+                    // Select top composed summary for compatibility reporting, while passing ALL single + composed variants into Multi-Objective Adoption!
+                    const allParetoPool = [...candidateEvals, ...composedVariantEvals];
+                    const bestComposedItem = composedVariantEvals.slice().sort((a, b) => b.evalReport.meanWeightedScore - a.evalReport.meanWeightedScore)[0];
+                    const primaryComposedObj = bestComposedItem ? bestComposedItem.candidate : composed;
+                    const composedEval = bestComposedItem ? bestComposedItem.evalReport : baselineEval;
+
+                    // 5. ADOPTION GATE (Pareto Frontier across ALL single & composed variants — never adopts inferior bloated composed over stronger Pareto winner!)
+                    this.stateManager.transitionJob(runId, 'ADOPTING');
+                    const adoption = allParetoPool.length > 0
+                        ? this.adoptionManager.selectAndAdoptBest(baselineEval, allParetoPool, policyOverrides)
                         : {
                             adopted: false,
                             baselineVersion: baselineSnapshot.version,
                             adoptedVersion: null,
-                            reasons: ['Composed harness produced no winning changes over baseline']
+                            reasons: ['No valid candidate edits produced over baseline']
                         };
 
-                    // Track optimization token cost across baseline + candidate + composed probes
                     const tokensInRound =
+                        (proposalResult.llmTokensSpent || 0) +
                         (baselineEval.totalTokens || 0) +
                         candidateEvals.reduce((acc, c) => acc + (c.evalReport.totalTokens || 0), 0) +
-                        (composedEval !== baselineEval && !candidateEvals.some(c => c.evalReport === composedEval) ? (composedEval.totalTokens || 0) : 0);
+                        extraComposedTokens;
                     this._optimizationTokensSpent += tokensInRound;
+                    this.tokenBudgetManager.record({
+                        category: 'optimization',
+                        taskId: runId,
+                        domain: proposalResult.domain,
+                        model: probeOutcome.controlInvariants.model,
+                        totalTokens: tokensInRound,
+                        success: true,
+                        source: 'harness_optimization_round'
+                    });
 
-                    // 6. HARNESSING-LEVEL REFLECTION (persist evidence-supported lesson to separated Harness library)
-                    const comparison = this.evaluator.compareBaselineVsCandidate(baselineEval, composedEval);
+                    // 6. HARNESSING-LEVEL REFLECTION
+                    this.stateManager.transitionJob(runId, 'REFLECTING');
+                    const winnerEvalItem = adoption.adopted && adoption.selectedCandidateId
+                        ? (allParetoPool.find(x => x.candidate.candidateId === adoption.selectedCandidateId) || { evalReport: composedEval, candidate: primaryComposedObj })
+                        : { evalReport: composedEval, candidate: primaryComposedObj };
+
+                    const comparison = this.evaluator.compareBaselineVsCandidate(baselineEval, winnerEvalItem.evalReport);
                     const adoptedSnap = adoption.adopted ? this.registry.getVersion(adoption.adoptedVersion) : null;
                     if (adoptedSnap) finalAdoptedSnapshot = adoptedSnap;
 
+                    const modifiedList = adoptedSnap?.diff?.modified || primaryComposedObj.diff?.modified || [];
                     const lessonSummary = adoption.adopted
-                        ? `Updated [${composed.diff.modified.join(', ')}] improved weighted score from ${baselineEval.meanWeightedScore} to ${composedEval.meanWeightedScore} (+${comparison.weightedDelta})`
-                        : `Candidate edits tested for [${proposalResult.signatures.join(', ') || 'general'}] did not pass adoption gate: ${(adoption.reasons || []).join('; ')}`;
+                        ? `Adopted ${adoption.selectedCandidateId || adoption.adoptedVersion} updating [${modifiedList.join(', ')}] improved weighted score ${baselineEval.meanWeightedScore} -> ${winnerEvalItem.evalReport.meanWeightedScore} (+${comparison.weightedDelta})`
+                        : `Candidate edits tested for [${proposalResult.signatures.join(', ') || 'general'}] rejected: ${(adoption.reasons || []).join('; ')}`;
 
                     const reflectionRecord = this.reflection.recordOptimizationOutcome({
+                        optimizationRunId: runId,
+                        experimentId: probeOutcome.experimentId,
+                        experimentConditions: probeOutcome.controlInvariants,
                         domain: proposalResult.domain,
                         adopted: adoption.adopted,
                         adoptedVersion: adoption.adoptedVersion,
                         baselineVersion: baselineSnapshot.version,
                         cue: `When encountering ${(proposalResult.signatures || []).join(', ') || proposalResult.domain} traces`,
                         lesson: lessonSummary,
-                        evidence: `Probed ${benchmarkTasks.length} task(s) across ${probeOutcome.controlInvariants.runsPerTask} run(s); baseline=${baselineEval.meanWeightedScore}, composed=${composedEval.meanWeightedScore}, passRate=${baselineEval.passRate}->${composedEval.passRate}`,
+                        evidence: `Experiment=${probeOutcome.experimentId} | Tasks=${benchmarkTasks.length} x ${probeOutcome.controlInvariants.runsPerTask} runs | baseline=${baselineEval.meanWeightedScore} -> winner=${winnerEvalItem.evalReport.meanWeightedScore} | tokenRatio=${comparison.tokenInflationRatio}x`,
                         confidence: adoption.adopted ? 'high' : 'low',
-                        componentTargets: composed.diff.modified,
+                        componentTargets: modifiedList,
                         metricsDelta: {
                             weightedDelta: comparison.weightedDelta,
                             passRateDelta: comparison.passRateDelta,
                             tokenDelta: comparison.tokenDelta,
+                            tokenInflationRatio: comparison.tokenInflationRatio,
                             latencyDeltaMs: comparison.latencyDeltaMs
                         },
                         adoptedSnapshot: adoptedSnap,
                         rejectedReasons: adoption.adopted ? [] : (adoption.reasons || [])
                     });
 
+                    const runtimeMeta = this.stateManager.loadOptimizerRuntimeMeta();
+                    this.stateManager.saveOptimizerRuntimeMeta({
+                        optimizationTokensSpent: this._optimizationTokensSpent,
+                        totalRunsCompleted: (runtimeMeta.totalRunsCompleted || 0) + 1,
+                        totalAdoptions: (runtimeMeta.totalAdoptions || 0) + (adoption.adopted ? 1 : 0)
+                    });
+                    if (workingTrace.experienceCountSnapshot) {
+                        this.traceCollector.markExperienceMilestoneSynced(workingTrace.experienceCountSnapshot);
+                    }
+
                     roundReports.push({
                         round,
+                        optimizationRunId: runId,
+                        experimentId: probeOutcome.experimentId,
+                        experimentStatus: probeOutcome.experimentStatus,
+                        fairnessAudit: probeOutcome.fairnessAudit,
                         baselineVersion: baselineSnapshot.version,
                         proposalsCount: proposalResult.candidates.length,
+                        llmProposerUsed: proposalResult.llmUsed,
                         rejectedProposals: proposalResult.rejectedProposals,
                         baselineEval: {
                             meanWeightedScore: baselineEval.meanWeightedScore,
@@ -301,17 +537,19 @@ class HarnessOptimizer {
                             avgLatencyMs: baselineEval.avgLatencyMs,
                             meanDimensions: baselineEval.meanDimensions
                         },
-                        candidateSummaries: candidateEvals.map(c => ({
+                        candidateSummaries: allParetoPool.map(c => ({
                             candidateId: c.candidate.candidateId,
                             scope: c.candidate.scope,
                             meanWeightedScore: c.evalReport.meanWeightedScore,
                             passRate: c.evalReport.passRate,
+                            totalTokens: c.evalReport.totalTokens,
                             disqualified: c.evalReport.disqualified
                         })),
                         composed: {
-                            hasChanges: composed.hasChanges,
-                            modified: composed.diff.modified,
-                            rejectedMerges: composed.rejectedMerges,
+                            hasChanges: primaryComposedObj.hasChanges,
+                            modified: primaryComposedObj.diff?.modified || [],
+                            rejectedMerges: primaryComposedObj.rejectedMerges || [],
+                            variantsTested: composedVariantEvals.length,
                             meanWeightedScore: composedEval.meanWeightedScore,
                             passRate: composedEval.passRate,
                             totalTokens: composedEval.totalTokens,
@@ -323,21 +561,31 @@ class HarnessOptimizer {
                         tokensSpent: tokensInRound
                     });
 
-                    // Sequential recursion feeds improved trace/state into next step if adopted
                     if (!adoption.adopted) break;
-                    workingTrace = { ...workingTrace, qualityScore: composedEval.meanWeightedScore, errors: [] };
+                    workingTrace = { ...workingTrace, qualityScore: winnerEvalItem.evalReport.meanWeightedScore, errors: [] };
                 }
 
                 const latestActive = this.registry.getActiveSnapshot();
-                return {
+                const result = {
                     success: true,
-                    sessionId,
+                    optimizationRunId: runId,
+                    sessionId: effectiveSessionId,
+                    experimentStatus: lastExperimentStatus,
                     durationMs: Date.now() - cycleStart,
                     activeVersion: latestActive.version,
                     adoptedSnapshot: finalAdoptedSnapshot,
                     rounds: roundReports,
                     totalOptimizationTokensSpent: this._optimizationTokensSpent
                 };
+                this.stateManager.transitionJob(
+                    runId,
+                    lastExperimentStatus === 'INVALID' ? 'INVALIDATED' : 'COMPLETED',
+                    { result: { optimizationRunId: runId, activeVersion: latestActive.version, adopted: Boolean(finalAdoptedSnapshot) } }
+                );
+                return result;
+            } catch (err) {
+                this.stateManager.transitionJob(runId, 'FAILED', { error: err.message });
+                throw err;
             } finally {
                 this._runningCount--;
             }
@@ -345,35 +593,40 @@ class HarnessOptimizer {
     }
 
     /**
-     * Schedule non-blocking background optimization so interactive user requests return immediately.
+     * Schedule non-blocking persistent background optimization so interactive user requests return immediately.
      */
-    scheduleBackgroundOptimization({ trace = {}, tasks = null, executor, policyOverrides = {} } = {}) {
+    scheduleBackgroundOptimization({ trace = {}, tasks = null, executor = null, policyOverrides = {}, controlInvariants = {} } = {}) {
         const check = this.shouldTriggerOptimization(trace, policyOverrides);
         if (!check.trigger) {
             return { scheduled: false, reason: check.reason };
         }
-        const jobId = `bg_opt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        const jobEntry = { jobId, status: 'queued', scheduledAt: new Date().toISOString(), reason: check.reason, result: null, error: null };
-        this._backgroundJobs.set(jobId, jobEntry);
-
-        setImmediate(async () => {
-            jobEntry.status = 'running';
-            try {
-                jobEntry.result = await this.runOptimizationCycle({
-                    trace,
-                    tasks,
-                    executor,
-                    policyOverrides,
-                    sessionId: jobId
-                });
-                jobEntry.status = 'completed';
-            } catch (err) {
-                jobEntry.status = 'failed';
-                jobEntry.error = err.message;
-            }
+        const execFn = executor || this.defaultExecutor;
+        const sched = this.scheduler.schedule({
+            trace,
+            tasks,
+            executor: execFn,
+            policyOverrides,
+            controlInvariants,
+            reason: check.reason
         });
+        if (sched.scheduled) {
+            this._backgroundJobs.set(sched.optimizationRunId, {
+                jobId: sched.optimizationRunId,
+                optimizationRunId: sched.optimizationRunId,
+                status: 'queued',
+                scheduledAt: new Date().toISOString(),
+                reason: check.reason
+            });
+        }
+        return sched;
+    }
 
-        return { scheduled: true, jobId, reason: check.reason };
+    recoverInterruptedJobs() {
+        return this.scheduler.recoverInterruptedJobs({ executor: this.defaultExecutor });
+    }
+
+    async shutdown(options = {}) {
+        return this.scheduler.shutdown(options);
     }
 
     getStatus() {
@@ -385,11 +638,16 @@ class HarnessOptimizer {
             alwaysOnChars: active.alwaysOnChars,
             totalVersions: idx.versions.length,
             runningCount: this._runningCount,
+            lastOptimizationAt: this._lastOptimizationAt,
             optimizationTokensSpent: this._optimizationTokensSpent,
             triggerPolicy: this.triggerPolicy,
+            scheduler: this.scheduler.getStatus(),
+            providerHealth: this.resourceController.healthMonitor.getHealthSummary(),
+            costReport: this.tokenBudgetManager.getReport(),
             recentDecisions: this.adoptionManager.getDecisionHistory(10),
             recentReflections: this.reflection.getOptimizationHistory(10),
-            backgroundJobs: Array.from(this._backgroundJobs.values()).slice(-10)
+            quarantinedVersions: this.reflection.getQuarantinedVersions(),
+            backgroundJobs: this.stateManager.listJobs(15)
         };
     }
 }

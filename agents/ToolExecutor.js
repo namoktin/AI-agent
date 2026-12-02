@@ -797,7 +797,7 @@ class ToolExecutor {
                         type: 'OBJECT',
                         properties: {
                             filePath: { type: 'STRING', description: 'Path to .pdf, .docx, or .pptx file' },
-                            action: { type: 'STRING', description: 'summary | page_count | slide_count | search_keyword | extract_page | extract_slide | all_pages | all_slides' },
+                            action: { type: 'STRING', description: 'summary | page_count | slide_count | search_keyword | extract_page | extract_slide | all_pages | all_slides | render_pages' },
                             keyword: { type: 'STRING', description: 'Keyword to find' },
                             page: { type: 'INTEGER', description: '1-based page/slide number' }
                         },
@@ -1314,7 +1314,7 @@ class ToolExecutor {
                         },
                         action: {
                             type: 'STRING',
-                            description: 'Hành động: "summary" (tổng quan), "page_count" hoặc "slide_count" (đếm số trang/slide), "search_keyword" (tìm từ khóa ở các trang/slide), "extract_page" hoặc "extract_slide" (trích xuất 1 trang/slide), "all_slides" hoặc "all_pages" (trích xuất toàn bộ)'
+                            description: 'Hành động: "summary" (tổng quan), "page_count" hoặc "slide_count" (đếm số trang/slide), "search_keyword" (tìm từ khóa ở các trang/slide), "extract_page" hoặc "extract_slide" (trích xuất 1 trang/slide), "all_slides" hoặc "all_pages" (trích xuất toàn bộ), "render_pages" (kết xuất trang PDF sang PNG để đọc biểu đồ/ảnh bằng ANALYZE_IMAGE)'
                         },
                         keyword: {
                             type: 'STRING',

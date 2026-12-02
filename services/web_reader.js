@@ -602,11 +602,34 @@ async function extractOnlinePdfAsync(pdfBuffer, targetFetchUrl, baseDir) {
 }
 
 /**
- * Convert HTML to clean text while preserving poem stanzas, indentation, line breaks, and table rows.
+ * Extract structured Schema.org JSON-LD blocks before <script> tags are removed from HTML.
+ */
+function extractJsonLdSummary(html) {
+    if (!html || typeof html !== 'string') return '';
+    const blocks = [];
+    const re = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(html)) !== null && blocks.length < 8) {
+        const raw = String(m[1] || '').trim();
+        if (!raw) continue;
+        try {
+            const parsed = JSON.parse(raw);
+            blocks.push(JSON.stringify(parsed, null, 2).slice(0, 4000));
+        } catch (_) {
+            blocks.push(raw.slice(0, 2000));
+        }
+    }
+    if (blocks.length === 0) return '';
+    return `\n\n## [JSON-LD STRUCTURED DATA (${blocks.length} block(s))]:\n${blocks.map((b, i) => `### JSON-LD #${i + 1}\n${b}`).join('\n')}`;
+}
+
+/**
+ * Convert HTML to clean text while preserving poem stanzas, indentation, line breaks, tables, and JSON-LD metadata.
  */
 function preserveStructureHtmlToText(html) {
     if (!html || typeof html !== 'string') return '';
-    return html
+    const jsonLdSection = extractJsonLdSummary(html);
+    const bodyText = html
         .replace(/<script[\s\S]*?<\/script>/gi, '')
         .replace(/<style[\s\S]*?<\/style>/gi, '')
         .replace(/<noscript[\s\S]*?<\/noscript>/gi, '')
@@ -624,6 +647,7 @@ function preserveStructureHtmlToText(html) {
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
+    return jsonLdSection ? `${bodyText}${jsonLdSection}`.trim() : bodyText;
 }
 
 const _ghUserNameCache = new Map();
@@ -1462,8 +1486,129 @@ async function fetchWhitneyMuseumStructured(url) {
     return null;
 }
 
+/**
+ * Tier 0g: PubChem PUG-REST & Classification Tree Reader ($0, bypasses SPA JS loading & computes exact properties).
+ */
+async function fetchPubChemStructured(url) {
+    try {
+        const parsed = new URL(url);
+        if (!/^pubchem\.ncbi\.nlm\.nih\.gov$/i.test(parsed.hostname)) return null;
+        const ua = { 'User-Agent': WIKI_USER_AGENT, 'Accept': 'application/json' };
+
+        const compMatch = parsed.pathname.match(/\/compound\/([^/?#]+)/i);
+        if (compMatch) {
+            const ident = decodeURIComponent(compMatch[1]);
+            const byKey = /^\d+$/.test(ident) ? 'cid' : 'name';
+            const propUrl = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/${byKey}/${encodeURIComponent(ident)}/property/MolecularFormula,MolecularWeight,ExactMass,MonoisotopicMass,IUPACName,Title/JSON`;
+            const propJson = await fetchJsonWithRetry(propUrl, ua, 12000);
+            const props = propJson?.PropertyTable?.Properties?.[0];
+            if (props) {
+                const cid = props.CID || ident;
+                let extraNote = '';
+                try {
+                    const synJson = await fetchJsonWithRetry(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/synonyms/JSON`, ua, 8000);
+                    const syns = synJson?.InformationList?.Information?.[0]?.Synonym?.slice(0, 15) || [];
+                    if (syns.length > 0) extraNote = `\n- Synonyms: ${syns.join('; ')}`;
+                } catch (_) {}
+                return {
+                    title: `PubChem Compound CID ${cid}: ${props.Title || ident}`,
+                    engine: 'PubChem PUG-REST API',
+                    content: [
+                        `# PubChem Compound CID ${cid}`,
+                        `- Title: ${props.Title || 'N/A'}`,
+                        `- MolecularFormula: ${props.MolecularFormula || 'N/A'}`,
+                        `- MolecularWeight: ${props.MolecularWeight || 'N/A'} g/mol`,
+                        `- ExactMass: ${props.ExactMass || 'N/A'}`,
+                        `- IUPACName: ${props.IUPACName || 'N/A'}${extraNote}`
+                    ].join('\n')
+                };
+            }
+        }
+
+        // Handle PubChem classification nodes (e.g. /classification/#hid=80 / ?hid=80 / NCATS Food Additive Status)
+        const hidMatch = url.match(/(?:\b|#|&)(?:hid|hnid)=([0-9]+)/i);
+        if (hidMatch) {
+            const hid = hidMatch[1];
+            const treeJson = await fetchJsonWithRetry(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/classification/hnid/${hid}/cids/JSON`, ua, 15000);
+            const cids = treeJson?.IdentifierList?.CID || [];
+            if (cids.length > 0) {
+                const batch = cids.slice(0, 200);
+                const propJson = await fetchJsonWithRetry(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${batch.join(',')}/property/Title,MolecularFormula,MolecularWeight/JSON`, ua, 15000);
+                const rows = (propJson?.PropertyTable?.Properties || [])
+                    .map(p => `${p.CID} | ${p.Title || ''} | ${p.MolecularFormula || ''} | MW=${p.MolecularWeight || ''}`);
+                return {
+                    title: `PubChem Classification HNID ${hid} (${cids.length} CIDs)`,
+                    engine: 'PubChem Classification PUG-REST API',
+                    content: `# PubChem Classification Node HNID=${hid}\n- Total CIDs: ${cids.length} (showing first ${rows.length})\n\nCID | Title | Formula | MolecularWeight\n${rows.join('\n')}`
+                };
+            }
+        }
+    } catch (_) {}
+    return null;
+}
+
+/**
+ * Tier 0h: ORCID Public REST API v3.0 Reader (eliminates UI pagination misses & computes complete work-year breakdown).
+ */
+async function fetchOrcidStructured(url) {
+    try {
+        const parsed = new URL(url);
+        if (!/^(?:pub\.)?orcid\.org$/i.test(parsed.hostname)) return null;
+        const m = parsed.pathname.match(/(\d{4}-\d{4}-\d{4}-\d{3}[0-9X])/i);
+        if (!m) return null;
+        const orcidId = m[1].toUpperCase();
+        const headers = { 'User-Agent': WIKI_USER_AGENT, 'Accept': 'application/json' };
+
+        const [personJson, worksJson] = await Promise.all([
+            fetchJsonWithRetry(`https://pub.orcid.org/v3.0/${orcidId}/person`, headers, 12000),
+            fetchJsonWithRetry(`https://pub.orcid.org/v3.0/${orcidId}/works`, headers, 15000)
+        ]);
+        if (!worksJson && !personJson) return null;
+
+        const given = personJson?.name?.['given-names']?.value || '';
+        const family = personJson?.name?.['family-name']?.value || '';
+        const fullName = `${given} ${family}`.trim() || orcidId;
+
+        const groups = Array.isArray(worksJson?.group) ? worksJson.group : [];
+        const yearCounts = new Map();
+        const workLines = [];
+        let pre2020Count = 0;
+
+        for (let idx = 0; idx < groups.length; idx++) {
+            const summary = groups[idx]?.['work-summary']?.[0];
+            if (!summary) continue;
+            const wTitle = summary?.title?.title?.value || 'Untitled';
+            const yrStr = summary?.['publication-date']?.year?.value || '';
+            const yr = yrStr ? parseInt(yrStr, 10) : null;
+            const yKey = yrStr || 'unknown';
+            yearCounts.set(yKey, (yearCounts.get(yKey) || 0) + 1);
+            if (yr && yr < 2020) pre2020Count++;
+            if (workLines.length < 120) {
+                workLines.push(`${idx + 1}. [${yKey}] ${wTitle}`);
+            }
+        }
+
+        const yearDist = [...yearCounts.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]))).map(([y, c]) => `${y}:${c}`).join(', ');
+        return {
+            title: `ORCID ${orcidId} — ${fullName} (${groups.length} work groups)`,
+            engine: 'ORCID Public API v3.0 (Complete Unpaginated Works)',
+            content: [
+                `# ORCID Researcher Profile: ${fullName} (${orcidId})`,
+                `- Total grouped works (ALL pages): ${groups.length}`,
+                `- Pre-2020 grouped works (year < 2020): ${pre2020Count}`,
+                `- Works by publication year: ${yearDist || 'none'}`,
+                '',
+                `## Works List (${workLines.length} of ${groups.length}):`,
+                ...workLines
+            ].join('\n')
+        };
+    } catch (_) {}
+    return null;
+}
+
 module.exports = {
     normalizeAsOfDateToIso,
+    extractJsonLdSummary,
     searchGithubRepoIssuesUnified,
     resolveGithubRepoLabel,
     fetchWikipediaApiStructured,
@@ -1471,6 +1616,8 @@ module.exports = {
     fetchMetMuseumObjectStructured,
     fetchOpenReviewStructured,
     fetchWhitneyMuseumStructured,
+    fetchPubChemStructured,
+    fetchOrcidStructured,
     fetchLyricsFallback,
     fetchArxivListStructured,
     extractOnlinePdfAsync,

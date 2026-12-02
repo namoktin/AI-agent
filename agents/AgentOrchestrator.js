@@ -175,13 +175,18 @@ class AgentOrchestrator {
         this.skillLibrary = options.skillLibrary || new SkillLibrary(process.cwd());
         this.checkpointManager = options.checkpointManager || new CheckpointManager(process.cwd());
         this.adaptivePlanner = options.adaptivePlanner || new AdaptivePlanner();
+        this.enableAutoHarnessOptimize = Boolean(options.enableAutoHarnessOptimize);
         this.harnessRegistry = options.harnessRegistry || new HarnessRegistry(process.cwd());
         this.harnessOptimizer = options.harnessOptimizer || new HarnessOptimizer({
             baseDir: process.cwd(),
             registry: this.harnessRegistry,
             verifier: this.verifier,
-            skillLibrary: this.skillLibrary
+            skillLibrary: this.skillLibrary,
+            modelRouter: this.modelRouter
         });
+        if (typeof this.harnessOptimizer.bindOrchestrator === 'function') {
+            this.harnessOptimizer.bindOrchestrator(this);
+        }
 
         if (DynamicEnvironmentDiscovery) {
             try {
@@ -628,12 +633,31 @@ ${CORE_TIER5_AXIOMS}
         }
         if (comp.skills && typeof comp.skills === 'object' && taskText) {
             const lowTask = String(taskText).toLowerCase();
+            let attachedSkills = 0;
             for (const [skillKey, skill] of Object.entries(comp.skills)) {
                 if (!skill || typeof skill !== 'object') continue;
                 const domWord = String(skill.domain || skillKey).toLowerCase().replace(/_/g, ' ');
-                if (lowTask.includes(domWord) || (skill.domain && lowTask.includes(String(skill.domain).toLowerCase()))) {
+                const kwList = domWord.split(/\s+/).filter(w => w.length >= 4);
+                const matched = lowTask.includes(domWord)
+                    || (skill.domain && lowTask.includes(String(skill.domain).toLowerCase()))
+                    || kwList.some(kw => lowTask.includes(kw));
+                if (matched) {
                     extras.push(`[HARNESS SKILL - ${skillKey}]: ${String(skill.procedure || skill.description || '').slice(0, 600)}`);
-                    break;
+                    attachedSkills++;
+                    if (attachedSkills >= 2) break;
+                }
+            }
+        }
+        if (comp.scripts && typeof comp.scripts === 'object' && agentRole === 'developer' && taskText) {
+            const lowTask = String(taskText).toLowerCase();
+            for (const [scriptName, scriptObj] of Object.entries(comp.scripts)) {
+                const desc = String(scriptObj?.description || scriptName).toLowerCase();
+                if (lowTask.includes('python') || lowTask.includes('code') || lowTask.includes('verify') || desc.split(/\s+/).some(w => w.length >= 5 && lowTask.includes(w))) {
+                    const snippet = String(scriptObj?.code || scriptObj || '').slice(0, 380);
+                    if (snippet) {
+                        extras.push(`[HARNESS HELPER SCRIPT - ${scriptName}]: ${scriptObj?.description || ''}\n${snippet}`);
+                        break;
+                    }
                 }
             }
         }
@@ -692,6 +716,10 @@ ${CORE_TIER5_AXIOMS}
             currentKeyIndex: startKeyIdx,
             apiKey: taskKeys[startKeyIdx] || this.apiKey,
             executionLog: [],
+            toolCalls: [],
+            evidence: [],
+            modelUsed: null,
+            provider: null,
             taskTokenUsage: {
                 promptTokens: 0,
                 completionTokens: 0,
@@ -717,8 +745,80 @@ ${CORE_TIER5_AXIOMS}
             this.toolExecutor.clearCache();
         }
 
+        const execStartMs = Date.now();
         return this.asyncLocalStorage.run(taskStore, async () => {
-            return await this._executeInternal(userRequest, context, taskStore);
+            const result = await this._executeInternal(userRequest, context, taskStore);
+            const dtMs = Date.now() - execStartMs;
+            if (result && typeof result === 'object') {
+                if (!Array.isArray(result.toolCalls) || result.toolCalls.length === 0) {
+                    result.toolCalls = taskStore.toolCalls;
+                }
+                if (!Array.isArray(result.evidence) || result.evidence.length === 0) {
+                    result.evidence = taskStore.evidence;
+                }
+                if (!Array.isArray(result.executionLog)) {
+                    result.executionLog = taskStore.executionLog;
+                }
+                if (!result.modelUsed && taskStore.modelUsed) result.modelUsed = taskStore.modelUsed;
+                if (!result.provider && taskStore.provider) result.provider = taskStore.provider;
+            }
+
+            // Record TokenBudgetManager metric (benchmark vs normal execution cleanly separated!)
+            try {
+                if (this.harnessOptimizer?.tokenBudgetManager && result?.stats?.taskUsage?.totalTokens > 0) {
+                    const isBench = Boolean(context?.benchmark || (taskId && String(taskId).startsWith('gaia_')));
+                    this.harnessOptimizer.tokenBudgetManager.record({
+                        category: isBench ? 'benchmark' : 'execution',
+                        taskId,
+                        domain: context?.domain || 'general',
+                        model: result?.modelUsed || this.defaultModel,
+                        promptTokens: result.stats.taskUsage.promptTokens,
+                        completionTokens: result.stats.taskUsage.completionTokens,
+                        totalTokens: result.stats.taskUsage.totalTokens,
+                        latencyMs: dtMs,
+                        success: Boolean(result?.success),
+                        verified: Boolean(result?.verification?.verified ?? result?.audit?.verified ?? result?.success),
+                        source: result?.mode || 'orchestrator'
+                    });
+                }
+            } catch (_) {}
+
+            // Phase 1 Automatic Lifecycle Hook: ingest non-benchmark task trace & conditionally trigger Harness² optimization
+            const allowAutoIngest = !context?.benchmark
+                && !context?.disableAutoHarnessOptimize
+                && !context?.harnessOverride
+                && (!this.fetch || context?.autoOptimize === true)
+                && (this.enableAutoHarnessOptimize || context?.autoOptimize === true || process.env.HARNESS2_AUTO_OPTIMIZE === 'true');
+            if (allowAutoIngest && this.harnessOptimizer?.ingestCompletedTaskTrace && result?.status !== 'WAITING_APPROVAL' && result?.status !== 'WAITING_CREDENTIALS') {
+                try {
+                    const complexity = this.adaptivePlanner?.analyzeTaskComplexity
+                        ? this.adaptivePlanner.analyzeTaskComplexity(userRequest, context)
+                        : null;
+                    const compScore = complexity ? (complexity.toolBudget >= 5 ? 3 : (complexity.isAtomic ? 1 : 2)) : 2;
+                    this.harnessOptimizer.ingestCompletedTaskTrace({
+                        taskId,
+                        domain: context?.domain || complexity?.category || 'general',
+                        mode: result?.mode || 'adaptive',
+                        complexityScore: context?.complexityScore ?? compScore,
+                        qualityScore: result?.qualityScore ?? (result?.success ? 88 : 40),
+                        verification: result?.verification || result?.audit || null,
+                        errors: result?.error ? [result.error] : [],
+                        infraFailure: Boolean(result?.infraFailure),
+                        latencyMs: dtMs,
+                        tokenUsage: result?.stats?.taskUsage || { totalTokens: result?.stats?.totalTokens || 0 },
+                        toolCalls: result?.toolCalls || taskStore.toolCalls || [],
+                        evidence: result?.evidence || taskStore.evidence || [],
+                        output: String(result?.result || ''),
+                        isBenchmark: false,
+                        experienceCountSnapshot: context?.experienceCountSnapshot || 0
+                    }, {
+                        autoOptimize: true,
+                        model: result?.modelUsed || this.defaultModel
+                    });
+                } catch (_) {}
+            }
+
+            return result;
         });
     }
 
@@ -2388,6 +2488,8 @@ CORE OPERATING PRINCIPLES:
    - Spreadsheets, visual museum objects & song lyrics: Always read every modifier ("back of the house" when front faces east -> back faces west!) and verify inside Python RUN_CODE. For museum collection visual questions (Met Museum, Whitney Museum, Smithsonian), call READ_URL on the object URL to retrieve primaryImage/additionalImages/artwork image URLs, then call ANALYZE_IMAGE(url=...) directly; when a multi-part object lists individual piece photos (#2..#N) alongside a group overview (#1), inspect the individual piece photos via parallel ANALYZE_IMAGE calls rather than relying solely on the wide group shot when counting fine visual details (hands/fingers/inscriptions). For rectilinear polygon/diagram areas with side labels, verify orthogonal edge-sum closure (e.g., total width vs inner notch widths + side thicknesses, bracket ticks included vs excluded) mathematically in Python. For song lyrics section boundaries ("before the second chorus"), read the full verbatim stanzas cleanly via WEB_SEARCH/READ_URL and trace Chorus 1 vs Verse 2 vs Chorus 2 explicitly before answering.
 3. FILE, SPREADSHEET & MULTIMODAL PRECISION:
    - Attached files are automatically staged in your Python working directory by filename.
+   - For PDFs containing charts, plots, scans, or embedded diagrams without text: call INSPECT_DOCUMENT(action="render_pages", page=N) to rasterize page N to PNG and inspect directly via ANALYZE_IMAGE(filePath=...). For PubChem classification/compounds or ORCID paginated works (\`orcid.org/...\`), call READ_URL directly on those URLs to retrieve complete REST records without JS/pagination loss.
+   - For thermodynamic properties and compressed liquid/supercritical densities at elevated pressure/depth (e.g., refrigerants, Freon-12/R12, CO2, ocean depth pressure): use \`CoolProp.CoolProp.PropsSI\` in Python RUN_CODE rather than ambient boiling-point density guesses!
    - For Excel (.xlsx) fill colors (including theme + tint colors), use: \`from utils.excel_color_helper import get_cell_color_hex; hex_color = get_cell_color_hex(cell, wb)\`.
    - For dense images, tables, or chess boards: NEVER rely on a single rough visual glance. Explicitly verify border orientation/coordinates (e.g., ranks 1-8 and files a-h, White vs Black perspective), use Python (PIL/cv2/numpy) to crop/zoom quadrants or overlay labeled grid lines when needed, and for chess positions verify legality and forced winning tactics programmatically with \`import chess\`.
    - When any tool saves truncated output to an artifact file, ALWAYS call SEARCH_ARTIFACT or inspect it in Python before concluding.
@@ -2561,6 +2663,7 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
             const resolvePoolKeys = (activeStoreForResolve?.apiKeys && activeStoreForResolve.apiKeys.length > 0)
                 ? activeStoreForResolve.apiKeys
                 : (this.apiKeys || []);
+            const isStrictPinned = Boolean(payload?.context?.strictPinnedModel && payload?.context?.model);
             let modelName = payload?.context?.model
                 || this.modelRouter.resolveModel(agentRole, reqMode, this.getEffectiveApiKey(), resolvePoolKeys)
                 || agent.model
@@ -2585,7 +2688,7 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                 && isFocusedAnalytical
                 && /\b(riddle|game\s+show|minimax|optimal\s+strategy|ping-pong|prop\s+coins|doesn't\s+make\s+sense\s+in\s+the\s+instructions|truth\s+table|rubik|maximum|minimum\s+amount\s+of\s+money)\b/i.test(rawTaskSignal)
             );
-            if ((hasVisionAttachment || isPureLogicOrRiddle) && !payload?.context?.model && !this.fetch && attempt === 1 && toolIteration === 0 && agentRole === 'developer') {
+            if (!isStrictPinned && (hasVisionAttachment || isPureLogicOrRiddle) && !payload?.context?.model && !this.fetch && attempt === 1 && toolIteration === 0 && agentRole === 'developer') {
                 if (isPureLogicOrRiddle) {
                     requestBody.generationConfig.thinkingConfig = { thinkingLevel: 'HIGH' };
                 }
@@ -2606,20 +2709,25 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
             }
 
             if (attempt > 1) {
-                // v8.6 Fix: Pass activeKey AND resolvePoolKeys so attempt > 1 NEVER bounces back to RPD-dead SMART models!
-                modelName = this.modelRouter.getFallbackModel(modelName, attempt, this.getEffectiveApiKey(), resolvePoolKeys) || this.defaultModel || 'gemini-3.5-flash-lite';
-                if (this.modelRouter?.getNextViableKey && resolvePoolKeys.length > 1 && !this.modelRouter.isModelAvailable(modelName, this.getEffectiveApiKey())) {
-                    const startIdx = activeStoreForResolve ? (activeStoreForResolve.currentKeyIndex || 0) : (this.currentKeyIndex || 0);
-                    const bestKey = this.modelRouter.getNextViableKey(resolvePoolKeys, startIdx, modelName);
-                    if (bestKey) {
-                        if (activeStoreForResolve) {
-                            activeStoreForResolve.currentKeyIndex = bestKey.index;
-                            activeStoreForResolve.apiKey = bestKey.key;
+                if (isStrictPinned) {
+                    modelName = payload.context.model;
+                    this.log(`🔒 [StrictPin] Thử lại lần ${attempt} giữ nguyên model cố định [${modelName}].`);
+                } else {
+                    // v8.6 Fix: Pass activeKey AND resolvePoolKeys so attempt > 1 NEVER bounces back to RPD-dead SMART models!
+                    modelName = this.modelRouter.getFallbackModel(modelName, attempt, this.getEffectiveApiKey(), resolvePoolKeys) || this.defaultModel || 'gemini-3.5-flash-lite';
+                    if (this.modelRouter?.getNextViableKey && resolvePoolKeys.length > 1 && !this.modelRouter.isModelAvailable(modelName, this.getEffectiveApiKey())) {
+                        const startIdx = activeStoreForResolve ? (activeStoreForResolve.currentKeyIndex || 0) : (this.currentKeyIndex || 0);
+                        const bestKey = this.modelRouter.getNextViableKey(resolvePoolKeys, startIdx, modelName);
+                        if (bestKey) {
+                            if (activeStoreForResolve) {
+                                activeStoreForResolve.currentKeyIndex = bestKey.index;
+                                activeStoreForResolve.apiKey = bestKey.key;
+                            }
+                            this.currentKeyIndex = bestKey.index;
                         }
-                        this.currentKeyIndex = bestKey.index;
                     }
+                    this.log(`🔄 Thử lại lần ${attempt} với model xoay tua: [${modelName}]`);
                 }
-                this.log(`🔄 Thử lại lần ${attempt} với model xoay tua: [${modelName}]`);
             } else {
                 this.log(`🤖 [ModelRouter] Role: [${agentRole}] | Mode: [${reqMode}] | Model: [${modelName}]`);
             }
@@ -2637,7 +2745,7 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                 if (slot && slot.waitedMs > 0) {
                     this.log(`⏳ [QuotaScheduler] Đã điều tiết nhịp độ (chờ ${slot.waitedMs}ms) để bảo vệ hạn mức RPM/TPM`);
                 }
-                if (!slot?.granted) {
+                if (!slot?.granted && !isStrictPinned) {
                     const altFallback = this.modelRouter.getFallbackModel(modelName, attempt + 1, this.getEffectiveApiKey(), resolvePoolKeys);
                     if (altFallback && altFallback !== modelName && this.modelRouter.isModelAvailableInPool?.(altFallback, resolvePoolKeys) !== false) {
                         this.log(`🔄 [QuotaScheduler] Model [${modelName}] nghẽn slot. Thử xin slot cho model dự phòng [${altFallback}]...`);
@@ -2652,7 +2760,7 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                         }
                     }
                 }
-                if (slot?.model) {
+                if (slot?.model && !isStrictPinned) {
                     modelName = slot.model;
                 }
                 if (!slot?.granted) {
@@ -2662,6 +2770,11 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                         status: 'QUOTA_WAITING',
                         retryable: true,
                         quotaDeferred: true,
+                        infraFailure: true,
+                        infraFailureReason: 'QUOTA_429',
+                        httpStatus: 429,
+                        pinnedModel: isStrictPinned ? modelName : null,
+                        metadata: { agent: agentRole, model: modelName },
                         error: 'Đang chờ ngân sách API (Quota limits saturated)',
                         message: 'Đang chờ ngân sách API',
                         response: 'Hệ thống đang tạm hoãn điều phối tác vụ do chạm ngưỡng RPM/TPM/RPD của Gemini API.'
@@ -2726,6 +2839,25 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                         }
                     }
                     if (!response.ok && (response.status === 429 || response.status === 503)) {
+                        if (isStrictPinned) {
+                            if (this.modelRouter && typeof this.modelRouter.releaseDispatchSlot === 'function') {
+                                this.modelRouter.releaseDispatchSlot(0, modelName, slot?.slotId);
+                            }
+                            this.log(`🛑 [StrictPin] Pinned model [${modelName}] gặp HTTP ${response.status} — từ chối fallback sang model khác để bảo toàn công bằng thực nghiệm.`);
+                            return {
+                                success: false,
+                                status: 'INFRA_QUOTA_ERROR',
+                                retryable: true,
+                                quotaDeferred: response.status === 429,
+                                infraFailure: true,
+                                infraFailureReason: response.status === 503 ? 'OVERLOAD_503' : 'QUOTA_429',
+                                httpStatus: response.status,
+                                pinnedModel: modelName,
+                                metadata: { agent: agentRole, model: modelName },
+                                response: '',
+                                error: `Pinned model [${modelName}] hit HTTP ${response.status}: ${errBody.slice(0, 250)}`
+                            };
+                        }
                         const curKey = this.getEffectiveApiKey();
                         const altModel = this.modelRouter.getFallbackModel(modelName, attempt + 1, curKey, resolvePoolKeys);
                         if (altModel && altModel !== modelName) {
@@ -3045,10 +3177,29 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                     };
                 }
 
+                const activeHarnessCfg = this.getActiveHarnessConfig(payload?.context || this.currentContext);
+                const trimOversized = Boolean(activeHarnessCfg?.components?.pluginMcpConfigs?.hooks?.trimOversizedToolOutput);
+                const activeTaskStore = this.asyncLocalStorage?.getStore();
                 const functionResponseParts = [];
                 for (let i = 0; i < functionCallParts.length; i++) {
                     const fc = functionCallParts[i].functionCall;
                     const tr = toolResults[i] || { success: true };
+
+                    // Record structured tool call + evidence onto asyncLocalStorage store cleanly
+                    if (activeTaskStore && Array.isArray(activeTaskStore.toolCalls)) {
+                        const rawStr = typeof tr === 'string' ? tr : JSON.stringify(tr || '');
+                        const snip = rawStr.slice(0, 500);
+                        activeTaskStore.toolCalls.push({
+                            name: fc.name,
+                            args: fc.args || {},
+                            success: tr?.status !== 'error' && tr?.success !== false,
+                            outputSnippet: snip,
+                            timestamp: new Date().toISOString()
+                        });
+                        if (Array.isArray(activeTaskStore.evidence)) {
+                            activeTaskStore.evidence.push({ source: fc.name, snippet: snip });
+                        }
+                    }
 
                     // 🛡️ TOKEN OPTIMIZATION: Tạo bản sao loại bỏ screenshotBase64 khỏi JSON content
                     // Điều này ngăn chặn Gemini phải token hóa 500.000 ký tự base64 thô thành hàng trăm ngàn tokens vô ích!
@@ -3061,6 +3212,14 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                         if (cleanTr.result && typeof cleanTr.result === 'object' && cleanTr.result.screenshotBase64) {
                             cleanTr.result = { ...cleanTr.result };
                             delete cleanTr.result.screenshotBase64;
+                        }
+                        if (trimOversized) {
+                            const { TokenBudgetManager } = require('../core/harness/TokenBudgetManager');
+                            if (typeof cleanTr.output === 'string' && cleanTr.output.length > 6000) {
+                                cleanTr.output = TokenBudgetManager.compressToolResult(cleanTr.output, 5200).text;
+                            } else if (typeof cleanTr.content === 'string' && cleanTr.content.length > 8000) {
+                                cleanTr.content = TokenBudgetManager.compressToolResult(cleanTr.content, 7000).text;
+                            }
                         }
                     }
 
@@ -3220,8 +3379,10 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                             if (softFu.ok) followUpRes = softFu;
                         }
                         // Ưu tiên 3: Vòng xoay đa tầng cho cả 503 (overload nhiều model liên tiếp) & 429 (cạn RPM/RPD), tối đa 4 lần chuyển model dự phòng!
+                        // (Bỏ qua xoay model khác khi đang chạy thí nghiệm pinnedStrict!)
                         let fuFallbackAttempts = 0;
-                        const maxFuFallbackAttempts = 4;
+                        let maxFuFallbackAttempts = 4;
+                        if (isStrictPinned) maxFuFallbackAttempts = 0;
                         while (!followUpRes.ok && (followUpRes.status === 429 || followUpRes.status === 503) && fuFallbackAttempts < maxFuFallbackAttempts) {
                             fuFallbackAttempts++;
                             const curKey = this.getEffectiveApiKey();
@@ -3382,7 +3543,9 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                         }],
                         generationConfig: { temperature: 0.2, maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: 'LOW' } }
                     };
-                    const emModels = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
+                    const emModels = isStrictPinned
+                        ? [modelName]
+                        : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
                     for (const emModel of emModels) {
                         if (this.modelRouter?.isModelAvailable && !this.modelRouter.isModelAvailable(emModel)) continue;
                         try {
@@ -3599,6 +3762,12 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                 toolIterations: toolIterationCount
             });
 
+            const doneStore = this.asyncLocalStorage?.getStore();
+            if (doneStore) {
+                doneStore.modelUsed = modelName;
+                doneStore.provider = isUsingCustomAi ? 'custom_ai' : 'google_gemini';
+            }
+
             return {
                 success: true,
                 response: text,
@@ -3609,6 +3778,7 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                 metadata: {
                     agent: agentRole,
                     model: modelName,
+                    provider: isUsingCustomAi ? 'custom_ai' : 'google_gemini',
                     latency: Date.now() - startTime,
                     toolIterations: toolIterationCount,
                     finishReason: currentCandidate.finishReason
@@ -3636,11 +3806,18 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                 }
             }
 
+            const errMsg = String(error.message || '');
+            const isInfraErr = /\b(?:429|503)\b|RESOURCE_EXHAUSTED|quota|rate limit|overloaded|ETIMEDOUT|ECONNRESET|timeout/i.test(errMsg);
+            const httpStatusMatch = errMsg.match(/API Error (\d{3})/);
             return {
                 success: false,
                 error: error.message,
+                infraFailure: isInfraErr,
+                httpStatus: httpStatusMatch ? parseInt(httpStatusMatch[1], 10) : (isInfraErr ? 429 : 500),
+                infraFailureReason: /\b503\b/.test(errMsg) ? 'OVERLOAD_503' : (/\b429\b|quota|rate/i.test(errMsg) ? 'QUOTA_429' : (isInfraErr ? 'NETWORK_OR_TIMEOUT' : null)),
                 metadata: {
                     agent: agentRole,
+                    model: payload?.context?.model || null,
                     attempts: attempt
                 }
             };

@@ -105,7 +105,11 @@ async function runFinalSynthesis(orchestrator, {
     try {
         const store = orchestrator.asyncLocalStorage.getStore();
         const allKeys = (store?.apiKeys && store.apiKeys.length > 0) ? store.apiKeys : (orchestrator.apiKeys || []);
-        const smartPool = Array.isArray(SMART_FALLBACKS) && SMART_FALLBACKS.length > 0 ? SMART_FALLBACKS : [SMART_MODEL];
+        const isStrictPinned = Boolean(payload?.context?.strictPinnedModel && (payload?.context?.model || modelName));
+        const strictPinnedTarget = isStrictPinned ? (payload?.context?.model || modelName) : null;
+        const smartPool = isStrictPinned
+            ? []
+            : (Array.isArray(SMART_FALLBACKS) && SMART_FALLBACKS.length > 0 ? SMART_FALLBACKS : [SMART_MODEL]);
 
         const pickSmartKeyForModel = (targetModel) => {
             if (!orchestrator.modelRouter || allKeys.length === 0) return null;
@@ -126,7 +130,10 @@ async function runFinalSynthesis(orchestrator, {
             smartKeyObj = pickSmartKeyForModel(sm);
             if (smartKeyObj) break;
         }
-        if (smartKeyObj) {
+        if (isStrictPinned) {
+            finModel = strictPinnedTarget;
+            orchestrator.log(`📌 [FinalSynthesis StrictPin] Cố định model [${finModel}] cho FINAL_SYNTHESIS`);
+        } else if (smartKeyObj) {
             finModel = smartKeyObj.model;
             if (store) store.currentKeyIndex = smartKeyObj.index;
             orchestrator.currentKeyIndex = smartKeyObj.index;
@@ -212,7 +219,7 @@ async function runFinalSynthesis(orchestrator, {
         };
 
         // TẦNG 1: Thử SMART_FALLBACKS (gemini-3.6-flash -> gemini-3.5-flash -> gemini-3-flash-preview, MEDIUM thinking + 45s timeout, fail-fast on 503)
-        if (smartPool.includes(finModel)) {
+        if (!isStrictPinned && smartPool.includes(finModel)) {
             const smartFinalizeBody = {
                 ...finalizeBody,
                 generationConfig: {
@@ -297,7 +304,8 @@ async function runFinalSynthesis(orchestrator, {
                 requestBody: tier2Body,
                 externalSignal,
                 timeoutMs: orchestrator?.config?.timeout || 600000,
-                useCustomAi: isUsingCustomAi
+                useCustomAi: isUsingCustomAi,
+                context: payload?.context
             });
             orchestrator.log(`🔍 [Finalize] status=${finRes.status}, ok=${finRes.ok}, model=${finModel}`);
             let lastFinErrTxt = '';
@@ -323,21 +331,27 @@ async function runFinalSynthesis(orchestrator, {
                     }
                 } : tier2Body;
 
-                // On HTTP 503, pivot model FIRST; on HTTP 429, rotate key then pivot model if still failing
+                // On HTTP 503, pivot model FIRST unless strictly pinned; on HTTP 429, rotate key staying on pinned model
                 if (finRes.status === 503) {
-                    const fallbackModel = orchestrator.modelRouter ? orchestrator.modelRouter.getFallbackModel(finModel, finAttempts, curKey, allKeys) : (FAST_MODELS?.[0] || 'gemini-3.5-flash-lite');
-                    if (fallbackModel && fallbackModel !== finModel) {
-                        orchestrator.log(`⚠️ Finalize gặp HTTP 503 trên [${finModel}], xoay tức thì sang [${fallbackModel}] (lần ${finAttempts})...`);
-                        finModel = fallbackModel;
+                    if (!isStrictPinned) {
+                        const fallbackModel = orchestrator.modelRouter ? orchestrator.modelRouter.getFallbackModel(finModel, finAttempts, curKey, allKeys) : (FAST_MODELS?.[0] || 'gemini-3.5-flash-lite');
+                        if (fallbackModel && fallbackModel !== finModel) {
+                            orchestrator.log(`⚠️ Finalize gặp HTTP 503 trên [${finModel}], xoay tức thì sang [${fallbackModel}] (lần ${finAttempts})...`);
+                            finModel = fallbackModel;
+                        }
+                    } else {
+                        orchestrator.log(`🛑 [FinalSynthesis StrictPin] Cố định model [${finModel}] dù gặp HTTP 503 (lần ${finAttempts}) — không xoay sang model khác.`);
+                        orchestrator.rotateApiKey(finModel);
                     }
-                    await new Promise(r => setTimeout(r, 500));
+                    await new Promise(r => setTimeout(r, 800));
                     finRes = await orchestrator._callModelApi({
                         modelName: finModel,
                         requestBody: retryBody,
                         externalSignal,
                         timeoutMs: orchestrator?.config?.timeout || 600000,
                         useCustomAi: isUsingCustomAi,
-                        maxApiRetries: 0
+                        maxApiRetries: 0,
+                        context: payload?.context
                     });
                     if (finRes.ok) break;
                     try { lastFinErrTxt = await finRes.clone().text(); } catch (e) { lastFinErrTxt = ''; }
@@ -356,14 +370,17 @@ async function runFinalSynthesis(orchestrator, {
                     externalSignal,
                     timeoutMs: orchestrator?.config?.timeout || 600000,
                     useCustomAi: isUsingCustomAi,
-                    maxApiRetries: 0
+                    maxApiRetries: 0,
+                    context: payload?.context
                 });
                 if (finRes.ok) break;
                 try { lastFinErrTxt = await finRes.clone().text(); } catch (e) { lastFinErrTxt = ''; }
                 if (orchestrator.modelRouter?.recordQuotaError && (finRes.status === 429 || finRes.status === 503)) {
                     orchestrator.modelRouter.recordQuotaError(finModel, finRes.status, lastFinErrTxt, orchestrator.getEffectiveApiKey());
                 }
-                const fallbackModel = orchestrator.modelRouter ? orchestrator.modelRouter.getFallbackModel(finModel, finAttempts, orchestrator.getEffectiveApiKey(), allKeys) : (FAST_MODELS?.[0] || 'gemini-3.5-flash-lite');
+                const fallbackModel = isStrictPinned
+                    ? null
+                    : (orchestrator.modelRouter ? orchestrator.modelRouter.getFallbackModel(finModel, finAttempts, orchestrator.getEffectiveApiKey(), allKeys) : (FAST_MODELS?.[0] || 'gemini-3.5-flash-lite'));
                 if (fallbackModel && fallbackModel !== finModel) {
                     const poolHealthyFb = orchestrator.modelRouter?.isModelAvailableInPool?.(fallbackModel, allKeys) !== false;
                     if (!poolHealthyFb && orchestrator.modelRouter?.getPoolCooldownWaitMs) {

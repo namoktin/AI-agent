@@ -30,7 +30,9 @@ if (fs.existsSync(envPath)) {
             if (firstEqual > 0) {
                 const key = trimmed.slice(0, firstEqual).trim();
                 const val = trimmed.slice(firstEqual + 1).trim().replace(/^["']|["']$/g, '');
-                process.env[key] = val;
+                if (!(key in process.env)) {
+                    process.env[key] = val;
+                }
             }
         }
     });
@@ -95,13 +97,18 @@ registerAgentRoutes(app, ctx);
 const PORT = ctx.PORT;
 const serverInstance = app.listen(PORT, '127.0.0.1', () => {
     console.log('===============================================================');
-    console.log('🔥 CYBER AGENT PRO v5.9 // MODULAR ADAPTIVE LOOP + HITL + SESSION MEMORY');
+    console.log('🔥 CYBER AGENT PRO V10 // AUTONOMOUS META-LEARNING + HARNESS² ENGINE');
     console.log(`🌐 Máy chủ: http://localhost:${PORT}`);
     console.log(`🧠 Kho trí nhớ: ${ctx.EXPERIENCES_FILE}`);
     console.log(`🔐 Bảo mật: Auth=${!!process.env.AGENT_SECRET_KEY ? 'ON' : 'OFF (localhost-only)'}, RateLimit=ON, CORS=restricted`);
     console.log('🛡️  Path Guard=ON, CMD Blacklist=ON, HITL Gate=ON');
-    console.log('🚀 V2 Endpoints: /api/v2/execute, /api/v2/sessions/:id, /api/v2/approvals/pending');
+    console.log('🚀 V2 Endpoints: /api/v2/execute, /api/v2/sessions/:id, /api/v2/approvals/pending, /api/harness/*');
     console.log('===============================================================');
+
+    // Phase 1 & 11: Resume any interrupted background Harness² optimization jobs cleanly on startup
+    if (typeof ctx.recoverHarnessJobs === 'function') {
+        setTimeout(() => { ctx.recoverHarnessJobs(); }, 1500).unref();
+    }
 });
 
 if (serverInstance) {
@@ -109,3 +116,26 @@ if (serverInstance) {
     serverInstance.headersTimeout = 600000;
     serverInstance.keepAliveTimeout = 600000;
 }
+
+// Graceful Shutdown (Phase 11): Flush active Harness optimization checkpoints & close HTTP server cleanly
+let _shuttingDown = false;
+async function gracefulShutdown(signalName) {
+    if (_shuttingDown) return;
+    _shuttingDown = true;
+    console.log(`🛑 [Server] Received ${signalName}. Draining background Harness jobs & closing gracefully...`);
+    try {
+        if (typeof ctx.shutdownHarness === 'function') {
+            await ctx.shutdownHarness();
+        }
+    } catch (_) {}
+    if (serverInstance) {
+        serverInstance.close(() => {
+            process.exit(0);
+        });
+        setTimeout(() => process.exit(0), 5000).unref();
+    } else {
+        process.exit(0);
+    }
+}
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

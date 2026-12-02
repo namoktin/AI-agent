@@ -5,6 +5,7 @@
 const fs = require('fs');
 const fsPromises = require('fs').promises;
 const path = require('path');
+const { withProcessFileLock } = require('../core/harness/HarnessLifecycle');
 
 function registerMemoryRoutes(app, ctx) {
     const {
@@ -164,7 +165,7 @@ app.post('/api/save-experience', async (req, res) => {
     try {
         const { id, task, problem, solution, takeaway, tags, reason } = req.body;
 
-        const outcome = await experiencesMutex.lock(async () => {
+        const outcome = await withProcessFileLock(`${EXPERIENCES_FILE}.lock`, () => experiencesMutex.lock(async () => {
             // NẾU CÓ TRUYỀN ID CỤ THỂ: TỰ ĐỘNG CHUYỂN THÀNH CẬP NHẬT / THĂNG CẤP BÀI HỌC CŨ
             if (id && fs.existsSync(EXPERIENCES_FILE)) {
                 let experiences = JSON.parse(fs.readFileSync(EXPERIENCES_FILE, 'utf8') || '[]');
@@ -362,7 +363,7 @@ app.post('/api/save-experience', async (req, res) => {
                 experience: newExp,
                 totalExperiences: experiences.length
             };
-        });
+        }));
 
         res.json(outcome);
     } catch (err) {
