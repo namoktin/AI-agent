@@ -97,15 +97,18 @@ registerAgentRoutes(app, ctx);
 const PORT = ctx.PORT;
 const serverInstance = app.listen(PORT, '127.0.0.1', () => {
     console.log('===============================================================');
-    console.log('🔥 CYBER AGENT PRO V10.1 // AUTONOMOUS META-LEARNING + HARNESS² ENGINE');
+    console.log('🔥 CYBER AGENT PRO V10.1 + LEVEL 7 // AUTONOMOUS SELF-EVOLVING ENGINE');
     console.log(`🌐 Máy chủ: http://localhost:${PORT}`);
     console.log(`🧠 Kho trí nhớ: ${ctx.EXPERIENCES_FILE}`);
     console.log(`🔐 Bảo mật: Auth=${!!process.env.AGENT_SECRET_KEY ? 'ON' : 'OFF (localhost-only)'}, RateLimit=ON, CORS=restricted`);
-    console.log('🛡️  Path Guard=ON, CMD Blacklist=ON, HITL Gate=ON');
-    console.log('🚀 V2 Endpoints: /api/v2/execute, /api/v2/sessions/:id, /api/v2/approvals/pending, /api/harness/*');
+    console.log('🛡️  Path Guard=ON, CMD Blacklist=ON, HITL Gate=ON, PromptSanitizer=ON');
+    console.log('🚀 V2 Endpoints: /api/v2/execute, /api/v2/sessions/:id, /api/v2/approvals/pending, /api/harness/*, /api/evolution/*');
     console.log('===============================================================');
 
-    // Phase 1 & 11: Resume any interrupted background Harness² optimization jobs cleanly on startup
+    // Phase 1 & 11: Resume interrupted background Harness² & Cyber WorkManager jobs cleanly on startup
+    if (typeof ctx.recoverWorkJobs === 'function') {
+        setTimeout(() => { ctx.recoverWorkJobs(); }, 1000).unref();
+    }
     if (typeof ctx.recoverHarnessJobs === 'function') {
         setTimeout(() => { ctx.recoverHarnessJobs(); }, 1500).unref();
     }

@@ -124,6 +124,11 @@ class ToolExecutor {
         // 🛡️ HITL (Human-in-the-Loop) External Side-Effect Safety Registry
         // Tự động yêu cầu xác nhận người dùng khi chạy ngoài chế độ benchmark
         this.toolRegistry = {
+            PAYMENT: { requiresApproval: true, riskLevel: 'CRITICAL', reason: 'Giao dịch thanh toán hoặc chi tiêu tài chính' },
+            BILLING_TRANSFER: { requiresApproval: true, riskLevel: 'CRITICAL', reason: 'Chuyển khoản hoặc thay đổi thanh toán' },
+            DEPLOY_SYSTEM: { requiresApproval: true, riskLevel: 'CRITICAL', reason: 'Triển khai hệ thống hoặc thay đổi hạ tầng production' },
+            MODIFY_PERMISSIONS: { requiresApproval: true, riskLevel: 'CRITICAL', reason: 'Thay đổi quyền truy cập hoặc chính sách bảo mật' },
+            CHANGE_ACCESS_CONTROL: { requiresApproval: true, riskLevel: 'CRITICAL', reason: 'Chỉnh sửa kiểm soát truy cập ACL' },
             SEND_EMAIL: { requiresApproval: true, riskLevel: 'HIGH', reason: 'Gửi email ra bên ngoài (có tác động không thể thu hồi)' },
             SEND_MAIL: { requiresApproval: true, riskLevel: 'HIGH', reason: 'Gửi email ra bên ngoài (có tác động không thể thu hồi)' },
             DELETE_FILE: { requiresApproval: true, riskLevel: 'HIGH', reason: 'Xóa tệp vĩnh viễn trên hệ thống' },
@@ -132,12 +137,31 @@ class ToolExecutor {
             CLEAN_OLD_OUTPUTS: { requiresApproval: true, riskLevel: 'MEDIUM', reason: 'Dọn dẹp/xóa hàng loạt tệp đầu ra cũ' }
         };
         this.workspaceRoot = path.resolve(__dirname, '..');
+        this.governance = null;
+        this.recoveryRouter = null;
+        this.memorySystem = null;
+    }
+
+    /**
+     * Attach Level 7 SecurityGovernance, ToolRecoveryRouter, and Tool Memory cleanly.
+     */
+    attachEvolution({ governance = null, recoveryRouter = null, memorySystem = null } = {}) {
+        this.governance = governance || this.governance;
+        this.recoveryRouter = recoveryRouter || this.recoveryRouter;
+        this.memorySystem = memorySystem || this.memorySystem;
+        return this;
     }
 
     /**
      * 🛡️ HITL Safety Gate: Kiểm tra tool có yêu cầu xác nhận từ người dùng hay không
      */
     checkApprovalRequired(toolName, args = {}, context = {}) {
+        // Critical actions (PAYMENT, DEPLOY_SYSTEM, MODIFY_PERMISSIONS) require explicit approval even outside normal flow unless explicitly approved in approvedTools
+        if (this.governance && typeof this.governance.checkHighImpactApproval === 'function') {
+            const govHitl = this.governance.checkHighImpactApproval(toolName, args, context);
+            if (govHitl.requiresApproval) return govHitl;
+        }
+
         // Không chặn khi chạy chế độ benchmark tự động hoặc đã được cấp quyền tường minh
         if (context?.benchmark || context?.autoApprove === true) {
             return { requiresApproval: false };
@@ -335,11 +359,11 @@ class ToolExecutor {
                 const matches = rawResult.matchesCount !== undefined ? rawResult.matchesCount : (Array.isArray(data) ? data.length : 1);
                 const totalNote = rawResult.totalMatches && rawResult.totalMatches > matches ? ` (tổng ${rawResult.totalMatches} vị trí, mode=${rawResult.matchMode || 'exact'})` : (rawResult.matchMode ? ` (mode=${rawResult.matchMode})` : '');
                 summary = `Tìm kiếm trong artifact [${path.basename(targetPath)}]: tìm thấy ${matches} đoạn trích ngữ cảnh${totalNote} với từ khóa '${args?.keywords || ''}'.`;
-            } else if (toolName === 'WRITE_FILE') {
-                const targetPath = args?.path || args?.filePath || rawResult.path || 'file';
+            } else if (toolName === 'WRITE_FILE' || toolName === 'SAVE_FILE') {
+                const targetPath = rawResult.filePath || rawResult.path || args?.filePath || args?.path || 'file';
                 artifacts.push(targetPath);
                 summary = `Đã ghi tệp thành công tại ${targetPath}.`;
-                data = { path: targetPath, size: rawResult.size || 0 };
+                data = { path: targetPath, filePath: targetPath, size: rawResult.size || rawResult.bytes || 0 };
             } else {
                 data = rawResult.result !== undefined ? rawResult.result : (rawResult.data !== undefined ? rawResult.data : rawResult);
                 summary = `Hoàn thành thao tác ${toolName}.`;
@@ -397,6 +421,24 @@ class ToolExecutor {
         const rawName = tool.name;
         const name = this._normalizeToolName(rawName);
         const args = tool.args;
+        const toolStartMs = Date.now();
+
+        // 🛡️ Least-Privilege Role Authorization Check (Level 7 Safety)
+        if (this.governance && typeof this.governance.authorizeToolCall === 'function') {
+            const authCheck = this.governance.authorizeToolCall({
+                agentRole: context?.agentRole || context?.agent || 'developer',
+                toolName: name,
+                args,
+                context
+            });
+            if (!authCheck.allowed) {
+                return {
+                    ...this.wrapToolEnvelope(name, args, { success: false, error: authCheck.reason }, context),
+                    errorDiagnosis: { toolName: name, category: 'LEAST_PRIVILEGE_BLOCKED', retryable: false, summary: authCheck.reason },
+                    attempt
+                };
+            }
+        }
 
         // 🛡️ HITL Safety Gate: Chặn hành động tác động ngoài nếu chưa được người dùng duyệt
         const approvalCheck = this.checkApprovalRequired(name, args, context);
@@ -455,6 +497,45 @@ class ToolExecutor {
             }
 
             const envelope = this.wrapToolEnvelope(name, args, rawResult, context);
+            const toolLatencyMs = Date.now() - toolStartMs;
+
+            // 🛡️ Untrusted External Content & Prompt Injection Defense
+            const isExternalUntrusted = /^(?:READ_URL|FETCH_WEBPAGE|BROWSE_WEB|WEB_SEARCH|SEARCH|ACADEMIC_SEARCH|READ_FILE|SCRAPE_SOCIAL_MEDIA|SCRAPE_URL)$/i.test(name) || name.startsWith('mcp__');
+            if (isExternalUntrusted && envelope.status === 'ok' && this.recoveryRouter && envelope.data) {
+                const rawStr = typeof envelope.data === 'string' ? envelope.data : JSON.stringify(envelope.data);
+                const san = this.recoveryRouter.sanitizeUntrustedExternalContent(rawStr, { sourceTool: name, sourceUrl: args?.url || args?.filePath || '' });
+                if (san.injectionDetected) {
+                    envelope.data = san.text;
+                    envelope.result = san.text;
+                    envelope.promptInjectionSanitized = true;
+                    if (this.governance) {
+                        this.governance.logAudit('EXTERNAL_PROMPT_INJECTION_SANITIZED', { toolName: name, patternsCount: san.blockedPatterns.length });
+                    }
+                }
+            }
+
+            // Record live Tool Memory outcome & attach structured recovery guidance when tool fails
+            let errorDiagnosis = null;
+            let recoveryRecommendation = null;
+            if (envelope.status === 'error' && this.recoveryRouter) {
+                errorDiagnosis = this.recoveryRouter.diagnoseFailure(name, envelope.error || '', rawResult);
+                recoveryRecommendation = this.recoveryRouter.recommendRecovery(errorDiagnosis, {
+                    attemptCount: attempt,
+                    domain: context?.domain || 'general'
+                });
+            }
+            if (this.memorySystem && context?.enableToolMemory !== false && !context?.harnessProbe) {
+                try {
+                    this.memorySystem.recordToolOutcome({
+                        toolName: name,
+                        taskType: context?.domain || 'general',
+                        success: envelope.status === 'ok',
+                        latencyMs: toolLatencyMs,
+                        errorCategory: errorDiagnosis?.category || null,
+                        errorMessage: envelope.error || null
+                    });
+                } catch (_) {}
+            }
 
             // Cache successful read-only results (ngoại trừ LIST_FILES)
             if (!shouldBypassCache && this.isReadOnly(name) && name !== 'LIST_FILES' && envelope.status === 'ok') {
@@ -467,6 +548,8 @@ class ToolExecutor {
 
             return {
                 ...envelope,
+                ...(errorDiagnosis ? { errorDiagnosis, recoveryRecommendation } : {}),
+                latencyMs: toolLatencyMs,
                 attempt: attempt
             };
 
@@ -479,8 +562,29 @@ class ToolExecutor {
                 return await this.executeSingleTool(tool, context, attempt + 1);
             }
 
+            const errEnv = this.wrapToolEnvelope(name, args, { success: false, error: error.message }, context);
+            const toolLatencyMs = Date.now() - toolStartMs;
+            const errorDiagnosis = this.recoveryRouter ? this.recoveryRouter.diagnoseFailure(name, error.message) : null;
+            const recoveryRecommendation = (this.recoveryRouter && errorDiagnosis)
+                ? this.recoveryRouter.recommendRecovery(errorDiagnosis, { attemptCount: attempt, domain: context?.domain || 'general' })
+                : null;
+            if (this.memorySystem && context?.enableToolMemory !== false && !context?.harnessProbe) {
+                try {
+                    this.memorySystem.recordToolOutcome({
+                        toolName: name,
+                        taskType: context?.domain || 'general',
+                        success: false,
+                        latencyMs: toolLatencyMs,
+                        errorCategory: errorDiagnosis?.category || 'NETWORK_TRANSIENT',
+                        errorMessage: error.message
+                    });
+                } catch (_) {}
+            }
+
             return {
-                ...this.wrapToolEnvelope(name, args, { success: false, error: error.message }, context),
+                ...errEnv,
+                ...(errorDiagnosis ? { errorDiagnosis, recoveryRecommendation } : {}),
+                latencyMs: toolLatencyMs,
                 attempt: attempt
             };
         }

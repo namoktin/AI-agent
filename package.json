@@ -10,10 +10,13 @@
     "test": "node tests/run_all_tests.js",
     "test:v10": "node tests/test_v10_meta_learning_suite.js",
     "test:v10.1": "node tests/test_v10_1_integration_validation.js",
+    "test:level7": "node tests/test_level7_evolution_suite.js",
     "test:integration": "node tests/comprehensive_test_suite.js",
     "benchmark": "node tests/scientific_benchmark_harness.js",
     "benchmark:20": "node tests/run_20_hell_tasks_benchmark.js",
     "benchmark:v10": "node scripts/run_v10_system_benchmark.js",
+    "benchmark:level7": "node scripts/run_level7_14group_ablation.js",
+    "benchmark:level7-live": "node scripts/run_level7_live_validation.js",
     "eval:gaia": "python benchmarks/gaia/runner/gaia_v10_split_and_eval.py --action eval_all"
   },
   "keywords": [

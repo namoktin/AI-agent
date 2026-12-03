@@ -14,8 +14,19 @@ const { runFinalSynthesis, sanitizeFinalAnswerFormatting } = require('./FinalSyn
 const { SMART_FALLBACKS, FAST_MODELS } = require('../../services/llm_client');
 const { TokenBudgetManager } = require('../harness/TokenBudgetManager');
 
+function _unwrapToolPayloadText(raw, pairedArgs = {}) {
+    if (typeof raw === 'string') return raw;
+    if (!raw || typeof raw !== 'object') return String(raw || '');
+    const d = raw.data !== undefined ? raw.data : (raw.result !== undefined ? raw.result : null);
+    if (typeof d === 'string') return d;
+    if (d && typeof d === 'object') {
+        return d.stdout || d.output || d.ariaText || d.content || JSON.stringify(d);
+    }
+    return raw.error || raw.summary || JSON.stringify(raw);
+}
+
 /**
- * Extract structured toolCalls, evidence snippets, and artifact paths from conversation turns.
+ * Extract structured toolCalls, clean unwrapped evidence snippets, and verified artifact paths from conversation turns.
  */
 function extractStructuredToolsAndEvidence(conversationContents = []) {
     const toolCalls = [];
@@ -33,18 +44,35 @@ function extractStructuredToolsAndEvidence(conversationContents = []) {
             if (p.functionResponse) {
                 const name = p.functionResponse.name || 'TOOL';
                 const raw = p.functionResponse.response?.content ?? p.functionResponse.response;
-                const str = typeof raw === 'string' ? raw : JSON.stringify(raw || '');
-                const comp = TokenBudgetManager.compressToolResult(str, 650);
-                evidence.push({ source: name, snippet: comp.text });
-                if (raw && typeof raw === 'object') {
-                    if (Array.isArray(raw.artifacts)) artifactPaths.push(...raw.artifacts);
-                    if (raw.filePath) artifactPaths.push(raw.filePath);
-                    if (raw.path) artifactPaths.push(raw.path);
+                const toolSuccess = !(raw && (raw.status === 'error' || raw.success === false));
+                const pairedTc = toolCalls.slice().reverse().find(tc => tc.name === name && !tc.outputSnippet);
+                const args = pairedTc?.args || {};
+                const srcUrl = args.url || raw?.url || raw?.data?.url || null;
+
+                const cleanPayload = _unwrapToolPayloadText(raw, args);
+                const comp = cleanPayload.length <= 1500
+                    ? { text: cleanPayload }
+                    : TokenBudgetManager.compressToolResult(cleanPayload, 1400);
+
+                // Push ONLY successful or recovered evidence items into verified evidence corpus
+                if (toolSuccess && comp.text) {
+                    evidence.push({
+                        source: name,
+                        ...(srcUrl ? { url: srcUrl } : {}),
+                        snippet: comp.text
+                    });
                 }
-                const lastTc = toolCalls.slice().reverse().find(tc => tc.name === name && !tc.outputSnippet);
-                if (lastTc) {
-                    lastTc.outputSnippet = comp.text;
-                    lastTc.success = !(raw && (raw.status === 'error' || raw.success === false));
+
+                if (toolSuccess && raw && typeof raw === 'object') {
+                    if (Array.isArray(raw.artifacts)) artifactPaths.push(...raw.artifacts);
+                    const fp = raw.data?.filePath || raw.data?.path || raw.filePath || raw.path;
+                    if (fp) artifactPaths.push(fp);
+                }
+                if (pairedTc) {
+                    pairedTc.output = comp.text;
+                    pairedTc.outputSnippet = comp.text;
+                    pairedTc.success = toolSuccess;
+                    if (!toolSuccess && raw?.error) pairedTc.error = raw.error;
                 }
             }
         }
@@ -522,6 +550,9 @@ async function runSingleTrajectory(orchestrator, effectiveRequest, context = {},
         const optStrat = orchestrator.skillLibrary?.getOptimalStrategy?.(effectiveRequest);
         if (optStrat?.bestRoute) {
             augmentedRequest = `⚡ [PROVEN STRATEGY]: ${optStrat.bestRoute}\n\n${augmentedRequest}`;
+        }
+        if (context?._evolutionPromptGuidance) {
+            augmentedRequest = `${context._evolutionPromptGuidance}\n\n${augmentedRequest}`;
         }
     }
 

@@ -321,6 +321,9 @@ class HarnessRegistry {
                     if (cfg.temperature !== undefined && (typeof cfg.temperature !== 'number' || cfg.temperature < 0 || cfg.temperature > 1.5)) {
                         violations.push(`Subagent "${subName}" temperature must be in [0, 1.5]`);
                     }
+                    if (cfg.maxRetries !== undefined && (typeof cfg.maxRetries !== 'number' || cfg.maxRetries < 0 || cfg.maxRetries > 5)) {
+                        violations.push(`Subagent "${subName}" maxRetries must be in [0, 5]`);
+                    }
                 }
             }
         }

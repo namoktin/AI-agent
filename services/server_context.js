@@ -1253,6 +1253,7 @@ function getOrchestrator() {
         });
 
         globalOrchestrator = new AgentOrchestrator(apiKey, {
+            baseDir: BASE_DIR,
             maxRetries: 3,
             timeout: 600000,
             parallelLimit: 5,
@@ -1285,6 +1286,23 @@ function getOrchestrator() {
         globalHarnessRegistry,
         globalHarnessOptimizer
     };
+}
+
+function recoverWorkJobs() {
+    try {
+        if (!process.env.GEMINI_API_KEY) return [];
+        const { globalOrchestrator } = getOrchestrator();
+        if (globalOrchestrator?.workManager && typeof globalOrchestrator.workManager.reconcileOnBoot === 'function') {
+            const recovered = globalOrchestrator.workManager.reconcileOnBoot();
+            if (recovered.length > 0) {
+                console.log(`🔄 [AgentWorkManager] Reconciled ${recovered.length} interrupted cognitive task(s) from prior run.`);
+            }
+            return recovered;
+        }
+    } catch (err) {
+        console.warn('⚠️ [AgentWorkManager] Boot reconciliation skipped:', err.message);
+    }
+    return [];
 }
 
 function recoverHarnessJobs() {
@@ -1377,6 +1395,7 @@ module.exports = {
     PerformanceBenchmark,
     getOrchestrator,
     resetOrchestrator,
+    recoverWorkJobs,
     recoverHarnessJobs,
     shutdownHarness
 };

@@ -34,6 +34,7 @@ const { runFinalSynthesis } = require('../core/orchestrator/FinalSynthesis');
 const { executeAdaptive } = require('../core/orchestrator/AdaptiveLoop');
 const { compactConversationWithScratchpad } = require('../core/orchestrator/ContextCompactor');
 const { HarnessRegistry, HarnessOptimizer, TokenBudgetManager, VERIFICATION_STATES } = require('../core/harness');
+const { createEvolutionEngine } = require('../core/evolution');
 
 let DynamicEnvironmentDiscoveryModule;
 try {
@@ -171,14 +172,16 @@ class AgentOrchestrator {
             maxTPM: Math.max(1000000, keyPoolCount * 500000),
             slotTimeout: 30000
         });
-        this.verifier = options.verifier || new IndependentVerifier(process.cwd());
-        this.skillLibrary = options.skillLibrary || new SkillLibrary(process.cwd());
-        this.checkpointManager = options.checkpointManager || new CheckpointManager(process.cwd());
+        this.baseDir = options.baseDir || process.cwd();
+        this._isolatedBaseDir = Boolean(options.baseDir);
+        this.verifier = options.verifier || new IndependentVerifier(this.baseDir);
+        this.skillLibrary = options.skillLibrary || new SkillLibrary(this.baseDir);
+        this.checkpointManager = options.checkpointManager || new CheckpointManager(this.baseDir);
         this.adaptivePlanner = options.adaptivePlanner || new AdaptivePlanner();
         this.enableAutoHarnessOptimize = Boolean(options.enableAutoHarnessOptimize);
-        this.harnessRegistry = options.harnessRegistry || new HarnessRegistry(process.cwd());
+        this.harnessRegistry = options.harnessRegistry || new HarnessRegistry(this.baseDir);
         this.harnessOptimizer = options.harnessOptimizer || new HarnessOptimizer({
-            baseDir: process.cwd(),
+            baseDir: this.baseDir,
             registry: this.harnessRegistry,
             verifier: this.verifier,
             skillLibrary: this.skillLibrary,
@@ -201,10 +204,34 @@ class AgentOrchestrator {
             this.envDiscovery = null;
         }
 
+        // Level 7 Self-Evolving Engine (Unified 6-Layer Memory + NCL CognitiveAdapter + MetaLearning + WorkManager + ToolRecovery + SecurityGovernance)
+        this.evolutionEngine = options.evolutionEngine || createEvolutionEngine(this.baseDir, {
+            skillLibrary: this.skillLibrary,
+            checkpointManager: this.checkpointManager,
+            verifier: this.verifier,
+            harnessOptimizer: this.harnessOptimizer,
+            envDiscovery: this.envDiscovery
+        });
+        this.governance = this.evolutionEngine.governance;
+        this.memorySystem = this.evolutionEngine.memorySystem;
+        this.cognitiveAdapter = this.evolutionEngine.cognitiveAdapter;
+        this.metaLearning = this.evolutionEngine.metaLearning;
+        this.recoveryRouter = this.evolutionEngine.recoveryRouter;
+        this.workManager = this.evolutionEngine.workManager;
+        this.evolutionLoop = this.evolutionEngine.evolutionLoop;
+
         // Khởi tạo công cụ thực thi song song (chia sẻ instance nếu được truyền từ bên ngoài)
         this.toolExecutor = options.toolExecutor || new ToolExecutor(this.config.serverUrl);
         if (this.envDiscovery && this.toolExecutor) {
             this.toolExecutor.envDiscovery = this.envDiscovery;
+        }
+        if (this.toolExecutor && typeof this.toolExecutor.attachEvolution === 'function') {
+            const allowProdEvolutionPersist = !this.fetch || this._isolatedBaseDir || options.enableEvolutionOnMock === true;
+            this.toolExecutor.attachEvolution({
+                governance: this.governance,
+                recoveryRouter: this.recoveryRouter,
+                memorySystem: allowProdEvolutionPersist ? this.memorySystem : null
+            });
         }
 
         // Agent definitions với specialized capabilities
@@ -718,6 +745,7 @@ ${CORE_TIER5_AXIOMS}
             executionLog: [],
             toolCalls: [],
             evidence: [],
+            artifactPaths: [],
             modelUsed: null,
             provider: null,
             taskTokenUsage: {
@@ -746,7 +774,25 @@ ${CORE_TIER5_AXIOMS}
         }
 
         const execStartMs = Date.now();
+        const allowEvolutionLifecycle = Boolean(
+            this.evolutionLoop
+            && !context?.harnessProbe
+            && !context?.disableEvolution
+            && (!this.fetch || this._isolatedBaseDir || context?.enableEvolutionOnMock === true)
+        );
         return this.asyncLocalStorage.run(taskStore, async () => {
+            let evoPrep = null;
+            if (allowEvolutionLifecycle) {
+                try {
+                    evoPrep = this.evolutionLoop.prepareTaskExecution({ taskId, userRequest, context });
+                    context._evolutionPrep = evoPrep;
+                    if (!context.benchmark && !context.harnessProbe && !context._evolutionPromptGuidance) {
+                        const evoGuidance = this.evolutionLoop.buildPromptGuidance(evoPrep);
+                        if (evoGuidance) context._evolutionPromptGuidance = evoGuidance;
+                    }
+                } catch (_) {}
+            }
+
             const result = await this._executeInternal(userRequest, context, taskStore);
             const dtMs = Date.now() - execStartMs;
             if (result && typeof result === 'object') {
@@ -756,6 +802,9 @@ ${CORE_TIER5_AXIOMS}
                 if (!Array.isArray(result.evidence) || result.evidence.length === 0) {
                     result.evidence = taskStore.evidence;
                 }
+                if ((!Array.isArray(result.artifactPaths) || result.artifactPaths.length === 0) && taskStore.artifactPaths.length > 0) {
+                    result.artifactPaths = taskStore.artifactPaths;
+                }
                 if (!Array.isArray(result.executionLog)) {
                     result.executionLog = taskStore.executionLog;
                 }
@@ -763,7 +812,50 @@ ${CORE_TIER5_AXIOMS}
                 if (!result.provider && taskStore.provider) result.provider = taskStore.provider;
             }
 
-            // Determine independent verification status strictly separate from task completion (P1)
+            // Unified Level 7 Verification + Closed-Loop Memory/MetaLearning Evolution (only persists in live/isolated mode)
+            let verificationReport = null;
+            if (allowEvolutionLifecycle && result && typeof result === 'object') {
+                try {
+                    const evoFinal = await this.evolutionLoop.finalizeTaskEvolution({
+                        taskId,
+                        userRequest,
+                        prepResult: evoPrep,
+                        result: { ...result, executionTimeMs: dtMs },
+                        context
+                    });
+                    verificationReport = evoFinal?.verificationReport || null;
+                    if (verificationReport) {
+                        result.verificationReport = verificationReport;
+                        result.evidenceScore = result.evidenceScore ?? verificationReport.evidenceScore;
+                        result.evolutionSummary = {
+                            episodeId: evoFinal?.cognitiveUpdate?.episodeId || null,
+                            epistemicState: evoFinal?.cognitiveUpdate?.epistemicState || null,
+                            surprise: evoFinal?.cognitiveUpdate?.surprise || null,
+                            metaLearned: Boolean(evoFinal?.metaUpdate?.learned),
+                            selectedStrategy: evoPrep?.strategyPlan?.selectedStrategy || null,
+                            memoryRetrievedCount: Number(
+                                (evoPrep?.retrievedContext?.episodes?.length || 0)
+                                + (evoPrep?.retrievedContext?.semanticKnowledge?.length || 0)
+                                + (evoPrep?.retrievedContext?.proceduralStrategies?.length || 0)
+                            ),
+                            transferPrinciplesCount: Number(evoPrep?.strategyPlan?.transferPrinciples?.length || 0)
+                        };
+                    }
+                } catch (_) {}
+            } else if (this.evolutionLoop && !context?.harnessProbe && result && typeof result === 'object') {
+                try {
+                    const quickFeatures = this.metaLearning.extractTaskFeatures(userRequest, context);
+                    verificationReport = await this.evolutionLoop.verifyExecutionOutcome({
+                        userRequest,
+                        result,
+                        features: quickFeatures,
+                        context
+                    });
+                    result.verificationReport = verificationReport;
+                } catch (_) {}
+            }
+
+            // Determine independent verification status strictly separate from task completion (P1 + Level 7 4-state)
             const verObj = result?.verification || result?.audit || null;
             const complexityInfo = this.adaptivePlanner?.analyzeTaskComplexity
                 ? this.adaptivePlanner.analyzeTaskComplexity(userRequest, context)
@@ -773,8 +865,12 @@ ${CORE_TIER5_AXIOMS}
                 if (verObj.passed === false || verObj.verified === false || verObj.status === 'FAILED') {
                     traceVerificationStatus = VERIFICATION_STATES.FAILED;
                 } else if (verObj.passed === true || verObj.verified === true || verObj.status === 'VERIFIED') {
-                    traceVerificationStatus = result?.error ? VERIFICATION_STATES.FAILED : VERIFICATION_STATES.VERIFIED;
+                    traceVerificationStatus = (result?.error || verificationReport?.falseSuccessDetected)
+                        ? VERIFICATION_STATES.FAILED
+                        : VERIFICATION_STATES.VERIFIED;
                 }
+            } else if (verificationReport && verificationReport.verificationStatus) {
+                traceVerificationStatus = verificationReport.verificationStatus;
             } else if (result?.error || result?.success === false) {
                 traceVerificationStatus = VERIFICATION_STATES.FAILED;
             } else if (String(result?.mode || '').toLowerCase() === 'fast' && !complexityInfo?.requiresEvidence && result?.success) {
@@ -874,7 +970,9 @@ ${CORE_TIER5_AXIOMS}
         }
 
         // 1. ADAPTIVE PLANNER: Xác định chế độ thực thi tối ưu (Fast, Deep Research, Autonomous, Standard)
-        const mode = this.adaptivePlanner.determineMode(userRequest, context);
+        const mode = context.executionMode === 'fast'
+            ? 'fast'
+            : this.adaptivePlanner.determineMode(userRequest, context);
         this.log(`🎯 [AdaptivePlanner] Selected mode: [${mode.toUpperCase()}]`);
 
         // 2. PROCEDURAL SKILLS: Tra cứu kỹ năng có sẵn (Hermes Agent Pattern)
@@ -3204,20 +3302,58 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                     const fc = functionCallParts[i].functionCall;
                     const tr = toolResults[i] || { success: true };
 
-                    // Record structured tool call + evidence onto asyncLocalStorage store cleanly
+                    // Record structured tool call, clean evidence & physical artifact paths onto asyncLocalStorage store cleanly
                     if (activeTaskStore && Array.isArray(activeTaskStore.toolCalls)) {
-                        const rawStr = typeof tr === 'string' ? tr : JSON.stringify(tr || '');
-                        const snip = rawStr.slice(0, 500);
+                        let rawPayload = '';
+                        if (typeof tr === 'string') {
+                            rawPayload = tr;
+                        } else if (tr && typeof tr === 'object') {
+                            const d = tr.data !== undefined ? tr.data : (tr.result !== undefined ? tr.result : null);
+                            if (typeof d === 'string') {
+                                rawPayload = d;
+                            } else if (d && typeof d === 'object') {
+                                rawPayload = d.stdout || d.output || d.ariaText || d.content || JSON.stringify(d);
+                            } else {
+                                rawPayload = tr.error || tr.summary || JSON.stringify(tr);
+                            }
+                        }
+                        const toolOk = tr?.status !== 'error' && tr?.success !== false;
+                        const srcUrl = fc.args?.url || tr?.data?.url || null;
+                        const snip = String(rawPayload || '').slice(0, 1200);
                         activeTaskStore.toolCalls.push({
                             name: fc.name,
                             args: fc.args || {},
-                            success: tr?.status !== 'error' && tr?.success !== false,
+                            success: toolOk,
+                            latencyMs: tr?.latencyMs || 0,
+                            error: tr?.error || null,
+                            errorDiagnosis: tr?.errorDiagnosis || null,
+                            recoveryRecommendation: tr?.recoveryRecommendation || null,
+                            output: snip,
                             outputSnippet: snip,
                             timestamp: new Date().toISOString()
                         });
                         if (Array.isArray(activeTaskStore.evidence)) {
-                            activeTaskStore.evidence.push({ source: fc.name, snippet: snip });
+                            activeTaskStore.evidence.push({
+                                source: fc.name,
+                                url: srcUrl,
+                                snippet: snip
+                            });
                         }
+                        if (toolOk && /^(?:WRITE_FILE|SAVE_FILE)$/i.test(fc.name)) {
+                            const writtenPath = tr?.data?.filePath || fc.args?.filePath || fc.args?.path;
+                            if (writtenPath && Array.isArray(activeTaskStore.artifactPaths) && !activeTaskStore.artifactPaths.includes(writtenPath)) {
+                                activeTaskStore.artifactPaths.push(writtenPath);
+                            }
+                        }
+                    }
+                    if (this.workManager && activeTaskStore?.taskId && (this._isolatedBaseDir || !this.fetch)) {
+                        try {
+                            this.workManager.heartbeat(activeTaskStore.taskId, {
+                                stepCount: toolIterationCount,
+                                agentRole,
+                                progressNote: `${fc.name}:${tr?.status || 'ok'}`
+                            });
+                        } catch (_) {}
                     }
 
                     // 🛡️ TOKEN OPTIMIZATION: Tạo bản sao loại bỏ screenshotBase64 khỏi JSON content
@@ -3231,6 +3367,10 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                         if (cleanTr.result && typeof cleanTr.result === 'object' && cleanTr.result.screenshotBase64) {
                             cleanTr.result = { ...cleanTr.result };
                             delete cleanTr.result.screenshotBase64;
+                        }
+                        if (cleanTr.status === 'error' && cleanTr.recoveryRecommendation) {
+                            cleanTr.recoveryGuidance = `[TOOL RECOVERY ROUTER (${cleanTr.recoveryRecommendation.action})]: ${cleanTr.recoveryRecommendation.guidance}` +
+                                (cleanTr.recoveryRecommendation.alternateTool ? ` Suggested fallback tool: ${cleanTr.recoveryRecommendation.alternateTool}.` : '');
                         }
                         if (trimOversized) {
                             if (typeof cleanTr.output === 'string' && cleanTr.output.length > 6000) {

@@ -41,7 +41,8 @@ const suites = [
     { name: '33. v8.8 Ceiling-Breaker Upgrades (HTML <0.1% Table/Img Preservation, Wiki imageOnly BinarySearch, OpenReview Challenge Bypass, DOI OA, Whitney/SAAM Readers, arXiv AutoTeX)', file: 'test_v88_ceiling_upgrades.js' },
     { name: '34. v9.0 Harness² Recursive Self-Optimization Engine & Level 3 Upgrades (Propose/Probe/Compose, Weighted Eval, Adoption, Rollback, Security, Memory Separation)', file: 'test_v90_harness2_optimization.js' },
     { name: '35. V10 Autonomous Meta-Learning & Recursive Self-Optimization (Lifecycle, Dynamic LLM Proposer, Fair Pinned Probe, Pareto Adoption, 7-Axis Evidence, TokenBudget, Reflection)', file: 'test_v10_meta_learning_suite.js' },
-    { name: '36. V10.1 Critical Integration & Validation (P0 Exports/0-Cycles, P1 Verification States, P2 Adversarial Evidence, P3 12-Step E2E/Overlay/Concurrency/Recovery/Rollback, P4 Live HTTP)', file: 'test_v10_1_integration_validation.js' }
+    { name: '36. V10.1 Critical Integration & Validation (P0 Exports/0-Cycles, P1 Verification States, P2 Adversarial Evidence, P3 12-Step E2E/Overlay/Concurrency/Recovery/Rollback, P4 Live HTTP)', file: 'test_v10_1_integration_validation.js' },
+    { name: '37. Level 7 Generalist Self-Evolving Agent (6-Layer Memory, NCL Adaptation, Meta-Learning Transfer, ToolRecovery/Injection, AgentWorkManager, 4-State Verify, /api/evolution)', file: 'test_level7_evolution_suite.js' }
 ];
 
 async function runSuite(suite) {
@@ -105,7 +106,7 @@ async function runSuite(suite) {
 
 async function main() {
     console.log('===============================================================');
-    console.log('🚀 CYBER AGENT PRO V10.1 — FULL AUTOMATED TEST SUITE');
+    console.log('🚀 CYBER AGENT PRO — FULL AUTOMATED TEST SUITE (37 SUITES)');
     console.log('===============================================================\n');
 
     const results = [];

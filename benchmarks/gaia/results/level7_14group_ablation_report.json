@@ -1,0 +1,566 @@
+{
+  "generatedAt": "2026-12-03T12:32:56.541Z",
+  "methodology": {
+    "harnessType": "Controlled fault-injected local HTTP tool + native Gemini functionCall endpoint exercising real AgentOrchestrator, ToolExecutor, SelfEvolutionLoop, 6-Layer Memory, NCL, MetaLearningEngine, ToolRecoveryRouter, HarnessRegistry/Evaluator/AdoptionManager, and 7-axis EvidenceQualityAssessor",
+    "zeroStageCheating": "LLM endpoint inspects only transmitted systemInstruction/tools/contents/functionResponse envelopes without stage identifiers",
+    "trainTasksCount": 14,
+    "validationTasksCount": 2,
+    "holdoutTasksCount": 14,
+    "runsPerHoldoutTask": 2,
+    "totalHoldoutTrialsPerStage": 28,
+    "totalHoldoutTrialsOverall": 140,
+    "productionExperiencesPreserved": true
+  },
+  "stages": [
+    {
+      "stageId": "stage_1_baseline",
+      "label": "Stage 1: Pre-Upgrade Baseline (Fast single-shot, no Memory/NCL/Recovery/Harness²)",
+      "totalTrials": 28,
+      "harnessValidation": null,
+      "metrics": {
+        "taskSuccessRatePct": 0,
+        "verifiedSuccessRatePct": 0,
+        "evidenceQualityAvg": 27.1,
+        "toolSuccessRatePct": 0,
+        "recoveryRatePct": 0,
+        "memoryReuseRatePct": 0,
+        "crossTaskTransferPct": 0,
+        "regressionRatePct": 7.1,
+        "avgLatencyMs": 11.9,
+        "avgTokensPerTask": 1435,
+        "costPerSuccessfulTaskUsd": null,
+        "infraFailures": 0,
+        "capabilityFailures": 28,
+        "falseSuccessCount": 2
+      },
+      "byCategory": {
+        "knowledge_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 53.9
+        },
+        "web_research": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "multi_step_reasoning": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "tool_use": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "coding_debugging": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "data_analysis": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "long_horizon_execution": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "error_recovery": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "memory_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "learning_from_experience": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "cross_task_generalization": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "autonomous_planning": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "self_optimization": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        },
+        "evidence_verification": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 25
+        }
+      }
+    },
+    {
+      "stageId": "stage_2_no_memory",
+      "label": "Stage 2: Upgraded Adaptive + 4-State Verify (NO Memory/NCL/Recovery/Harness²)",
+      "totalTrials": 28,
+      "harnessValidation": null,
+      "metrics": {
+        "taskSuccessRatePct": 35.7,
+        "verifiedSuccessRatePct": 35.7,
+        "evidenceQualityAvg": 66.5,
+        "toolSuccessRatePct": 88.9,
+        "recoveryRatePct": 33.3,
+        "memoryReuseRatePct": 0,
+        "crossTaskTransferPct": 0,
+        "regressionRatePct": 57.1,
+        "avgLatencyMs": 89.5,
+        "avgTokensPerTask": 6802,
+        "costPerSuccessfulTaskUsd": 0.002544,
+        "infraFailures": 0,
+        "capabilityFailures": 18,
+        "falseSuccessCount": 16
+      },
+      "byCategory": {
+        "knowledge_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 94.7
+        },
+        "web_research": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 96.3
+        },
+        "multi_step_reasoning": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 45
+        },
+        "tool_use": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 88.9
+        },
+        "coding_debugging": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 44.5
+        },
+        "data_analysis": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 60.5
+        },
+        "long_horizon_execution": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 90.8
+        },
+        "error_recovery": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 37.6
+        },
+        "memory_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 40.6
+        },
+        "learning_from_experience": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 51.6
+        },
+        "cross_task_generalization": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 45
+        },
+        "autonomous_planning": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 92.8
+        },
+        "self_optimization": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 45
+        },
+        "evidence_verification": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 98.1
+        }
+      }
+    },
+    {
+      "stageId": "stage_3_memory_ncl",
+      "label": "Stage 3: With 6-Layer Memory + NCL + Meta-Learning + ToolRecovery (NO Harness²)",
+      "totalTrials": 28,
+      "harnessValidation": null,
+      "metrics": {
+        "taskSuccessRatePct": 92.9,
+        "verifiedSuccessRatePct": 92.9,
+        "evidenceQualityAvg": 88,
+        "toolSuccessRatePct": 95.8,
+        "recoveryRatePct": 100,
+        "memoryReuseRatePct": 100,
+        "crossTaskTransferPct": 100,
+        "regressionRatePct": 7.1,
+        "avgLatencyMs": 352.7,
+        "avgTokensPerTask": 8017,
+        "costPerSuccessfulTaskUsd": 0.001154,
+        "infraFailures": 0,
+        "capabilityFailures": 2,
+        "falseSuccessCount": 2
+      },
+      "byCategory": {
+        "knowledge_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 94.7
+        },
+        "web_research": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 97.6
+        },
+        "multi_step_reasoning": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 89.9
+        },
+        "tool_use": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 88.9
+        },
+        "coding_debugging": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 82.9
+        },
+        "data_analysis": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 83.8
+        },
+        "long_horizon_execution": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 90.8
+        },
+        "error_recovery": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 98.1
+        },
+        "memory_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 90.5
+        },
+        "learning_from_experience": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 85.1
+        },
+        "cross_task_generalization": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 94
+        },
+        "autonomous_planning": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 92.8
+        },
+        "self_optimization": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 45
+        },
+        "evidence_verification": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 98.1
+        }
+      }
+    },
+    {
+      "stageId": "stage_4_harness2_only",
+      "label": "Stage 4: With Self-Optimizing Harness² Active (NO Level 7 Memory/NCL)",
+      "totalTrials": 28,
+      "harnessValidation": {
+        "baselineValidationScore": 71.4775,
+        "candidateValidationScore": 92.1547,
+        "adopted": true,
+        "adoptedVersion": "v1.0.2"
+      },
+      "metrics": {
+        "taskSuccessRatePct": 78.6,
+        "verifiedSuccessRatePct": 78.6,
+        "evidenceQualityAvg": 83.3,
+        "toolSuccessRatePct": 91.3,
+        "recoveryRatePct": 33.3,
+        "memoryReuseRatePct": 0,
+        "crossTaskTransferPct": 66.7,
+        "regressionRatePct": 14.3,
+        "avgLatencyMs": 125.3,
+        "avgTokensPerTask": 7812,
+        "costPerSuccessfulTaskUsd": 0.001329,
+        "infraFailures": 0,
+        "capabilityFailures": 6,
+        "falseSuccessCount": 4
+      },
+      "byCategory": {
+        "knowledge_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 94.7
+        },
+        "web_research": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 96.3
+        },
+        "multi_step_reasoning": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 89.9
+        },
+        "tool_use": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 88.9
+        },
+        "coding_debugging": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 82.9
+        },
+        "data_analysis": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 83.8
+        },
+        "long_horizon_execution": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 90.8
+        },
+        "error_recovery": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 37.6
+        },
+        "memory_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 0,
+          "verifiedSuccessPct": 0,
+          "avgEvidenceScore": 40.6
+        },
+        "learning_from_experience": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 85.1
+        },
+        "cross_task_generalization": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 94
+        },
+        "autonomous_planning": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 92.8
+        },
+        "self_optimization": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 90.7
+        },
+        "evidence_verification": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 98.1
+        }
+      }
+    },
+    {
+      "stageId": "stage_5_full_level7",
+      "label": "Stage 5: Full Integrated Level 7 System (Memory + NCL + Meta + Recovery + WorkMgr + Security + Harness²)",
+      "totalTrials": 28,
+      "harnessValidation": {
+        "baselineValidationScore": 71.4775,
+        "candidateValidationScore": 92.1547,
+        "adopted": true,
+        "adoptedVersion": "v1.0.2"
+      },
+      "metrics": {
+        "taskSuccessRatePct": 100,
+        "verifiedSuccessRatePct": 100,
+        "evidenceQualityAvg": 91.4,
+        "toolSuccessRatePct": 95.8,
+        "recoveryRatePct": 100,
+        "memoryReuseRatePct": 100,
+        "crossTaskTransferPct": 100,
+        "regressionRatePct": 0,
+        "avgLatencyMs": 259.1,
+        "avgTokensPerTask": 8018,
+        "costPerSuccessfulTaskUsd": 0.001072,
+        "infraFailures": 0,
+        "capabilityFailures": 0,
+        "falseSuccessCount": 0
+      },
+      "byCategory": {
+        "knowledge_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 94.7
+        },
+        "web_research": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 97.6
+        },
+        "multi_step_reasoning": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 89.9
+        },
+        "tool_use": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 88.9
+        },
+        "coding_debugging": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 82.9
+        },
+        "data_analysis": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 83.8
+        },
+        "long_horizon_execution": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 92.2
+        },
+        "error_recovery": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 98.1
+        },
+        "memory_retrieval": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 90.5
+        },
+        "learning_from_experience": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 85.1
+        },
+        "cross_task_generalization": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 94
+        },
+        "autonomous_planning": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 92.8
+        },
+        "self_optimization": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 90.7
+        },
+        "evidence_verification": {
+          "trials": 2,
+          "taskSuccessPct": 100,
+          "verifiedSuccessPct": 100,
+          "avgEvidenceScore": 98.1
+        }
+      }
+    }
+  ]
+}

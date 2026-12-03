@@ -59,11 +59,20 @@ function registerAgentRoutes(app, ctx) {
                     if (fs.existsSync(EXPERIENCES_FILE)) {
                         const rawExp = JSON.parse(await fs.promises.readFile(EXPERIENCES_FILE, 'utf8'));
                         totalExperienceCount = Array.isArray(rawExp) ? rawExp.length : 0;
-                        experiences = rawExp.slice(-5).map(e => ({
+                    }
+                    if (globalOrchestrator.memorySystem && typeof globalOrchestrator.memorySystem.retrieveContextForTask === 'function') {
+                        const memCtx = globalOrchestrator.memorySystem.retrieveContextForTask(task, { limit: 5 });
+                        const fromEpisodes = (memCtx.episodes || []).filter(e => e.lesson).map(e => ({
+                            task: (e.goal || '').slice(0, 120),
+                            takeaway: `[${e.epistemicState}|rel=${e.relevanceScore}] ${(e.lesson || '').slice(0, 200)}`,
+                            tags: [e.domain, e.strategyUsed]
+                        }));
+                        const fromLegacy = (memCtx.legacyExperiences || []).map(e => ({
                             task: (e.task || '').slice(0, 120),
                             takeaway: (e.takeaway || '').slice(0, 200),
                             tags: e.tags || []
                         }));
+                        experiences = [...fromEpisodes, ...fromLegacy].slice(0, 8);
                     }
                 } catch (e) {}
             }
@@ -139,8 +148,14 @@ function registerAgentRoutes(app, ctx) {
                 });
             }
 
-            // Auto-save high-quality non-benchmark results
-            if (!isBenchmarkTask && result.success && result.qualityScore >= 85) {
+            // Auto-save strictly VERIFIED non-benchmark results into legacy experience store (never save unverified hypotheses!)
+            const strictlyEvidenceVerified = Boolean(
+                result.verificationReport?.evidenceVerified === true
+                || result.verification?.passed === true
+                || result.verification?.verified === true
+                || result.audit?.status === 'VERIFIED'
+            );
+            if (!isBenchmarkTask && result.success && strictlyEvidenceVerified && result.qualityScore >= 85) {
                 try {
                     const saveHeaders = { 'Content-Type': 'application/json' };
                     if (process.env.AGENT_SECRET_KEY) {
@@ -200,6 +215,8 @@ function registerAgentRoutes(app, ctx) {
                 result: result.result,
                 qualityScore: result.qualityScore,
                 critique: result.critique,
+                verificationReport: result.verificationReport || null,
+                evolutionSummary: result.evolutionSummary || null,
                 grounding: groundingResult ? {
                     hasGrounding: groundingResult.grounding?.hasGrounding,
                     sources: groundingResult.grounding?.supports?.length || 0
@@ -519,6 +536,90 @@ function registerAgentRoutes(app, ctx) {
             res.json({ success: true, ...outcome });
         } catch (err) {
             res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    // =========================================================================
+    // LEVEL 7 GENERALIST SELF-EVOLVING ARCHITECTURE ROUTES (/api/evolution/*)
+    // =========================================================================
+    app.get('/api/evolution/status', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            if (!globalOrchestrator?.evolutionLoop) {
+                return res.status(503).json({ success: false, error: 'EvolutionLoop not initialized' });
+            }
+            res.json({ success: true, status: globalOrchestrator.evolutionLoop.getCycleStatus() });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/evolution/memory', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const q = req.query.q ? String(req.query.q) : '';
+            const domain = req.query.domain ? String(req.query.domain) : 'general';
+            const mem = globalOrchestrator.memorySystem;
+            const summary = mem.getSummaryStats();
+            const retrieved = q ? mem.retrieveContextForTask(q, { domain, limit: Number(req.query.limit || 5) }) : null;
+            res.json({ success: true, summary, retrieved });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/evolution/tools', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            res.json({ success: true, tools: globalOrchestrator.memorySystem.getAllToolProfiles() });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/evolution/works', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const status = req.query.status ? String(req.query.status) : null;
+            const wm = globalOrchestrator.workManager;
+            res.json({
+                success: true,
+                summary: wm.getSummary(),
+                stalledDetected: wm.detectStalledWork(),
+                works: wm.listWorks({ status, limit: Number(req.query.limit || 25) })
+            });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/evolution/works/:workId/cancel', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const reason = req.body?.reason || 'Cancelled via API';
+            const outcome = globalOrchestrator.workManager.cancelObsoleteWork(req.params.workId, reason);
+            res.json({ success: outcome.cancelled, ...outcome });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/evolution/meta-learning', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            res.json({ success: true, metaLearning: globalOrchestrator.metaLearning.getStats() });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/evolution/audit-logs', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const limit = Number(req.query.limit || 50);
+            res.json({ success: true, logs: globalOrchestrator.governance.readAuditLogs(limit) });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
         }
     });
 }

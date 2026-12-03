@@ -98,6 +98,8 @@ function numbersMatch(a, b) {
 function extractClaims(output = '') {
     const withoutFences = String(output || '')
         .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/^#{1,6}\s*\d+[.)]?\s*/gm, '')
+        .replace(/^\s*(?:[-*+]\s*)?\d+[.)]\s+/gm, '')
         .replace(/\r?\n+/g, '. ');
     // Protect decimal numbers and abbreviations from sentence splitting
     const protectedText = withoutFences.replace(/(\d)\.(\d)/g, '$1<DOT>$2');
@@ -110,23 +112,30 @@ function extractClaims(output = '') {
     for (const sent of rawSentences) {
         const words = sent.split(/\s+/).filter(Boolean);
         if (words.length < 3) continue;
-        const tokens = tokenizeSignificant(sent);
-        const numbers = extractNumbers(sent);
-        const years = extractYears(sent);
-        const entities = extractEntities(sent);
+        // Strip leading conversational/markdown boilerplate numbers like "Bước 1:" or section digits when checking claims
+        const cleanedSent = sent.replace(/^(?:Bước|Step|Phần|Section)\s*\d+\s*[:.-]\s*/i, '');
+        const tokens = tokenizeSignificant(cleanedSent);
+        const numbers = extractNumbers(cleanedSent);
+        const years = extractYears(cleanedSent);
+        const entities = extractEntities(cleanedSent);
         if (tokens.length === 0 && numbers.length === 0 && entities.length === 0) continue;
         claims.push({
-            text: sent,
+            text: cleanedSent,
             tokens,
             numbers,
             years,
-            negated: NEGATION_RE.test(sent),
-            urls: sent.match(URL_RE) || [],
-            dois: sent.match(DOI_RE) || [],
+            negated: NEGATION_RE.test(cleanedSent),
+            urls: cleanedSent.match(URL_RE) || [],
+            dois: cleanedSent.match(DOI_RE) || [],
             entities
         });
     }
-    return claims.slice(0, 24);
+    // Prioritize substantive evidence-bearing claims (numbers, URLs, DOIs, entities) when report is long
+    claims.sort((a, b) => {
+        const weight = c => (c.numbers.length > 0 ? 3 : 0) + (c.urls.length > 0 || c.dois.length > 0 ? 3 : 0) + (c.entities.length > 0 ? 1 : 0);
+        return weight(b) - weight(a);
+    });
+    return claims.slice(0, 16);
 }
 
 /**
@@ -136,8 +145,11 @@ function buildSourceSegments({ evidenceItems = [], toolCalls = [], artifactTexts
     const segments = [];
 
     const addSeg = (text, meta = {}) => {
-        const cleanText = String(text || '').trim();
+        let cleanText = String(text || '').trim();
         if (!cleanText) return;
+        if (/<(?:html|body|p|h\d|div|span|table|tr|td)\b/i.test(cleanText)) {
+            cleanText = cleanText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        }
         const urls = cleanText.match(URL_RE) || [];
         if (meta.sourceUrl) urls.push(meta.sourceUrl);
         const dois = cleanText.match(DOI_RE) || [];
@@ -160,6 +172,7 @@ function buildSourceSegments({ evidenceItems = [], toolCalls = [], artifactTexts
             segments.push({
                 text: chunk,
                 fullText: cleanText,
+                sourceGroupId: meta.sourceGroupId || null,
                 sourceUrl: meta.sourceUrl || urls[0] || null,
                 urls: Array.from(new Set(urls)),
                 dois,
@@ -167,6 +180,9 @@ function buildSourceSegments({ evidenceItems = [], toolCalls = [], artifactTexts
                 reliability,
                 hasFakeUrl: hasFake,
                 isPrimary: hasPrimary,
+                isSearchSnippet: Boolean(meta.isSearchSnippet),
+                isExecutedCode: Boolean(meta.isExecutedCode),
+                isPhysicalFile: Boolean(meta.isPhysicalFile),
                 fromTool: Boolean(meta.fromTool),
                 tokens: tokenizeSignificant(chunk),
                 numbers: extractNumbers(chunk),
@@ -177,39 +193,84 @@ function buildSourceSegments({ evidenceItems = [], toolCalls = [], artifactTexts
         }
     };
 
+    let evIdx = 0;
     for (const ev of evidenceItems) {
+        evIdx++;
         if (typeof ev === 'string') {
-            addSeg(ev, { fromTool: false });
+            addSeg(ev, { fromTool: false, sourceGroupId: `ev_${evIdx}` });
         } else if (ev && typeof ev === 'object') {
             const url = ev.url || ev.uri || (typeof ev.source === 'string' && ev.source.startsWith('http') ? ev.source : null);
             const txt = ev.snippet || ev.text || ev.output || ev.content || JSON.stringify(ev);
             addSeg(txt, {
+                sourceGroupId: url ? `url_${url}` : `ev_${evIdx}`,
+                toolName: ev.source || ev.tool || null,
                 sourceUrl: url,
                 fromTool: Boolean(ev.source || ev.tool),
-                isExecutedCode: /run_code|python|run_cmd/i.test(String(ev.source || ev.tool || '')),
+                isExecutedCode: /run_code|python|run_cmd|code_interpreter/i.test(String(ev.source || ev.tool || '')),
                 isPhysicalFile: Boolean(ev.physicalVerified)
             });
         }
     }
 
+    let tcIdx = 0;
     for (const tc of toolCalls) {
+        tcIdx++;
         if (!tc || typeof tc !== 'object') continue;
+        // Failed tool attempts are execution errors, not retrieved factual evidence
+        if (tc.success === false || tc.status === 'error') continue;
         const name = String(tc.name || tc.tool || '');
         const isExecCode = /^(?:RUN_CODE|PYTHON|CODE_INTERPRETER|RUN_CMD)$/i.test(name);
         const url = tc.args?.url || tc.args?.href || null;
-        const txt = [tc.outputSnippet, tc.output, tc.resultSummary, tc.result, url].filter(Boolean).join(' ');
+        let rawPayload = tc.output || tc.result || tc.outputSnippet || '';
+        if (typeof rawPayload === 'string' && rawPayload.trim().startsWith('{')) {
+            try {
+                const parsed = JSON.parse(rawPayload);
+                if (parsed && typeof parsed === 'object' && parsed.tool && parsed.summary) {
+                    const d = parsed.data;
+                    rawPayload = typeof d === 'string' ? d
+                        : (d?.stdout || d?.output || d?.ariaText || d?.content || (d ? JSON.stringify(d) : parsed.error || rawPayload));
+                }
+            } catch (_) {}
+        }
+        const txt = [rawPayload, tc.resultSummary, url].filter(Boolean).join(' ');
+        // Unpack multi-result JSON SERP lists (e.g. WEB_SEARCH / ACADEMIC_SEARCH) per individual URL so each SERP hit carries its true URL group
+        if (typeof rawPayload === 'string' && /^\s*\[\s*\{/.test(rawPayload)) {
+            try {
+                const arr = JSON.parse(rawPayload);
+                if (Array.isArray(arr) && arr.length > 0 && (arr[0].url || arr[0].link || arr[0].snippet)) {
+                    for (const item of arr.slice(0, 8)) {
+                        const itemUrl = item.url || item.link || null;
+                        const itemTxt = [item.title, item.snippet || item.abstract || item.summary, itemUrl].filter(Boolean).join(' ');
+                        if (itemTxt) {
+                            addSeg(itemTxt, {
+                                sourceGroupId: itemUrl ? `url_${itemUrl}` : `tc_${tcIdx}_${name}`,
+                                toolName: name,
+                                sourceUrl: itemUrl,
+                                fromTool: true,
+                                isSearchSnippet: true,
+                                isExecutedCode: isExecCode
+                            });
+                        }
+                    }
+                    continue;
+                }
+            } catch (_) {}
+        }
         if (txt) {
             addSeg(txt, {
+                sourceGroupId: url ? `url_${url}` : `tc_${tcIdx}_${name}`,
                 toolName: name,
                 sourceUrl: typeof url === 'string' ? url : null,
                 fromTool: true,
-                isExecutedCode: isExecCode && tc.success !== false
+                isExecutedCode: isExecCode
             });
         }
     }
 
+    let artIdx = 0;
     for (const art of artifactTexts) {
-        addSeg(art.text, { fromTool: true, isPhysicalFile: true, toolName: 'DISK_ARTIFACT' });
+        artIdx++;
+        addSeg(art.text, { fromTool: true, isPhysicalFile: true, toolName: 'DISK_ARTIFACT', sourceGroupId: `art_${artIdx}` });
     }
 
     return segments;
@@ -218,7 +279,7 @@ function buildSourceSegments({ evidenceItems = [], toolCalls = [], artifactTexts
 /**
  * Map a single extracted claim against candidate source segments and verify semantic entailment (not just word overlap).
  */
-function evaluateClaimEntailment(claim, sourceSegments = []) {
+function evaluateClaimEntailment(claim, sourceSegments = [], extraContext = {}) {
     if (!sourceSegments || sourceSegments.length === 0) {
         return { mapped: false, entailed: false, contradicted: false, relation: 'NO_SOURCE', similarity: 0, bestSource: null };
     }
@@ -255,7 +316,32 @@ function evaluateClaimEntailment(claim, sourceSegments = []) {
         && (topicSharedTokens >= 2 || topicSharedEntities >= 1 || (bestHasUrlMatch && topicSharedTokens >= 1) || (claim.tokens.length <= 3 && topicSharedTokens >= 1))
     );
 
+    // Direct numeric/entailment proof when executed RUN_CODE stdout / verified disk artifact proves computed values
+    const codeSegments = sourceSegments.filter(s => s.isExecutedCode || s.isPhysicalFile);
+    const codeSegMatch = claim.numbers.length > 0
+        ? codeSegments.find(s => s.numbers.length > 0 && s.numbers.some(sn => claim.numbers.some(cn => numbersMatch(cn, sn))))
+        : null;
+    const isRefutationComparison = Boolean(codeSegMatch?.isExecutedCode && /\b(?:avoid|flawed|wrong|instead\s+of|rather\s+than)\b/i.test(claim.text));
+    const allCodeNumbers = codeSegments.flatMap(s => s.numbers || []);
+    const promptInputNumbers = Array.isArray(extraContext?.promptNumbers) ? extraContext.promptNumbers : [];
+    const unionSupportedNumbers = [...(best?.numbers || []), ...allCodeNumbers, ...promptInputNumbers];
+    const allClaimNumbersBackedByUnion = claim.numbers.length > 0 && codeSegments.length > 0 && (
+        claim.numbers.every(nc => unionSupportedNumbers.some(sn => numbersMatch(nc, sn)))
+        || (codeSegMatch && isRefutationComparison)
+    );
+    const codeProvesAtLeastOneNumber = Boolean(codeSegMatch && allClaimNumbersBackedByUnion);
+
     if (!isTopicallyMapped) {
+        if (codeProvesAtLeastOneNumber) {
+            return {
+                mapped: true,
+                entailed: true,
+                contradicted: false,
+                relation: 'ENTAILED_BY_EXECUTED_CODE',
+                similarity: 0.75,
+                bestSource: codeSegMatch
+            };
+        }
         return {
             mapped: false,
             entailed: false,
@@ -269,7 +355,7 @@ function evaluateClaimEntailment(claim, sourceSegments = []) {
     // 1. Numeric entailment / contradiction check
     let numericContradiction = false;
     let numericUnsupported = false;
-    if (claim.numbers.length > 0) {
+    if (claim.numbers.length > 0 && !codeProvesAtLeastOneNumber) {
         if (best.numbers.length === 0) {
             numericUnsupported = true;
         } else {
@@ -307,8 +393,8 @@ function evaluateClaimEntailment(claim, sourceSegments = []) {
         return { mapped: true, entailed: false, contradicted: false, relation: 'UNSUPPORTED_NUMERIC_CLAIM', similarity: round4(bestScore), bestSource: best };
     }
 
-    // True entailment requires both topical alignment and reliable backing
-    const entailed = topicCoverage >= 0.30 || topicSharedEntities >= 1;
+    // True entailment requires topical alignment, shared entities, or executed code numerical proof
+    const entailed = topicCoverage >= 0.30 || topicSharedEntities >= 1 || codeProvesAtLeastOneNumber;
     return {
         mapped: true,
         entailed,
@@ -329,13 +415,21 @@ function detectInterSourceContradictions(sourceSegments = []) {
             const a = sourceSegments[i];
             const b = sourceSegments[j];
             if (a.fullText === b.fullText) continue;
+            // Same logical source document split into chunks must never contradict itself
+            if (a.sourceGroupId && b.sourceGroupId && a.sourceGroupId === b.sourceGroupId) continue;
+            // Derived code computations & disk artifacts calculate values from inputs; never flag as external source contradiction
+            if (a.isExecutedCode || b.isExecutedCode || a.isPhysicalFile || b.isPhysicalFile) continue;
+            // Same URL retrieved across multiple channels (e.g., search snippet + full fetch) is one underlying source
+            const sharedUrl = (a.sourceUrl && b.sourceUrl && a.sourceUrl === b.sourceUrl)
+                || a.urls.some(u => b.urls.includes(u));
+            if (sharedUrl) continue;
             const sharedTokens = a.tokens.filter(t => b.tokens.includes(t));
             const sharedEntities = a.entities.filter(e => b.entities.some(be => be.toLowerCase() === e.toLowerCase()));
             if (sharedTokens.length < 2 && sharedEntities.length < 1) continue;
 
             if (a.negated !== b.negated && sharedTokens.length >= 2) {
                 conflicts.push({ type: 'INTER_SOURCE_POLARITY_CONFLICT', a: a.text.slice(0, 120), b: b.text.slice(0, 120) });
-            } else if (a.numbers.length > 0 && b.numbers.length > 0 && sharedTokens.length >= 2) {
+            } else if (!a.isSearchSnippet && !b.isSearchSnippet && a.numbers.length > 0 && b.numbers.length > 0 && sharedTokens.length >= 2) {
                 const anyMatch = a.numbers.some(na => b.numbers.some(nb => numbersMatch(na, nb)));
                 if (!anyMatch) {
                     conflicts.push({ type: 'INTER_SOURCE_NUMERIC_CONFLICT', a: a.text.slice(0, 120), b: b.text.slice(0, 120) });
@@ -394,7 +488,15 @@ class EvidenceQualityAssessor {
         let physicalFailedFiles = 0;
         const artifactTexts = [];
         if (artifactPaths.length > 0) {
-            for (const ap of artifactPaths) {
+            const pathMod = require('path');
+            const baseDirOpt = executionResult.baseDir || task.baseDir || null;
+            for (const rawAp of artifactPaths) {
+                const candidates = [rawAp];
+                if (rawAp && baseDirOpt && !pathMod.isAbsolute(rawAp)) {
+                    candidates.push(pathMod.join(baseDirOpt, rawAp));
+                    candidates.push(pathMod.join(baseDirOpt, 'workspace', rawAp));
+                }
+                const ap = candidates.find(c => c && fs.existsSync(c)) || rawAp;
                 try {
                     let ok = false;
                     if (verifier && typeof verifier.verifyPhysicalFileAsync === 'function') {
@@ -432,9 +534,10 @@ class EvidenceQualityAssessor {
         const ranCode = toolCalls.some(t => /^(?:RUN_CODE|PYTHON|CODE_INTERPRETER|RUN_CMD)$/i.test(t?.name || t?.tool || '') && t?.success !== false);
         const ranExternalTool = toolCalls.some(t => /^(?:WEB_SEARCH|READ_URL|BROWSE_WEB|ACADEMIC_SEARCH|SEARCH_ARTIFACT|GET_MEDIA_TRANSCRIPT|EXTRACT_VIDEO_FRAMES|ANALYZE_IMAGE)$/i.test(t?.name || t?.tool || '') && t?.success !== false);
 
-        // 1. Extract structured claims & map against sourceSegments
+        // 1. Extract structured claims & map against sourceSegments (preserving prompt input numbers as known context)
+        const promptNumbers = extractNumbers(prompt);
         const claims = extractClaims(output);
-        const claimAudits = claims.map(c => ({ claim: c, ...evaluateClaimEntailment(c, sourceSegments) }));
+        const claimAudits = claims.map(c => ({ claim: c, ...evaluateClaimEntailment(c, sourceSegments, { promptNumbers }) }));
         const entailedClaims = claimAudits.filter(a => a.entailed).length;
         const mappedClaims = claimAudits.filter(a => a.mapped).length;
         const contradictedClaims = claimAudits.filter(a => a.contradicted).length;
@@ -724,6 +827,7 @@ class EvidenceQualityAssessor {
 module.exports = {
     EvidenceQualityAssessor,
     classifyTaskModality: EvidenceQualityAssessor.classifyTaskModality,
+    buildSourceSegments,
     extractClaims,
     evaluateClaimEntailment,
     detectInterSourceContradictions

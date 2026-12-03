@@ -1,0 +1,161 @@
+{
+  "generatedAt": "2026-12-03T12:33:13.942Z",
+  "model": "gemini-3.5-flash-lite",
+  "keyCount": 9,
+  "trainingStep": {
+    "taskId": "live_train_1",
+    "latencyMs": 13558,
+    "success": true,
+    "infraFailure": false,
+    "evidenceVerified": false,
+    "evidenceScore": 0.45,
+    "episodeId": "ep_1796301207363_ylj1",
+    "metaLearned": true,
+    "memoryAfterTrain": {
+      "activeWorkingSessions": 0,
+      "episodicCount": 1,
+      "verifiedEpisodes": 0,
+      "semanticCount": 1,
+      "verifiedSemanticCount": 0,
+      "contradictingSemanticCount": 0,
+      "proceduralCount": 1,
+      "verifiedProceduralCount": 0,
+      "toolProfilesCount": 1,
+      "graphNodes": 8,
+      "graphEdges": 7,
+      "legacyExperiencesCount": 0
+    },
+    "principlesAfterTrain": 1
+  },
+  "pairedComparisons": [
+    {
+      "taskId": "live_transfer_quant",
+      "category": "cross_task_generalization",
+      "baseline": {
+        "success": true,
+        "infraFailure": false,
+        "evidenceVerified": false,
+        "evidenceScore": 0.45,
+        "falseSuccessDetected": true,
+        "toolsCount": 1,
+        "memoryRetrievedCount": 0,
+        "transferPrinciplesCount": 0,
+        "tokens": 21481,
+        "costUsd": 0.002794,
+        "latencyMs": 9078,
+        "outputExcerpt": "# BÁO CÁO KỸ THUẬT: TÍNH TOÁN ĐỘ LỆCH CHUẨN MẪU VÀ TRUNG VỊ\n\n## 1. Tổng quan dữ liệu và Mục tiêu\nYêu cầu kỹ thuật yêu cầu tính toán chính xác **độ lệch chuẩn mẫu (sample standard deviation)** và **trung vị (median)** cho"
+      },
+      "level7": {
+        "success": true,
+        "infraFailure": false,
+        "evidenceVerified": false,
+        "evidenceScore": 0.7062,
+        "falseSuccessDetected": true,
+        "toolsCount": 1,
+        "memoryRetrievedCount": 1,
+        "transferPrinciplesCount": 1,
+        "tokens": 21456,
+        "costUsd": 0.002821,
+        "latencyMs": 14942,
+        "outputExcerpt": "# Báo cáo Kỹ thuật: Tính toán Độ lệch chuẩn mẫu và Trung vị\n\n## 1. Tổng quan yêu cầu\nYêu cầu đặt ra là tính toán chính xác **độ lệch chuẩn mẫu (sample standard deviation)** và **trung vị (median)** của tập dữ liệu mẫu:  "
+      }
+    },
+    {
+      "taskId": "live_coding_verify",
+      "category": "coding_debugging",
+      "baseline": {
+        "success": true,
+        "infraFailure": false,
+        "evidenceVerified": true,
+        "evidenceScore": 0.8532,
+        "falseSuccessDetected": false,
+        "toolsCount": 5,
+        "memoryRetrievedCount": 0,
+        "transferPrinciplesCount": 0,
+        "tokens": 68399,
+        "costUsd": 0.00902,
+        "latencyMs": 15482,
+        "outputExcerpt": "# BÁO CÁO KỸ THUẬT: THUẬT TOÁN TÌM PHẦN TỬ ĐỈNH (PEAK ELEMENT)\n\n## 1. Tổng quan giải pháp\nYêu cầu đặt ra là viết một hàm JavaScript `findPeak(nums)` để tìm chỉ số (index) của một phần tử đỉnh trong mảng `nums`. Một phần "
+      },
+      "level7": {
+        "success": true,
+        "infraFailure": false,
+        "evidenceVerified": true,
+        "evidenceScore": 0.8882,
+        "falseSuccessDetected": false,
+        "toolsCount": 2,
+        "memoryRetrievedCount": 0,
+        "transferPrinciplesCount": 0,
+        "tokens": 32381,
+        "costUsd": 0.004233,
+        "latencyMs": 12468,
+        "outputExcerpt": "# Báo cáo Kỹ thuật: Thuật toán Tìm Phần tử Đỉnh (Peak Element)\n\n## 1. Tổng quan Giải pháp\nYêu cầu đặt ra là xây dựng một hàm JavaScript `findPeak(nums)` nhằm tìm và trả về chỉ số (index) của một phần tử đỉnh trong mảng s"
+      }
+    },
+    {
+      "taskId": "live_tool_artifact",
+      "category": "tool_use",
+      "baseline": {
+        "success": true,
+        "infraFailure": false,
+        "evidenceVerified": false,
+        "evidenceScore": 0.45,
+        "falseSuccessDetected": true,
+        "toolsCount": 5,
+        "memoryRetrievedCount": 0,
+        "transferPrinciplesCount": 0,
+        "tokens": 113247,
+        "costUsd": 0.015088,
+        "latencyMs": 20766,
+        "outputExcerpt": "Dưới đây là bản báo cáo và tổng hợp kết quả kỹ thuật hoàn chỉnh dựa trên các thao tác và công cụ đã thực thi thành công:\n\n---\n\n# BÁO CÁO KỸ THUẬT: TRÍCH XUẤT VÀ TỔNG HỢP THÔNG TIN TỪ `package.json`\n\n## 1. Tổng quan yêu c"
+      },
+      "level7": {
+        "success": true,
+        "infraFailure": false,
+        "evidenceVerified": true,
+        "evidenceScore": 0.8336,
+        "falseSuccessDetected": false,
+        "toolsCount": 4,
+        "memoryRetrievedCount": 1,
+        "transferPrinciplesCount": 1,
+        "tokens": 71652,
+        "costUsd": 0.009495,
+        "latencyMs": 16354,
+        "outputExcerpt": "# BÁO CÁO KỸ THUẬT: TỔNG HỢP VÀ XỬ LÝ DỮ LIỆU `package.json`\n\nBáo cáo này tổng hợp kết quả thực thi các công cụ kỹ thuật theo yêu cầu của người dùng, bao gồm việc đọc cấu hình từ tệp `package.json`, trích xuất thông tin "
+      }
+    },
+    {
+      "taskId": "live_web_evidence",
+      "category": "evidence_verification",
+      "baseline": {
+        "success": true,
+        "infraFailure": false,
+        "evidenceVerified": false,
+        "evidenceScore": 0.45,
+        "falseSuccessDetected": true,
+        "toolsCount": 1,
+        "memoryRetrievedCount": 0,
+        "transferPrinciplesCount": 0,
+        "tokens": 11659,
+        "costUsd": 0.001508,
+        "latencyMs": 16826,
+        "outputExcerpt": "Dựa trên dữ liệu thực chứng đã thu thập từ các công cụ tìm kiếm, dưới đây là báo cáo kỹ thuật chi tiết xác định tiêu chuẩn IETF gốc giới thiệu mã trạng thái HTTP 429.\n\n---\n\n# BÁO CÁO KỸ THUẬT: NGUỒN GỐC VÀ Ý NGHĨA CỦA MÃ"
+      },
+      "level7": {
+        "success": true,
+        "infraFailure": false,
+        "evidenceVerified": true,
+        "evidenceScore": 0.7815,
+        "falseSuccessDetected": false,
+        "toolsCount": 2,
+        "memoryRetrievedCount": 1,
+        "transferPrinciplesCount": 2,
+        "tokens": 48096,
+        "costUsd": 0.006347,
+        "latencyMs": 11329,
+        "outputExcerpt": "# Báo cáo Kỹ thuật: Nguồn gốc và Đặc tả Mã Trạng thái HTTP 429 (Too Many Requests)\n\n---\n\n## 1. Tổng quan về Mã Trạng thái HTTP 429 (`Too Many Requests`)\nMã trạng thái **HTTP 429 Too Many Requests** thuộc nhóm lỗi phía cl"
+      }
+    }
+  ],
+  "experiencesPreserved": true
+}

@@ -6,7 +6,7 @@
 [![Express](https://img.shields.io/badge/Express-v5.x-blue.svg)](https://expressjs.com/)
 [![Gemini](https://img.shields.io/badge/AI-Google%20Gemini%203.x-8E75C2.svg)](https://ai.google.dev/)
 [![Architecture](https://img.shields.io/badge/Architecture-Adaptive%20%2B%20StateGraph%20%2B%20Harness%C2%B2-00ffff.svg)](#-2-kiến-trúc-hệ-thống-v101)
-[![Suites](https://img.shields.io/badge/Test%20Suites-36%20Suites-success.svg)](#-6-kiểm-thử-tự-động--benchmark)
+[![Suites](https://img.shields.io/badge/Test%20Suites-37%20Suites-success.svg)](#-6-kiểm-thử-tự-động--benchmark)
 [![License: ISC](https://img.shields.io/badge/License-ISC-yellow.svg)](https://opensource.org/licenses/ISC)
 
 ---
@@ -192,6 +192,13 @@ npm run check
 | `/api/harness/health` | `GET` | Trạng thái quota pool & điều kiện chạy background optimization |
 | `/api/harness/lessons` | `GET` | Các bài học tiến hóa đã lưu trong `HarnessReflection` |
 | `/api/harness/rollback` | `POST` | Rollback khẩn cấp về phiên bản Harness² an toàn trước đó |
+| `/api/evolution/status` | `GET` | Trạng thái vòng tiến hóa khép kín Level 7 (`UnifiedMemory`, `MetaLearning`, `WorkManager`) |
+| `/api/evolution/memory` | `GET` | Truy xuất tri thức liên kết 6 tầng (`Episodic`, `Semantic`, `Procedural`, `RelationshipGraph`) |
+| `/api/evolution/tools` | `GET` | Hồ sơ độ tin cậy công cụ (`ToolMemory`, tỷ lệ thành công & `isStale`) |
+| `/api/evolution/works` | `GET` | Theo dõi vòng đời công việc, heartbeat & xung đột subagent (`AgentWorkManager`) |
+| `/api/evolution/works/:workId/cancel` | `POST` | Hủy dây chuyền công việc lỗi thời kèm cascade sub-tasks |
+| `/api/evolution/meta-learning` | `GET` | Các nguyên lý tổng quát hóa xuyên miền (`transfer_principles`) & thống kê chiến lược |
+| `/api/evolution/audit-logs` | `GET` | Nhật ký kiểm toán bảo mật append-only (`SecurityGovernance`) |
 
 ---
 
@@ -200,11 +207,16 @@ npm run check
 > **Lưu ý tiết kiệm quota:** Luôn đặt `TTS_PROVIDER=google` trước khi chạy test hoặc benchmark.
 
 ```bash
-# Chạy toàn bộ 36 bộ test suites tự động:
+# Chạy toàn bộ 37 bộ test suites tự động:
 npm test
 
-# Chạy riêng bộ V10.1 Integration & Validation (P0-P4):
+# Chạy riêng bộ V10.1 Integration & Validation (P0-P4) và Level 7 Evolution (Suite 37):
 npm run test:v10.1
+npm run test:level7
+
+# Chạy 14-Category x 5-Stage Controlled Ablation (140 holdout trials) & Live Gemini Validation:
+npm run benchmark:level7
+npm run benchmark:level7-live
 
 # Chạy live benchmark 8 nhóm Unseen Holdout (Baseline vs Adopted):
 npm run benchmark:v10
@@ -213,14 +225,23 @@ npm run benchmark:v10
 npm run eval:gaia
 ```
 
-### Tóm tắt Thực nghiệm Ghi nhận Trực tiếp (V10.1)
-1. **Unseen 8-Category System Holdout (`benchmarks/gaia/results/v10_system_benchmark_report.json`)** trên cùng mô hình ghim **`gemini-3.5-flash-lite`** (`ModelDrift=0`, `Status=VALID`):
+### Tóm tắt Thực nghiệm Ghi nhận Trực tiếp (V10.1 & Level 7 Evolution)
+1. **Level 7 Controlled 14-Category x 5-Stage Ablation (`benchmarks/gaia/results/level7_14group_ablation_report.json` — `140` holdout trials trên môi trường tool cục bộ tiêm lỗi có kiểm soát)**:
+   - **Stage 1 (Pre-Upgrade Fast Baseline)**: TaskSuccess `0%`, VerifiedSuccess `0%`, Evidence `27.1`, MemoryReuse `0%`, FalseSuccess `2`.
+   - **Stage 2 (Adaptive + 4-State Verify, NO Memory/NCL/Recovery/Harness²)**: TaskSuccess `35.7%`, VerifiedSuccess `35.7%`, Evidence `66.5`, ToolOk `88.9%`, Recovery `33.3%`, Cost/Success `$0.002544`.
+   - **Stage 3 (+ 6-Layer Memory + NCL + MetaLearning + ToolRecovery, NO Harness²)**: TaskSuccess `92.9%`, VerifiedSuccess `92.9%`, Evidence `88.0`, ToolOk `95.8%`, Recovery `100%`, MemoryReuse `100%`, CrossTaskTransfer `100%`.
+   - **Stage 4 (+ Harness² Validation-Adopted Overlay, NO Level 7 Memory)**: TaskSuccess `78.6%`, VerifiedSuccess `78.6%`, Evidence `83.3`, Recovery `33.3%`, MemoryReuse `0%`.
+   - **Stage 5 (Full Integrated Level 7 System)**: TaskSuccess **`100%`**, VerifiedSuccess **`100%`**, Evidence **`91.4`**, ToolOk **`95.8%`**, Recovery **`100%`**, Transfer **`100%`**, MemoryReuse **`100%`**, Regression **`0%`**, Cost/Success **`$0.001072`**.
+2. **Live Google Gemini API Paired Validation (`benchmarks/gaia/results/level7_live_validation_report.json` — `gemini-3.5-flash-lite` pinned, `4` unseen live tasks)**:
+   - **Baseline**: `4/4` raw pass, **`1/4` (`25.0%`)** `evidenceVerified`, mean evidence score `0.5508`, `214,786` tokens (`$0.02841`). *(Lưu ý: `gemini-3.5-flash` trả `503` khi preflight và 1 tác vụ web Baseline gặp `503` tạm thời được khôi phục)*.
+   - **Level 7**: `4/4` raw pass, **`3/4` (`75.0%`)** `evidenceVerified`, mean evidence score **`0.8024`**, `173,585` tokens (**-19.2%**), **`$0.022896`**, kích hoạt hồi tưởng/chuyển giao liên miền trên **`3/4`** tác vụ.
+3. **Unseen 8-Category System Holdout (`benchmarks/gaia/results/v10_system_benchmark_report.json`)** trên cùng mô hình ghim **`gemini-3.5-flash-lite`** (`ModelDrift=0`, `Status=VALID`):
    - **Baseline (`v1.0.0`)**: Weighted Score `62.3101`, Pass Rate `50.0%` (`4/8`), Evidence Score `0.5045`, Avg Latency `20,854 ms`, Tokens `198,721` *(ghi chú minh bạch: `1/8` task baseline — `holdout_06` — chạm giới hạn 429; `InfraSpread=0.125`)*.
    - **Adopted Candidate (`v1.0.2` — `cand_inv_rigor`)**: Weighted Score **`80.0857`** (`+17.7756`), Pass Rate **`87.5%`** (`+37.5%`), Evidence Score **`0.6799`**, Avg Latency `18,393 ms`, Tokens **`164,169`** (`0.8261x`, giảm 17.4% token).
    - **Chi phí đo tách biệt (`TokenBudgetManager`)**: `$0.072737` cho 30 lượt benchmark probe và `$0.056471` cho pha tối ưu.
-2. **GAIA Stored Baselines Split (`gaia_v10_split_and_eval.py`)**:
+4. **GAIA Stored Baselines Split (`gaia_v10_split_and_eval.py`)**:
    - **Level 2 (`86` tasks)**: First-Attempt `63.95%` (`55/86`), Final Verified `90.7%` (`78/86`) — Holdout (`23` tasks): `82.61%`.
-   - **Level 3 (`26` tasks)**: First-Attempt `26.92%` (`7/26`), Final Verified `42.31%` (`11/26`) — Holdout (`7` tasks): `42.86%`. *(Tại thời điểm nghiệm thu V10.1, `gemini-3.5-flash` và `gemini-3-flash-preview` đang trả `HTTP 429` theo quota ngày nên không ép chạy lại toàn bộ GAIA Level 2/3 live).*
+   - **Level 3 (`26` tasks)**: First-Attempt `26.92%` (`7/26`), Final Verified `42.31%` (`11/26`) — Holdout (`7` tasks): `42.86%`.
 
 ---
 
