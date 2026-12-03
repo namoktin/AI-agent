@@ -9,11 +9,11 @@
     ],
     "bestRoute": "Sử dụng BROWSE_WEB kèm extractReels: true hoặc SCRAPE_SOCIAL_MEDIA để trích xuất cả caption, view count, author và canonical reel url. Nếu tải batch, tạo script Node.js / Python tải tuần tự thay vì gọi lệnh thô.",
     "tokensSaved": 2400,
-    "runsCount": 9,
-    "successCount": 9,
+    "runsCount": 26,
+    "successCount": 26,
     "successRate": 1,
-    "wilsonScore": 0.701,
-    "lastOutcomeAt": "2026-11-07T19:21:58.082Z"
+    "wilsonScore": 0.871,
+    "lastOutcomeAt": "2026-11-20T17:38:53.922Z"
   },
   "tiktok_video": {
     "pattern": "tiktok.com",
@@ -40,11 +40,11 @@
     ],
     "bestRoute": "Dùng SCRAPE_SOCIAL_MEDIA bóc tách JSON-LD Schema.org VideoObject và thẻ ytd-watch-metadata để lấy chuẩn xác 100% view, like, author.",
     "tokensSaved": 1900,
-    "runsCount": 617,
-    "successCount": 617,
+    "runsCount": 741,
+    "successCount": 741,
     "successRate": 1,
-    "lastOutcomeAt": "2026-11-19T12:48:52.258Z",
-    "wilsonScore": 0.994
+    "lastOutcomeAt": "2026-11-20T17:42:16.564Z",
+    "wilsonScore": 0.995
   },
   "batch_daemon": {
     "pattern": "tiến trình ngầm",
@@ -166,5 +166,22 @@
     "successRate": 1,
     "wilsonScore": 0.916,
     "lastOutcomeAt": "2026-11-14T08:32:53.636Z"
+  },
+  "harness_coding": {
+    "domain": "coding",
+    "cue": "When encountering zero_tool_ungrounded, quota_or_timeout, missing_code_artifact traces",
+    "adoptedVersion": "v1.0.2",
+    "componentTargets": [
+      "guardrails",
+      "memoryPolicies",
+      "toolGuidance",
+      "subagentConfigs",
+      "skills",
+      "scripts",
+      "pluginMcpConfigs"
+    ],
+    "weightedDelta": 16.7068,
+    "verified": true,
+    "updatedAt": "2026-12-02T11:27:13.268Z"
   }
 }
