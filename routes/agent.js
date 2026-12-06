@@ -207,12 +207,18 @@ function registerAgentRoutes(app, ctx) {
                 } catch (_) {}
             }
 
+            const { sanitizeProviderEvidence } = require('../core/harness/BenchmarkIntegrity');
             res.json({
                 success: result.success,
                 mode: result.mode || 'adaptive_standard',
                 sessionId: effectiveSessionId,
                 sessionArtifacts: sessionSnapshot ? sessionSnapshot.artifacts : undefined,
                 result: result.result,
+                modelUsed: result.modelUsed || null,
+                infraFailure: Boolean(result.infraFailure || result.quotaDeferred),
+                httpStatus: Number(result.httpStatus || (result.quotaDeferred ? 429 : (result.infraFailure ? 503 : 200))),
+                llmCallEvidence: sanitizeProviderEvidence(result.llmCallEvidence || []),
+                toolCalls: Array.isArray(result.toolCalls) ? result.toolCalls.map(t => ({ name: t.name, success: t.success })) : [],
                 qualityScore: result.qualityScore,
                 critique: result.critique,
                 verificationReport: result.verificationReport || null,

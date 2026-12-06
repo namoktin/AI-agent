@@ -219,19 +219,26 @@ def transcribe_audio(audio_path, focus_query=None):
         f"Ensure exact proper nouns, numbers, names, and key statements are transcribed with 100% precision."
     )
 
-    # 1. Primary: Local Whisper (Deterministic, 100% Verbatim Ground Truth, Zero Hallucination)
+    # 1. Primary: Local Whisper (prefer 'base' for noisy speech precision, fallback to 'tiny')
     try:
-        _log("Running local Whisper (model: tiny)...")
+        _log("Running local Whisper (model: base -> tiny)...")
         import whisper
         import warnings
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            whisper_model = whisper.load_model("tiny")
+            try:
+                whisper_model = whisper.load_model("base")
+                w_src = "local_whisper_base"
+            except Exception:
+                whisper_model = whisper.load_model("tiny")
+                w_src = "local_whisper_tiny"
             res = whisper_model.transcribe(str(target_audio))
             full_text = res.get("text", "").strip()
             segments = [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in res.get("segments", [])]
-            if full_text:
-                _log(f"Local Whisper transcription successful ({len(full_text)} chars).")
+            # Validate non-empty & non-degenerate transcription before skipping native audio fallback
+            words = re.findall(r"[A-Za-z0-9]{2,}", full_text)
+            if full_text and len(full_text) >= 12 and len(words) >= 3:
+                _log(f"Local Whisper ({w_src}) transcription successful ({len(full_text)} chars).")
                 summary = full_text[:280] + ("..." if len(full_text) > 280 else "")
                 return {
                     "status": "ok",
@@ -240,12 +247,13 @@ def transcribe_audio(audio_path, focus_query=None):
                     "data": {
                         "transcript": full_text,
                         "segments": segments[:30],
-                        "source": "local_whisper_tiny",
+                        "source": w_src,
                         "focus_query": focus_query
                     },
                     "artifacts": [str(target_audio)],
                     "error": None
                 }
+            _log(f"Local Whisper returned low-signal/short text ({len(full_text)} chars); escalating to Gemini Native Audio.")
     except Exception as we:
         _log(f"Local Whisper transcription failed: {we}. Falling back to Gemini Native Multimodal API.")
 

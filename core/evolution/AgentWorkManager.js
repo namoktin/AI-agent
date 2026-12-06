@@ -83,11 +83,14 @@ class AgentWorkManager {
         strategy = 'adaptive_verified',
         dependencies = [],
         stallTimeoutMs = null,
+        maxTokenBudget = null,
+        maxApiCalls = null,
         checkpointStage = null
     } = {}) {
         const id = String(workId || `wrk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
         const works = this._readLedger();
-        const now = new Date().toISOString();
+        const nowMs = Date.now();
+        const now = new Date(nowMs).toISOString();
         const rec = {
             workId: id,
             parentWorkId,
@@ -102,6 +105,14 @@ class AgentWorkManager {
             conflicts: [],
             reassignments: [],
             stallTimeoutMs: Number(stallTimeoutMs || this.defaultStallTimeoutMs),
+            budget: {
+                maxTokenBudget: maxTokenBudget ? Number(maxTokenBudget) : null,
+                maxApiCalls: maxApiCalls ? Number(maxApiCalls) : null,
+                tokensUsed: 0,
+                apiCallsUsed: 0,
+                startedAtMs: nowMs,
+                exceeded: null
+            },
             lastHeartbeatAt: now,
             checkpointStage,
             createdAt: now,
@@ -333,6 +344,73 @@ class AgentWorkManager {
         }
         if (changed) this._writeLedger(works);
         return recoverable;
+    }
+
+    /**
+     * Enforce live token / API-call / wall-clock budgets for an active work item.
+     */
+    recordBudgetUsage(workId, { tokensDelta = 0, apiCallsDelta = 0, nowMs = Date.now() } = {}) {
+        if (!workId) return { allowed: true, exceededBudget: null };
+        const works = this._readLedger();
+        const rec = works[workId];
+        if (!rec) return { allowed: true, exceededBudget: null };
+        rec.budget = rec.budget || { maxTokenBudget: null, maxApiCalls: null, tokensUsed: 0, apiCallsUsed: 0, startedAtMs: Date.parse(rec.createdAt || nowMs) || nowMs, exceeded: null };
+        rec.budget.tokensUsed += Math.max(0, Number(tokensDelta || 0));
+        rec.budget.apiCallsUsed += Math.max(0, Number(apiCallsDelta || 0));
+
+        let exceeded = null;
+        if (rec.budget.maxTokenBudget && rec.budget.tokensUsed > rec.budget.maxTokenBudget) {
+            exceeded = 'TOKEN_BUDGET_EXCEEDED';
+        } else if (rec.budget.maxApiCalls && rec.budget.apiCallsUsed > rec.budget.maxApiCalls) {
+            exceeded = 'API_CALL_BUDGET_EXCEEDED';
+        } else if (rec.stallTimeoutMs && rec.budget.startedAtMs && (nowMs - rec.budget.startedAtMs) > rec.stallTimeoutMs) {
+            exceeded = 'TIME_BUDGET_EXCEEDED';
+        }
+        if (exceeded) {
+            rec.budget.exceeded = exceeded;
+        }
+        rec.updatedAt = new Date(nowMs).toISOString();
+        this._writeLedger(works);
+        return { allowed: !exceeded, exceededBudget: exceeded, budget: rec.budget };
+    }
+
+    /**
+     * Active Manager/Phó Giám đốc supervision over a parallel execution wave:
+     * detects stalled subtasks, performs bounded reassignment, cancels obsolete branches if goal done, and audits worker outputs.
+     */
+    superviseParallelWave(parentWorkId, { childWorkIds = [], outputs = [], cancelObsoleteIds = [], nowMs = Date.now() } = {}) {
+        const stalledAll = this.detectStalledWork(nowMs);
+        const childSet = new Set(childWorkIds);
+        const stalledChildren = stalledAll.filter(w => childSet.has(w.workId) || w.parentWorkId === parentWorkId);
+        const reassignments = [];
+
+        for (const st of stalledChildren) {
+            const nextRole = st.agentRole === 'developer' ? 'researcher' : 'developer';
+            const r = this.reassignWork(st.workId, {
+                nextAgentRole: nextRole,
+                nextStrategy: 'adaptive_verified',
+                reason: st.error || 'parallel_wave_stall_detected'
+            });
+            reassignments.push({ workId: st.workId, ...r });
+        }
+
+        const cancelled = [];
+        for (const cid of cancelObsoleteIds) {
+            const c = this.cancelObsoleteWork(cid, 'superseded_by_converged_wave');
+            if (c.cancelled) cancelled.push(...c.cancelledIds);
+        }
+
+        const audit = outputs.length > 0
+            ? this.auditSubagentOutputs(parentWorkId, outputs)
+            : { workId: parentWorkId, auditedWorkers: 0, failedWorkers: [], hasConflicts: false, conflicts: [], recommendation: 'NO_OUTPUTS' };
+
+        return {
+            parentWorkId,
+            stalledChildrenCount: stalledChildren.length,
+            reassignments,
+            cancelledIds: cancelled,
+            audit
+        };
     }
 
     getSummary() {

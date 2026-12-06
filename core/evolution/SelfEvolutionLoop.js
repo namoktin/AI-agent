@@ -49,9 +49,20 @@ class SelfEvolutionLoop {
     prepareTaskExecution({ taskId, userRequest, context = {} } = {}) {
         const id = String(taskId || `evo_${Date.now()}`);
         const features = this.metaLearning.extractTaskFeatures(userRequest, context);
+        const memoryMode = String(context.memoryMode || '').toUpperCase();
+        const isCleanBenchmark = Boolean(
+            context.cleanSelfLearning
+            || context.benchmarkCleanMode
+            || context.excludeSeededMemory
+            || context.benchmark
+        );
         const retrieved = this.memory.retrieveContextForTask(userRequest, {
             domain: features.domain,
-            limit: Number(context.memoryRetrievalLimit || 5)
+            structuralSchema: features.structuralSchema,
+            limit: Number(context.memoryRetrievalLimit || 5),
+            cleanSlate: memoryMode === 'NO_MEMORY',
+            benchmarkCleanMode: memoryMode === 'PRE_SEEDED_CONTROL' ? false : isCleanBenchmark,
+            trackRetrieval: true
         });
         const strategyPlan = this.metaLearning.selectStrategy(userRequest, context, retrieved);
         const prediction = this.cognition.predictOutcome({
@@ -101,10 +112,19 @@ class SelfEvolutionLoop {
         const { strategyPlan, retrievedContext = {} } = prepResult;
 
         if (strategyPlan.transferPrinciples?.length > 0) {
-            sections.push('[META-LEARNING TRANSFER PRINCIPLES]:\n' +
-                strategyPlan.transferPrinciples.map(p =>
-                    `- [${p.modality}|conf=${p.confidence}] ${p.actionPrinciple} (Avoid: ${p.failureAvoidance})`
-                ).join('\n'));
+            sections.push('[META-LEARNING TRANSFER PRINCIPLES & PROTOCOLS]:\n' +
+                strategyPlan.transferPrinciples.map(p => {
+                    const wf = Array.isArray(p.workflowSteps) && p.workflowSteps.length > 0
+                        ? ` | Workflow: [${p.workflowSteps.slice(0, 4).join(' -> ')}]`
+                        : '';
+                    return `- [${p.structuralSchema || p.modality}|conf=${p.confidence}] ${p.actionPrinciple}${wf} (Avoid: ${p.failureAvoidance})`;
+                }).join('\n'));
+        }
+
+        const verifiedProc = (retrievedContext.proceduralStrategies || []).filter(p => p.verified && Array.isArray(p.steps) && p.steps.length > 0).slice(0, 2);
+        if (verifiedProc.length > 0) {
+            sections.push('[LEARNED PROCEDURAL WORKFLOWS]:\n' +
+                verifiedProc.map(p => `- Strategy=${p.name} (${p.domain}): ${p.steps.slice(0, 4).join(' -> ')}`).join('\n'));
         }
 
         const verifiedSem = (retrievedContext.semanticKnowledge || []).filter(s => s.verified).slice(0, 3);
@@ -116,12 +136,21 @@ class SelfEvolutionLoop {
         const goodEpisodes = (strategyPlan.applicableEpisodes || []).filter(e => e.lesson && e.verified).slice(0, 3);
         if (goodEpisodes.length > 0) {
             sections.push('[RELEVANT VERIFIED EPISODES]:\n' +
-                goodEpisodes.map(e => `- Task: ${e.goal.slice(0, 90)} -> Lesson: ${e.lesson.slice(0, 180)}`).join('\n'));
+                goodEpisodes.map(e => `- [${e.structuralSchema || e.domain}] Task: ${e.goal.slice(0, 90)} -> Lesson: ${e.abstractRule || e.lesson.slice(0, 180)}`).join('\n'));
         }
 
         if (strategyPlan.rejectedStaleOrMismatched?.length > 0) {
             sections.push('[NEGATIVE APPLICABILITY CAVEAT]: Skip previously mismatched shortcuts (' +
                 strategyPlan.rejectedStaleOrMismatched.map(c => c.warnings.join(',')).slice(0, 2).join('; ') + ').');
+        }
+
+        if (sections.length > 0) {
+            sections.push(
+                '[GUIDANCE APPLICATION CONSTRAINT]:\n' +
+                '- Apply ONLY high-level methodology, planning structure, and verification habits from retrieved experience.\n' +
+                '- NEVER copy task-specific row filters (such as status=="OK"), column assumptions, hardcoded formulas, or cutoff rules from past tasks unless explicitly stated in the CURRENT prompt.\n' +
+                '- If the current prompt explicitly names a tool sequence to attempt (e.g., "Try READ_FILE on ..."), invoke every explicitly named tool step rather than shortcutting around it.'
+            );
         }
 
         return sections.join('\n\n');
@@ -296,15 +325,51 @@ class SelfEvolutionLoop {
             if (this.governance) {
                 this.governance.authorizeEvolutionAction({ tier: MUTATION_TIERS.TIER_1_KNOWLEDGE });
             }
+            const pipelineProof = typeof this.memory.issuePipelineProof === 'function'
+                ? this.memory.issuePipelineProof(id)
+                : null;
+            const strategyUsed = prepResult?.strategyPlan?.selectedStrategy || result?.mode || 'adaptive';
+
+            // Tier 2 Evolution first so distilled structural protocol & abstract rule flow into Episode storage
+            if (this.governance) {
+                this.governance.authorizeEvolutionAction({ tier: MUTATION_TIERS.TIER_2_STRATEGY });
+            }
+            const metaUpdate = this.metaLearning.abstractAndLearnPrinciple({
+                taskId: id,
+                goal: userRequest,
+                features,
+                strategyUsed,
+                toolsUsed: verificationReport.toolsUsed,
+                errors: errList,
+                recoveryActions,
+                verificationReport,
+                pipelineProof,
+                outcome: {
+                    taskCompleted: verificationReport.taskCompleted,
+                    toolCalls: result?.toolCalls || [],
+                    latencyMs: Number(result?.executionTimeMs || 0),
+                    totalTokens: Number(result?.stats?.taskUsage?.totalTokens || 0)
+                }
+            });
+
+            // Tier 1 Evolution: Cognitive Adaptation across Episodic + Semantic + Contradiction & Consolidation
+            if (this.governance) {
+                this.governance.authorizeEvolutionAction({ tier: MUTATION_TIERS.TIER_1_KNOWLEDGE });
+            }
             const cognitiveUpdate = this.cognition.adaptAfterExecution({
                 taskId: id,
                 goal: userRequest,
                 features,
+                selectedPlan: prepResult?.strategyPlan || null,
                 prediction: prepResult?.prediction || null,
                 verificationReport,
+                pipelineProof,
+                learnedInRunId: context?.learnedInRunId || context?.benchmarkRunId || null,
+                abstractRule: metaUpdate?.distilled?.actionPrinciple || null,
+                workflowSteps: metaUpdate?.distilled?.workflowSteps || [],
                 outcome: {
                     taskCompleted: verificationReport.taskCompleted,
-                    strategyUsed: prepResult?.strategyPlan?.selectedStrategy || result?.mode || 'adaptive',
+                    strategyUsed,
                     toolsUsed: verificationReport.toolsUsed,
                     toolCalls: result?.toolCalls || [],
                     errors: errList,
@@ -319,25 +384,6 @@ class SelfEvolutionLoop {
                     sources: verificationReport.evidenceSources
                 } : null,
                 extractedLesson
-            });
-
-            // Tier 2 Evolution: Meta-Learning Strategy & Transfer Principle Distillation
-            if (this.governance) {
-                this.governance.authorizeEvolutionAction({ tier: MUTATION_TIERS.TIER_2_STRATEGY });
-            }
-            const metaUpdate = this.metaLearning.abstractAndLearnPrinciple({
-                goal: userRequest,
-                features,
-                strategyUsed: prepResult?.strategyPlan?.selectedStrategy || result?.mode || 'adaptive',
-                toolsUsed: verificationReport.toolsUsed,
-                errors: errList,
-                recoveryActions,
-                verificationReport,
-                outcome: {
-                    taskCompleted: verificationReport.taskCompleted,
-                    latencyMs: Number(result?.executionTimeMs || 0),
-                    totalTokens: Number(result?.stats?.taskUsage?.totalTokens || 0)
-                }
             });
 
             // Close WorkManager tracking

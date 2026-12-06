@@ -94,14 +94,14 @@ function looksLikeCodeLeak(text = '') {
     if (/\[TOOL (?:RESULT|FILE):/i.test(t)) {
         return true;
     }
-    // Check corrupted FINAL ANSWER values (code fragments, Python tuple/hex reprs, queries, hanging thoughts, table/label stubs)
-    if (/FINAL ANSWER:\s*(?:```|python\b|import\s+|def\s+|else:|except\b|for\s+\w+\s+in\b|soup\s*=|df\s*=|page\s*=|cap\.release\(\)|\{[\s\S]*"filesCreated"|\(\s*['"]0x[0-9a-f]+['"]|['"]?0x[0-9a-f]+['"]?\s*,\s*['"]|[a-z_][a-z0-9_]*\s*=\s*[\(\[\{"'\w]|Wait,\s*let'?s|Let me\b|Let'?s\s+(?:run|search|do\s+a\s+search|write|check|verify)|I need to search|To\s+answer\s+the\s+question|Query:\s*"|debugElement|-\s*`debugElement)/i.test(t)) {
+    // Check corrupted FINAL ANSWER values (code fragments, Python tuple/hex/root reprs, NameError/Traceback leaks, queries, hanging thoughts)
+    if (/FINAL ANSWER:\s*(?:```|python\b|import\s+|def\s+|else:|except\b|for\s+\w+\s+in\b|soup\s*=|df\s*=|page\s*=|cap\.release\(\)|\{[\s\S]*"filesCreated"|\(\s*['"]0x[0-9a-f]+['"]|['"]?0x[0-9a-f]+['"]?\s*,\s*['"]|[a-z_][a-z0-9_]*\s*=\s*[\(\[\{"'\w]|Root:\s*\([^)]*[ij]|NameError|ModuleNotFoundError|ImportError|AttributeError|Traceback\b|Wait,\s*let'?s|Let me\b|Let'?s\s+(?:run|search|do\s+a\s+search|write|check|verify)|I need to search|To\s+answer\s+the\s+question|Query:\s*"|debugElement|-\s*`debugElement)/i.test(t)) {
         return true;
     }
     const faVal = extractFinalAnswerValue(t);
     if (faVal) {
-        // Trailing empty-array, pipe, label-stub, or Python tuple/repr fragments leaked from stdout (e.g., "('0x1241d', 'CUNEIFORM...', '𒐝')", "Abs page 'ps' links: []", "Government |")
-        if (/(?::\s*\[\s*\]|(?:links|query|output|stdout|result):\s*$|\|\s*$|debugElement|^Query:\s*"|^\(?['"]?0x[0-9a-f]+['"]?\s*,\s*['"]|^\(\s*['"][^'"]+['"]\s*,\s*['"][^'"]+['"]\s*(?:,\s*['"][^'"]*['"]\s*)+\)$)/i.test(faVal)) {
+        // Trailing empty-array, pipe, label-stub, or Python tuple/repr/NameError fragments leaked from stdout
+        if (/(?::\s*\[\s*\]|(?:links|query|output|stdout|result):\s*$|\|\s*$|debugElement|^Query:\s*"|^\(?['"]?0x[0-9a-f]+['"]?\s*,\s*['"]|^\(\s*['"][^'"]+['"]\s*,\s*['"][^'"]+['"]\s*(?:,\s*['"][^'"]*['"]\s*)+\)$|(?:name\s+['"]?[\w.]+['"]?\s+|[a-z_]\w*\s+)is not defined\b)/i.test(faVal)) {
             return true;
         }
     }
@@ -386,11 +386,14 @@ function shouldTriggerVerification(userRequest, primaryResult, context = {}) {
     const serializedConv = JSON.stringify(conv).slice(0, 60000);
 
     // 1. Agent gave up, returned empty, leaked raw code, or missed FINAL ANSWER on factual/benchmark task
-    const isBenchmark = /FINAL ANSWER:/i.test(req) || !!context?.benchmark;
+    const isBenchmark = /FINAL ANSWER:/i.test(req) || (!!context?.benchmark && !context?.harnessProbe);
     if (!text || text.length < 2) {
         return { verify: true, reason: 'empty_response' };
     }
-    if (isBenchmark && looksLikeCodeLeak(text)) {
+    const isCodeDeliverablePrompt = /\b(?:output\s+code|write\s+(?:a|an|fixed)?\s*(?:js|javascript|python)|implement\s+(?:a\s+)?(?:python|js|javascript)|debug\s+this)\b/i.test(req);
+    const hasExecutedCode = conv.some(t => Array.isArray(t?.parts) && t.parts.some(p => /^(?:RUN_CODE|PYTHON|CODE_INTERPRETER)$/i.test(p?.functionResponse?.name || ''))) || Boolean(primaryResult?.toolExecuted);
+    const allowedCodeOutput = isCodeDeliverablePrompt && hasExecutedCode && /FINAL ANSWER:\s*\S+/i.test(text) && !/\b(?:NameError|ModuleNotFoundError|ImportError|AttributeError|Traceback|is not defined)\b/i.test(text) && !/FINAL ANSWER:\s*(?:```|import\s+|def\s+)/i.test(text);
+    if (isBenchmark && !allowedCodeOutput && looksLikeCodeLeak(text)) {
         return { verify: true, reason: 'unexecuted_code_leak' };
     }
     const refusalPattern = SHARED_REFUSAL_PATTERN;
@@ -401,8 +404,8 @@ function shouldTriggerVerification(userRequest, primaryResult, context = {}) {
         return { verify: true, reason: 'missing_final_answer_line' };
     }
 
-    // 2. Python code crashed (IndexError, KeyError, SyntaxError, ZeroDivisionError) without subsequent clean run
-    const hasPythonCrash = /(?:IndexError|KeyError|TypeError|ValueError|SyntaxError|ZeroDivisionError|Traceback \(most recent call last\))/i.test(text);
+    // 2. Python code crashed (IndexError, NameError, ImportError, KeyError, TypeError, ValueError, SyntaxError, etc.) without subsequent clean run
+    const hasPythonCrash = /(?:IndexError|NameError|ModuleNotFoundError|ImportError|AttributeError|FileNotFoundError|HTTPError|URLError|TimeoutError|KeyError|TypeError|ValueError|SyntaxError|ZeroDivisionError|\bis not defined\b|Traceback \(most recent call last\))/i.test(text);
     if (hasPythonCrash) {
         return { verify: true, reason: 'python_runtime_error_in_final_output' };
     }
@@ -410,6 +413,12 @@ function shouldTriggerVerification(userRequest, primaryResult, context = {}) {
     // 3. Explicit Output Format & Unit-Scale Constraint Violations (100% generalizable audit)
     const extractedAns = extractFinalAnswerValue(text);
     if (isBenchmark && extractedAns) {
+        // 3.0 Raw number requested without spelled scale word (e.g., "66 million" when integer/raw number requested)
+        if (!/\bhow\s+many\s+(?:thousand|million|billion|trillion)\b/i.test(req) && /\b(?:what\s+number|integer\s+value|do\s+not\s+include\s+units)\b/i.test(req)) {
+            if (/^\s*-?\d+(?:\.\d+)?\s*(?:hundred|thousand|million|billion|trillion)\b/i.test(extractedAns)) {
+                return { verify: true, reason: 'constraint_violation_word_magnitude' };
+            }
+        }
         // 3a. Question explicitly forbids abbreviations, yet answer contains an abbreviation token
         if (/\b(?:without\s+abbreviations?|no\s+abbreviations?|do\s+not\s+abbreviate|unabbreviated)\b/i.test(req)) {
             if (/\b(?:St|Mt|Ft|Dr|Mr|Mrs|Ms|Ave|Blvd|Rd|Jr|Sr|Co|Inc|Ltd|Univ|Dept|Prof|No|Fig|Ch|Vol)\./i.test(extractedAns)) {
@@ -536,8 +545,12 @@ async function runSingleTrajectory(orchestrator, effectiveRequest, context = {},
         ? harnessComp.subagentConfigs?.consensusTieBreaker
         : harnessComp.subagentConfigs?.adaptivePrimary;
     const memPolicy = harnessComp.memoryPolicies || {};
+    const stratCfg = context?._evolutionPrep?.strategyPlan?.strategyConfig || null;
 
     let augmentedRequest = opts.taskPromptOverride || effectiveRequest;
+    if (!opts.taskPromptOverride && stratCfg?.preExecutionProtocol?.length > 0 && (!context.benchmark || context.cleanSelfLearning === true || context.allowCleanSelfLearnedGuidance === true)) {
+        augmentedRequest = `[EVOLVED EXECUTION STRATEGY (${stratCfg.strategyName})]: Follow protocol: ${stratCfg.preExecutionProtocol.join(' -> ')}\n\n${augmentedRequest}`;
+    }
     if (!opts.taskPromptOverride && !context.benchmark) {
         const expList = (memPolicy.injectAdaptiveExperiences !== false && Array.isArray(context.experiences))
             ? context.experiences.slice(-(Number(memPolicy.maxInjectedExperiences) || 5))
@@ -554,15 +567,18 @@ async function runSingleTrajectory(orchestrator, effectiveRequest, context = {},
         if (context?._evolutionPromptGuidance) {
             augmentedRequest = `${context._evolutionPromptGuidance}\n\n${augmentedRequest}`;
         }
+    } else if (!opts.taskPromptOverride && (context.cleanSelfLearning === true || context.allowCleanSelfLearnedGuidance === true) && context?._evolutionPromptGuidance) {
+        // Only inject verified SELF_LEARNED guidance accumulated inside this clean run (never legacy seeded experiences!)
+        augmentedRequest = `${context._evolutionPromptGuidance}\n\n${augmentedRequest}`;
     }
 
     const budgetMs = Math.min(opts.budgetMs || context?.taskBudgetMs || 330000, 390000);
     const taskDeadlineMs = opts.taskDeadlineMs || (startTime + budgetMs);
-    const defaultMaxSteps = Number(subCfg?.maxToolIterations) || ((Number(context?.level) >= 2) ? 15 : 12);
+    const defaultMaxSteps = Number(stratCfg?.maxToolIterations || subCfg?.maxToolIterations) || ((Number(context?.level) >= 2) ? 15 : 12);
     const maxStageASteps = opts.maxToolIterations || Math.min(context.maxToolIterations || defaultMaxSteps, 18);
     const effectiveTemp = typeof opts.temperature === 'number'
         ? opts.temperature
-        : (typeof subCfg?.temperature === 'number' ? subCfg.temperature : undefined);
+        : (typeof stratCfg?.temperature === 'number' ? stratCfg.temperature : (typeof subCfg?.temperature === 'number' ? subCfg.temperature : undefined));
 
     orchestrator.log(`⚡ [AdaptiveLoop:${trajLabel}] Bắt đầu ReAct/CodeAct (Task: ${taskId} | temp=${effectiveTemp ?? 0.3} | think=${opts.thinkingLevel || 'auto'})`);
 
@@ -626,7 +642,7 @@ async function runSingleTrajectory(orchestrator, effectiveRequest, context = {},
     let verificationRan = false;
     let verificationReason = 'standard_verified';
 
-    if (!finalResponse && (primaryResult?.status === 'QUOTA_WAITING' || primaryResult?.status === 'INCOMPLETE_RESPONSE')) {
+    if (!finalResponse && !taskStore?.budgetExceeded && (primaryResult?.status === 'QUOTA_WAITING' || primaryResult?.status === 'INCOMPLETE_RESPONSE')) {
         if (primaryResult?.infraFailure && context?.strictPinnedModel) {
             orchestrator.log(`🛑 [AdaptiveLoop:${trajLabel}] Pinned model gặp infra/quota deferral (${primaryResult.status}) — dừng công bằng không fallback.`);
         } else {
@@ -641,9 +657,9 @@ async function runSingleTrajectory(orchestrator, effectiveRequest, context = {},
         remainingMs: taskDeadlineMs - Date.now(),
         taskLevel: Number(context?.level || 1)
     });
-    const skipForPinnedInfra = Boolean(primaryResult?.infraFailure && context?.strictPinnedModel);
+    const skipForPinnedInfra = Boolean((primaryResult?.infraFailure && context?.strictPinnedModel) || taskStore?.budgetExceeded);
     const verifyCheck = (opts.skipStageB || skipForPinnedInfra)
-        ? { verify: false, reason: skipForPinnedInfra ? 'pinned_infra_failure' : 'consensus_fast_path' }
+        ? { verify: false, reason: taskStore?.budgetExceeded ? 'budget_exceeded' : (skipForPinnedInfra ? 'pinned_infra_failure' : 'consensus_fast_path') }
         : shouldTriggerVerification(effectiveRequest, primaryResult, context);
     const remainingBudgetMs = taskDeadlineMs - Date.now();
     if (verifyCheck.verify && (!verifyBudget.allowVerification || remainingBudgetMs < 65000)) {
@@ -669,7 +685,7 @@ ${compressedDraft}
 """
 
 YÊU CẦU BẮT BUỘC:
-1. Nếu lý do là ungrounded_final_hop_answer / unverified_factual_zero_tools / unresolved_refusal_or_insufficient / unverified_fact_check_primary_source / unverified_single_token_person_name / unverified_visual_museum_zero / unverified_visual_museum_count: đáp án lượt 1 CHƯA ĐƯỢC XÁC THỰC trên nguồn sơ cấp (chú ý: câu trích dẫn cần mở đúng tài liệu gốc qua READ_URL; câu hỏi tên người không trả về 1 họ ngắn như "Li"; câu hỏi đếm đặc điểm ảnh bảo tàng phải gọi READ_URL trên trang hiện vật rồi ANALYZE_IMAGE trực tiếp lên từng ảnh)! BẮT BUỘC gọi WEB_SEARCH / ACADEMIC_SEARCH / READ_URL / ANALYZE_IMAGE để xác minh nguyên văn đáp án thực tế!
+1. Nếu lý do là ungrounded_final_hop_answer / unverified_factual_zero_tools / unresolved_refusal_or_insufficient / unverified_fact_check_primary_source / unverified_single_token_person_name / unverified_visual_museum_zero / unverified_visual_museum_count: đáp án lượt 1 CHƯA ĐƯỢC XÁC THỰC trên nguồn sơ cấp. Nếu có tệp đính kèm (.xlsx/.csv/.pdf/.jsonld) và lượt 1 kết luận "truncated / missing data": TUYỆT ĐỐI KHÔNG tin bản xem trước — tệp gốc ĐẦY ĐỦ nằm sẵn trong thư mục chạy hiện tại, HÃY viết Python RUN_CODE đọc toàn bộ sheet/hàng/cột bằng openpyxl/pandas để tìm dữ liệu thực! (chú ý: câu trích dẫn cần mở đúng tài liệu gốc qua READ_URL; câu hỏi tên người không trả về 1 họ ngắn như "Li"; câu hỏi đếm đặc điểm ảnh bảo tàng phải gọi READ_URL trên trang hiện vật rồi ANALYZE_IMAGE trực tiếp lên từng ảnh)! BẮT BUỘC gọi WEB_SEARCH / ACADEMIC_SEARCH / READ_URL / ANALYZE_IMAGE / RUN_CODE để xác minh nguyên văn đáp án thực tế!
 2. Nếu lý do liên quan đến toán học/logic/ràng buộc/game-show/minimax/lưới/tọa độ/cờ vua/integer_payoff: BẮT BUỘC viết script Python giải chính xác bằng thuật toán vét cạn (phân biệt rõ worst-case guaranteed minimum vs expected value, kiểm chứng kép bằng Monte Carlo/DP với điều kiện biên chính xác), chạy bằng RUN_CODE và kiểm chứng stdout (exitCode === 0).
 3. Nếu lý do là lỗi định dạng (list_format / abbreviation / unit_magnitude / unsegmented_sentence): xuất chính xác định dạng đề yêu cầu (VD danh sách phân cách bằng dấu phẩy không khoảng trắng trên 1 dòng duy nhất sau FINAL ANSWER:, không in tiêu đề kết thúc bằng dấu hai chấm ":", chia đúng bậc thousand/million, mở rộng chữ viết tắt).
 4. Kết thúc dứt khoát bằng: FINAL ANSWER: [YOUR ANSWER]`;
@@ -692,12 +708,12 @@ YÊU CẦU BẮT BUỘC:
             const isBenchmarkTask = /FINAL ANSWER:/i.test(effectiveRequest || '') || !!context?.benchmark;
             const stageAValid = Boolean(finalResponse && (!isBenchmarkTask || (/FINAL ANSWER:\s*\S+/i.test(finalResponse) && !looksLikeCodeLeak(finalResponse))));
             const stageBHasCrashOrRefusal = /(?:Insufficient information|Unable to determine|Cannot determine|The provided evidence does not|cannot be verified|IndexError|Traceback|không có dữ liệu|không có bất kỳ|không tồn tại)/i.test(vText);
-            const stageBValid = Boolean(vText && !stageBHasCrashOrRefusal && !looksLikeCodeLeak(vText) && (!isBenchmarkTask || /FINAL ANSWER:\s*\S+/i.test(vText)));
+            const stageBValid = Boolean(vText && !stageBHasCrashOrRefusal && !looksLikeCodeLeak(vText) && (!isBenchmarkTask || (/FINAL ANSWER:\s*\S+/i.test(vText) && isCleanConsensusCandidate(vText))));
 
             if (stageBValid) {
                 finalResponse = vText;
                 orchestrator.log(`✅ [AdaptiveLoop Verification Mode] Đã xác thực/khắc phục thành công (${vText.length} ký tự).`);
-            } else if (!stageAValid && vText && !looksLikeCodeLeak(vText) && (!isBenchmarkTask || /FINAL ANSWER:\s*\S+/i.test(vText))) {
+            } else if (!stageAValid && vText && !looksLikeCodeLeak(vText) && (!isBenchmarkTask || (/FINAL ANSWER:\s*\S+/i.test(vText) && isCleanConsensusCandidate(vText)))) {
                 finalResponse = vText;
                 orchestrator.log(`⚠️ [AdaptiveLoop Verification Mode] Dùng kết quả Stage B dự phòng vì Stage A chưa hợp lệ.`);
             } else {
@@ -710,7 +726,21 @@ YÊU CẦU BẮT BUỘC:
 
     // Stage C Clean Emergency Synthesis (v8.1+: triggers on empty, missing FINAL ANSWER on GAIA prompts, OR hanging thought/tool leak, preserving StrictPin!)
     const isBenchmarkTaskStageC = /FINAL ANSWER:/i.test(effectiveRequest || '') || (!!context?.benchmark && !context?.harnessProbe);
-    const needsStageCSynthesis = (
+    const isCodePromptStageC = /\b(?:output\s+code|write\s+(?:a|an|fixed)?\s*(?:js|javascript|python)|implement\s+(?:a\s+)?(?:python|js|javascript)|debug\s+this)\b/i.test(effectiveRequest || '');
+    const ranCodeStageC = Boolean(primaryResult?.toolExecuted || verifyResult?.toolExecuted || (primaryResult?.toolCalls || []).some(tc => /^(?:RUN_CODE|PYTHON)$/i.test(tc?.name || '')));
+    const codeHasExecEvidence = Boolean(
+        /\*\*Verified Execution Output:\*\*/i.test(finalResponse || '')
+        || /\b(?:0,\s*1|assert|passed)\b/i.test(finalResponse || '')
+    );
+    const codeDeliverableValidStageC = Boolean(
+        isCodePromptStageC
+        && ranCodeStageC
+        && /```[\s\S]{15,}```/.test(finalResponse || '')
+        && /FINAL ANSWER:\s*\S+/i.test(finalResponse || '')
+        && !/\b(?:NameError|ModuleNotFoundError|ImportError|AttributeError|Traceback|is not defined)\b/i.test(finalResponse || '')
+        && (codeHasExecEvidence || !/FINAL ANSWER:\s*(?:```|import\s+|def\s+)/i.test(finalResponse || ''))
+    );
+    const needsStageCSynthesis = !taskStore?.budgetExceeded && !codeDeliverableValidStageC && (
         !finalResponse
         || !finalResponse.trim()
         || /\[TOOL (?:RESULT|FILE):/i.test(finalResponse)
@@ -735,8 +765,29 @@ YÊU CẦU BẮT BUỘC:
                     toolIterationCount: (primaryResult?.toolIterations || 0) + (verifyResult?.toolIterations || 0) || 1
                 });
                 if (stageC && !stageC.quotaDeferred && stageC.text && stageC.text.trim() && !looksLikeCodeLeak(stageC.text)) {
-                    finalResponse = stageC.text.trim();
-                    orchestrator.log(`✅ [AdaptiveLoop Stage C] Tổng hợp sạch thành công bằng [${stageC.finModel}] (${finalResponse.length} ký tự).`);
+                    if (!finalResponse || !finalResponse.trim() || looksLikeCodeLeak(finalResponse) || /FINAL ANSWER:\s*\S+/i.test(stageC.text)) {
+                        let nextResp = stageC.text.trim();
+                        if (isCodePromptStageC && ranCodeStageC && !/\*\*Verified Execution Output:\*\*/i.test(nextResp)) {
+                            const runOutputs = [...(primaryResult?.toolCalls || []), ...(verifyResult?.toolCalls || [])]
+                                .filter(tc => /^(?:RUN_CODE|PYTHON|CODE_INTERPRETER|RUN_CMD)$/i.test(tc?.name || '') && tc?.success !== false)
+                                .map(tc => {
+                                    const d = tc?.result ?? tc?.data ?? {};
+                                    return typeof d === 'string' ? d : String(d?.output || d?.stdout || (Array.isArray(d?.logs) ? d.logs.join('\n') : '') || '');
+                                })
+                                .map(s => s.trim())
+                                .filter(Boolean);
+                            if (runOutputs.length > 0) {
+                                const joined = runOutputs.slice(-2).join('\n').slice(0, 1200);
+                                if (/FINAL ANSWER:/i.test(nextResp)) {
+                                    nextResp = nextResp.replace(/(\n*FINAL ANSWER:[\s\S]*)$/i, `\n\n**Verified Execution Output:**\n\`\`\`text\n${joined}\n\`\`\`$1`);
+                                } else {
+                                    nextResp = `${nextResp}\n\n**Verified Execution Output:**\n\`\`\`text\n${joined}\n\`\`\`\n\nFINAL ANSWER: ${joined.replace(/\s+/g, ' ').slice(0, 180)}`;
+                                }
+                            }
+                        }
+                        finalResponse = nextResp;
+                        orchestrator.log(`✅ [AdaptiveLoop Stage C] Tổng hợp sạch thành công bằng [${stageC.finModel}] (${finalResponse.length} ký tự).`);
+                    }
                 }
             } catch (stageCErr) {
                 orchestrator.log(`⚠️ [AdaptiveLoop Stage C] Note: ${stageCErr.message}`);
@@ -767,6 +818,18 @@ YÊU CẦU BẮT BUỘC:
                 if (finalResponse && (!isBenchmarkTaskStageC || !looksLikeCodeLeak(finalResponse))) break;
             }
         }
+    }
+
+    if (isBenchmarkTaskStageC && finalResponse && finalResponse.trim() && !/FINAL ANSWER:\s*\S+/i.test(finalResponse) && typeof orchestrator._forceBenchmarkFinalAnswerFormat === 'function') {
+        try {
+            const coerced = await orchestrator._forceBenchmarkFinalAnswerFormat(effectiveRequest, finalResponse, {
+                modelName: context?.strictPinnedModel && context?.model ? context.model : 'gemini-3.5-flash-lite',
+                isStrictPinned: Boolean(context?.strictPinnedModel),
+                isUsingCustomAi: Boolean(context?.useCustomAi),
+                externalSignal: context?.signal || null
+            });
+            if (coerced) finalResponse = coerced;
+        } catch (_) {}
     }
 
     // Final safety sanitization to guarantee 0 tool-envelope leaks reach the caller
@@ -990,7 +1053,10 @@ async function executeAdaptive(orchestrator, userRequest, context = {}, taskStor
         const fastVerify = orchestrator.verifier?.verifyFastResponse
             ? orchestrator.verifier.verifyFastResponse(effectiveRequest, {
                 success: Boolean(single.response && single.response.trim().length > 0),
-                response: single.response
+                response: single.response,
+                toolCalls: single.toolCalls || [],
+                evidence: single.evidence || [],
+                benchmark: Boolean(context?.benchmark)
             })
             : null;
         const baseScore = single.verificationRan ? 90 : 88;
@@ -998,7 +1064,9 @@ async function executeAdaptive(orchestrator, userRequest, context = {}, taskStor
         orchestrator.log(`🏆 [AdaptiveLoop] Hoàn tất trong ${totalMs}ms | Mode: ${single.verificationRan ? `adaptive+verify(${single.verificationReason})` : 'adaptive_standard'} | Tool steps: ${single.toolIterations}`);
 
         return {
-            success: Boolean(single.response && single.response.trim().length > 0),
+            success: !taskStore?.budgetExceeded && Boolean(single.response && single.response.trim().length > 0),
+            status: taskStore?.budgetExceeded || (single.response && single.response.trim().length > 0 ? 'COMPLETED' : 'FAILED'),
+            budgetExceeded: taskStore?.budgetExceeded || null,
             mode: single.verificationRan ? 'adaptive_verified' : 'adaptive_standard',
             result: single.response,
             qualityScore: computedQuality,
@@ -1015,8 +1083,10 @@ async function executeAdaptive(orchestrator, userRequest, context = {}, taskStor
             infraFailure: Boolean(single.infraFailure),
             infraFailureReason: single.infraFailureReason || null,
             httpStatus: single.httpStatus || 200,
-            modelUsed: single.modelUsed || context?.model || null,
-            provider: single.provider || 'google_gemini',
+            modelUsed: single.modelUsed || taskStore?.modelUsed || context?.model || null,
+            provider: single.provider || taskStore?.provider || 'google_gemini',
+            modelConfig: taskStore?.modelConfig || null,
+            llmCallEvidence: Array.isArray(taskStore?.llmCallEvidence) ? taskStore.llmCallEvidence : [],
             executionTimeMs: totalMs,
             stats
         };
@@ -1150,8 +1220,10 @@ FINAL ANSWER: [YOUR ANSWER]`;
         artifactPaths: mergedArtifacts,
         executionLog: taskStore?.executionLog || orchestrator.executionLog || [],
         infraFailure: trajectories.every(t => t?.infraFailure),
-        modelUsed: trajectories[trajectories.length - 1]?.modelUsed || context?.model || null,
-        provider: trajectories[0]?.provider || 'google_gemini',
+        modelUsed: trajectories[trajectories.length - 1]?.modelUsed || taskStore?.modelUsed || context?.model || null,
+        provider: trajectories[0]?.provider || taskStore?.provider || 'google_gemini',
+        modelConfig: taskStore?.modelConfig || null,
+        llmCallEvidence: Array.isArray(taskStore?.llmCallEvidence) ? taskStore.llmCallEvidence : [],
         executionTimeMs: totalMs,
         stats: orchestrator.getStats(taskStore)
     };

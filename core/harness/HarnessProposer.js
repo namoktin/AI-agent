@@ -103,6 +103,31 @@ function assessOptimizationComplexity(cleanContext = {}, signatures = []) {
 }
 
 /**
+ * Enforce Section 5B formal proposal contract: cause, goal, method, estimatedCost, risk, acceptanceCriteria.
+ */
+function validateProposalContract(proposal = {}) {
+    const missing = [];
+    const cause = String(proposal.cause || proposal.rootCauseAnalysis || '').trim();
+    const goal = String(proposal.goal || proposal.optimizationGoal || proposal.rationale || '').trim();
+    const method = proposal.method || proposal.edits;
+    const estimatedCost = proposal.estimatedCost || proposal.expectedCost || proposal.expectedMetrics;
+    const risk = String(proposal.risk || proposal.regressionRisk || '').trim();
+    const acceptanceCriteria = proposal.acceptanceCriteria || proposal.verificationCriteria;
+
+    if (!cause) missing.push('cause');
+    if (!goal) missing.push('goal');
+    if (!method || (typeof method === 'object' && Object.keys(method).length === 0)) missing.push('method');
+    if (!estimatedCost || (typeof estimatedCost === 'string' && !estimatedCost.trim())) missing.push('estimatedCost');
+    if (!risk) missing.push('risk');
+    if (!Array.isArray(acceptanceCriteria) || acceptanceCriteria.length === 0) missing.push('acceptanceCriteria');
+
+    return {
+        valid: missing.length === 0,
+        missingFields: missing
+    };
+}
+
+/**
  * Safely parse JSON candidate array emitted by an LLM proposer.
  */
 function parseLlmProposalJson(rawText = '') {
@@ -506,6 +531,24 @@ class HarnessProposer {
 
         for (const prop of rawProposals) {
             if (validated.length >= maxCandidates) break;
+            const enrichedProp = {
+                ...prop,
+                cause: prop.rootCauseAnalysis,
+                goal: prop.optimizationGoal || prop.rationale,
+                method: prop.method || `Targeted safe configuration patch on [${Object.keys(prop.edits || {}).join(', ')}]`,
+                estimatedCost: prop.expectedCost || prop.expectedMetrics?.tokenImpact || 'bounded (<= 1.35x baseline tokens)',
+                risk: prop.regressionRisk,
+                acceptanceCriteria: prop.verificationCriteria
+            };
+            const contract = validateProposalContract(enrichedProp);
+            if (!contract.valid) {
+                rejected.push({
+                    id: prop.id,
+                    rationale: prop.rationale,
+                    errors: [`Proposal rejected by contract gate: missing [${contract.missingFields.join(', ')}]`]
+                });
+                continue;
+            }
             const materialized = this.registry.materializeCandidate(baseComponents, prop.edits);
 
             // Extra Guard: forbid dropping existing security guardrails rules via replacement!
@@ -537,6 +580,12 @@ class HarnessProposer {
                 scope: prop.scope,
                 dim: prop.dim,
                 domain: prop.domain,
+                cause: enrichedProp.cause,
+                goal: enrichedProp.goal,
+                method: enrichedProp.method,
+                estimatedCost: enrichedProp.estimatedCost,
+                risk: enrichedProp.risk,
+                acceptanceCriteria: enrichedProp.acceptanceCriteria,
                 rootCauseAnalysis: prop.rootCauseAnalysis,
                 rationale: prop.rationale,
                 expectedMetrics: prop.expectedMetrics,
@@ -570,5 +619,6 @@ module.exports = {
     assessOptimizationComplexity,
     parseLlmProposalJson,
     stripAnswerLeakage,
-    classifyFailureSignatures
+    classifyFailureSignatures,
+    validateProposalContract
 };

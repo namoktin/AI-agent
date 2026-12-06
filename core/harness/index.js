@@ -24,7 +24,8 @@ const {
     assessOptimizationComplexity,
     parseLlmProposalJson,
     stripAnswerLeakage,
-    classifyFailureSignatures
+    classifyFailureSignatures,
+    validateProposalContract
 } = require('./HarnessProposer');
 const { HarnessProbeRunner } = require('./HarnessProbeRunner');
 const { HarnessComposer, computeObjectiveVector, dominates } = require('./HarnessComposer');
@@ -47,6 +48,18 @@ const {
     detectInterSourceContradictions
 } = require('./EvidenceQualityAssessor');
 const { TokenBudgetManager, TOKEN_CATEGORIES, DEFAULT_MODEL_RATES_PER_1M } = require('./TokenBudgetManager');
+const {
+    BENCHMARK_MODES,
+    OUTCOME_CLASS,
+    BenchmarkIntegrityError,
+    sanitizeProviderEvidence,
+    evaluateBenchmarkTrial,
+    RealLlmBenchmarkAdapter,
+    MockBenchmarkAdapter,
+    createBenchmarkAdapter,
+    assertRealBenchmarkReport,
+    verifyDisjointTaskSplits
+} = require('./BenchmarkIntegrity');
 const {
     ExecutionTraceCollector,
     HarnessTriggerPolicy,
@@ -101,6 +114,7 @@ module.exports = {
     assertNoAnswerOrGraderLeak,
     stripAnswerLeakage,
     classifyFailureSignatures,
+    validateProposalContract,
     createDynamicLlmProposer,
     assessOptimizationComplexity,
     parseLlmProposalJson,
@@ -115,5 +129,15 @@ module.exports = {
     readJsonSafe,
     resolveTraceVerification,
     stableHash,
-    createSeededRng
+    createSeededRng,
+    BENCHMARK_MODES,
+    OUTCOME_CLASS,
+    BenchmarkIntegrityError,
+    sanitizeProviderEvidence,
+    evaluateBenchmarkTrial,
+    RealLlmBenchmarkAdapter,
+    MockBenchmarkAdapter,
+    createBenchmarkAdapter,
+    assertRealBenchmarkReport,
+    verifyDisjointTaskSplits
 };

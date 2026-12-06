@@ -285,6 +285,43 @@ class HarnessOptimizer {
                 ? tasks
                 : this.evaluator.getBenchmarkSuite(trace.domain ? [trace.domain] : null).slice(0, 4);
 
+            // Hard budget & minimum-data guards (Section 5E & 5G)
+            if (Array.isArray(tasks) && tasks.length === 0 && policyOverrides.allowDefaultOnEmptyTasks !== true) {
+                this.stateManager.transitionJob(runId, 'COMPLETED', { result: { skipped: true, reason: 'insufficient_evaluation_data' } });
+                return {
+                    success: false,
+                    skipped: true,
+                    reason: 'insufficient_evaluation_data: empty benchmark task list rejected',
+                    optimizationRunId: runId,
+                    activeVersion: this.registry.getActiveSnapshot().version,
+                    rounds: []
+                };
+            }
+            const minTasksReq = Number(policyOverrides.minTasksRequired || 0);
+            if (minTasksReq > 0 && benchmarkTasks.length < minTasksReq) {
+                this.stateManager.transitionJob(runId, 'COMPLETED', { result: { skipped: true, reason: 'insufficient_evaluation_data' } });
+                return {
+                    success: false,
+                    skipped: true,
+                    reason: `insufficient_evaluation_data: ${benchmarkTasks.length} tasks < minTasksRequired (${minTasksReq})`,
+                    optimizationRunId: runId,
+                    activeVersion: this.registry.getActiveSnapshot().version,
+                    rounds: []
+                };
+            }
+            const budgetCap = Number(this.triggerPolicy?.maxOptimizationBudgetTokens || 120000);
+            if (!policyOverrides.ignoreBudget && this._optimizationTokensSpent >= budgetCap) {
+                this.stateManager.transitionJob(runId, 'COMPLETED', { result: { skipped: true, reason: 'optimization_budget_exhausted' } });
+                return {
+                    success: false,
+                    skipped: true,
+                    reason: `optimization_token_budget_exhausted (${this._optimizationTokensSpent} >= ${budgetCap})`,
+                    optimizationRunId: runId,
+                    activeVersion: this.registry.getActiveSnapshot().version,
+                    rounds: []
+                };
+            }
+
             const roundReports = [];
             let workingTrace = stripAnswerLeakage(trace);
             let finalAdoptedSnapshot = null;
@@ -633,6 +670,140 @@ class HarnessOptimizer {
 
     recoverInterruptedJobs() {
         return this.scheduler.recoverInterruptedJobs({ executor: this.defaultExecutor });
+    }
+
+    /**
+     * Explicit 8-stage closed-loop Harness² runner:
+     * MONITOR -> DETECT -> DIAGNOSE -> PROPOSE -> EXPERIMENT -> EVALUATE -> ADOPT -> MONITOR_AGAIN (with auto-rollback).
+     */
+    async runContinuousMonitorAndOptimize({
+        recentTraces = null,
+        evalTasks = [],
+        monitorTasks = null,
+        executor = null,
+        controlInvariants = {},
+        policyOverrides = {},
+        domain = null,
+        maxAllowedScoreDrop = 2.0
+    } = {}) {
+        const execFn = executor || this.defaultExecutor;
+        if (typeof execFn !== 'function') {
+            throw new Error('runContinuousMonitorAndOptimize requires an isolated sandbox executor');
+        }
+
+        // 1. MONITOR
+        const traces = Array.isArray(recentTraces)
+            ? recentTraces
+            : this.traceCollector.getRecentTraces({ domain, limit: 12 });
+        const minTraces = Number(policyOverrides.minMonitorTraces ?? 2);
+        const minTasks = Number(policyOverrides.minTasksRequired ?? 2);
+        if (traces.length < minTraces || !Array.isArray(evalTasks) || evalTasks.length < minTasks) {
+            return {
+                stage: 'MONITOR',
+                detectedIssues: false,
+                adopted: false,
+                rejectedForInsufficientData: true,
+                reason: `insufficient_data (traces=${traces.length}/${minTraces}, evalTasks=${Array.isArray(evalTasks) ? evalTasks.length : 0}/${minTasks})`
+            };
+        }
+
+        // 2. DETECT & 3. DIAGNOSE
+        const windowStats = this.traceCollector.analyzeTraceWindow(traces);
+        const triggerCheck = this.shouldTriggerOptimization({
+            domain: domain || traces[traces.length - 1]?.domain || 'general',
+            qualityScore: windowStats.avgQuality,
+            errors: traces.flatMap(t => t.errors || []),
+            verification: { verified: windowStats.unverifiedCount === 0 && windowStats.deficitCount === 0 }
+        }, { ...policyOverrides, ignoreCooldown: true });
+
+        if (!triggerCheck.trigger && policyOverrides.force !== true) {
+            return {
+                stage: 'DETECT',
+                detectedIssues: false,
+                adopted: false,
+                windowStats,
+                reason: triggerCheck.reason || 'baseline_healthy_no_optimization_needed'
+            };
+        }
+
+        // 4. PROPOSE -> 5. EXPERIMENT -> 6. EVALUATE -> 7. ADOPT
+        const cycleRes = await this.runOptimizationCycle({
+            trace: {
+                domain: domain || traces[traces.length - 1]?.domain || 'general',
+                qualityScore: windowStats.avgQuality,
+                traces,
+                errors: traces.flatMap(t => t.errors || [])
+            },
+            tasks: evalTasks,
+            executor: execFn,
+            controlInvariants,
+            maxConcurrency: Number(policyOverrides.maxConcurrency || controlInvariants.maxConcurrency || 2),
+            policyOverrides: { minTasksRequired: minTasks, ...policyOverrides }
+        });
+
+        const adopted = Boolean(cycleRes.adoptedSnapshot);
+        const lastRound = (cycleRes.rounds || []).slice(-1)[0] || null;
+        let monitorAgain = null;
+        let rolledBack = false;
+
+        // 8. MONITOR AGAIN after adoption + automatic instant rollback if post-adoption regression occurs
+        if (adopted) {
+            const evalIdSet = new Set((evalTasks || []).map(t => t?.id).filter(Boolean));
+            const hasDistinctMonitorSet = Array.isArray(monitorTasks)
+                && monitorTasks.length > 0
+                && monitorTasks.some(t => !evalIdSet.has(t?.id));
+            const followUpTasks = (Array.isArray(monitorTasks) && monitorTasks.length > 0) ? monitorTasks : evalTasks;
+            const postSnap = this.registry.getActiveSnapshot();
+            const preSnap = this.registry.getVersion(cycleRes.baselineVersion) || { version: cycleRes.baselineVersion, components: this.registry.cloneActiveComponents() };
+            const configsToMonitor = hasDistinctMonitorSet
+                ? [
+                    { candidateId: '__pre_monitor_baseline', components: preSnap.components },
+                    { candidateId: postSnap.version, components: postSnap.components }
+                ]
+                : [{ candidateId: postSnap.version, components: postSnap.components }];
+            const postProbe = await this.probeRunner.probeMatrix({
+                sessionId: `monitor_again_${cycleRes.optimizationRunId}`,
+                optimizationRunId: cycleRes.optimizationRunId,
+                configs: configsToMonitor,
+                tasks: followUpTasks,
+                executor: execFn,
+                controlInvariants: { runsPerTask: controlInvariants.runsPerTask || 2, ...controlInvariants },
+                maxConcurrency: Number(policyOverrides.maxConcurrency || controlInvariants.maxConcurrency || 2)
+            });
+            const postEval = await this.evaluator.evaluateBatch(
+                postProbe.byCandidate[postSnap.version].pairs,
+                { candidateSnapshot: postSnap, fairnessAudit: postProbe.fairnessAudit }
+            );
+            let preReport;
+            if (hasDistinctMonitorSet && postProbe.byCandidate.__pre_monitor_baseline) {
+                const preMonitorEval = await this.evaluator.evaluateBatch(
+                    postProbe.byCandidate.__pre_monitor_baseline.pairs,
+                    { candidateSnapshot: preSnap, fairnessAudit: postProbe.fairnessAudit }
+                );
+                preReport = { meanWeightedScore: preMonitorEval.meanWeightedScore };
+            } else {
+                preReport = lastRound?.composed
+                    ? { meanWeightedScore: lastRound.composed.meanWeightedScore }
+                    : { meanWeightedScore: lastRound?.baselineEval?.meanWeightedScore || 0 };
+            }
+            monitorAgain = this.adoptionManager.checkAndRollbackOnRegression(postEval, preReport, maxAllowedScoreDrop);
+            monitorAgain.postWeightedScore = postEval.meanWeightedScore;
+            monitorAgain.baselineReferenceScore = preReport.meanWeightedScore;
+            rolledBack = Boolean(monitorAgain.rolledBack);
+        }
+
+        return {
+            stage: rolledBack ? 'MONITOR_AGAIN_ROLLED_BACK' : 'MONITOR_AGAIN',
+            detectedIssues: true,
+            triggerReason: triggerCheck.reason,
+            windowStats,
+            cycleResult: cycleRes,
+            adopted: adopted && !rolledBack,
+            adoptedVersion: rolledBack ? null : (cycleRes.adoptedSnapshot?.version || null),
+            activeVersion: this.registry.getActiveSnapshot().version,
+            monitorAgain,
+            rolledBack
+        };
     }
 
     async shutdown(options = {}) {

@@ -247,8 +247,11 @@ function registerMediaRoutes(app, ctx) {
             const outcome = await callGeminiHybrid({
                 orchestrator: globalOrchestrator,
                 tag: 'AnalyzeImage',
-                smartTimeoutMs: 25000,
-                fastTimeoutMs: 20000,
+                smartTimeoutMs: 12000,
+                fastTimeoutMs: 18000,
+                maxDurationMs: 55000,
+                preferredModel: String(req.body?.__preferredModel || ''),
+                strictPinned: Boolean(req.body?.__strictPinnedModel),
                 thinkingLevel: 'HIGH',
                 requestBody: {
                     contents: [{

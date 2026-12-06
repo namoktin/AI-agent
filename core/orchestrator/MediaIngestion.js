@@ -230,7 +230,7 @@ async function ingestAttachmentUniversal(orchestrator, attPath, taskId, userTask
             } finally {
                 try { if (fs.existsSync(scriptFile)) fs.unlinkSync(scriptFile); } catch (e) {}
             }
-            return `[UNIVERSAL SPREADSHEET INGESTION - BẢNG TÍNH ${baseName}]:\n${summary}`;
+            return `[UNIVERSAL SPREADSHEET INGESTION - BẢNG TÍNH ${baseName}]\n⚠️ IMPORTANT: The complete untruncated file "${baseName}" is staged directly in your Python RUN_CODE working directory. NEVER conclude data is missing or truncated from a markdown preview — ALWAYS run Python (pandas / openpyxl) via RUN_CODE to inspect ALL sheets, rows, and columns directly!\n\n${summary}`;
         } catch (err) {
             orchestrator.log(`⚠️ Lỗi đọc spreadsheet [${baseName}]: ${err.message}`);
             return null;
@@ -332,7 +332,7 @@ async function ingestAttachmentUniversal(orchestrator, attPath, taskId, userTask
             }
             if (isAudioExt) orchestrator._audioTranscriptCache.set(attPath, '');
         } catch (err) {
-            if (isAudioExt) orchestrator._audioTranscriptCache.set(attPath, '');
+            if (isAudioExt) orchestrator._audioTranscriptCache.delete(attPath);
             orchestrator.log(`⚠️ Lỗi ingest media [${baseName}]: ${err.message}`);
         }
     }

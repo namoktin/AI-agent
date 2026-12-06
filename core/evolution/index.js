@@ -8,11 +8,12 @@
 const {
     UnifiedMemorySystem,
     EPISTEMIC_STATES,
+    MEMORY_PROVENANCE,
     tokenizeNormalized,
     jaccardAndCosineSimilarity
 } = require('./UnifiedMemorySystem');
 const { CognitiveAdapter } = require('./CognitiveAdapter');
-const { MetaLearningEngine, STRATEGY_CATALOG } = require('./MetaLearningEngine');
+const { MetaLearningEngine, STRATEGY_CATALOG, inferStructuralSchema } = require('./MetaLearningEngine');
 const { ToolRecoveryRouter, ERROR_TAXONOMY, PROMPT_INJECTION_PATTERNS } = require('./ToolRecoveryRouter');
 const { AgentWorkManager, WORK_STATES, TERMINAL_WORK_STATES } = require('./AgentWorkManager');
 const {
@@ -71,11 +72,13 @@ module.exports = {
     createEvolutionEngine,
     UnifiedMemorySystem,
     EPISTEMIC_STATES,
+    MEMORY_PROVENANCE,
     tokenizeNormalized,
     jaccardAndCosineSimilarity,
     CognitiveAdapter,
     MetaLearningEngine,
     STRATEGY_CATALOG,
+    inferStructuralSchema,
     ToolRecoveryRouter,
     ERROR_TAXONOMY,
     PROMPT_INJECTION_PATTERNS,
