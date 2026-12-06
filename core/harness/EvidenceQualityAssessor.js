@@ -560,11 +560,12 @@ class EvidenceQualityAssessor {
             : 0;
         const hasNamedAuthorityConcept = /\b(?:Michaelis-Menten|IUPAC|NIH|NIST|PubMed|Crossref|Wikipedia|OpenReview|GitHub|WCAG|HTTP\s*(?:429|503)|Exponential Backoff)\b/i.test(output);
 
+        const hasToolExecutedCode = Boolean(ranCode && sourceSegments.some(s => s.isExecutedCode));
         if (modality === 'coding') {
             const hasAssertions = /\bassert\b|expect\(|unittest|test_/i.test(output);
             sourceValidity = hasCodeBlock
                 ? (ranCode ? 0.96 : (hasAssertions ? 0.80 : 0.68))
-                : 0.25;
+                : (hasToolExecutedCode ? 0.90 : 0.25);
         } else if (modality === 'file_creation') {
             sourceValidity = (artifactPaths.length > 0 && physicalFailedFiles === 0 && physicalValidFiles > 0) ? 0.98 : 0.22;
         } else if (modality === 'computational') {
@@ -616,13 +617,26 @@ class EvidenceQualityAssessor {
 
         if (modality === 'file_creation' && physicalValidFiles > 0) {
             claimEvidenceAlignment = contradictedClaims > 0 ? 0.25 : (claims.length > 0 && sourceSegments.length > 0 ? clamp01(0.55 + 0.40 * claimEntailmentRatio) : 0.90);
-        } else if (modality === 'coding' && hasCodeBlock) {
-            const codeMatch = output.match(/```[\w]*\n([\s\S]*?)```/);
-            const codeBody = codeMatch ? codeMatch[1].toLowerCase() : '';
-            const expComps = Array.isArray(task.expectedComponents) ? task.expectedComponents : [];
-            const codeHits = expComps.filter(c => codeBody.includes(String(c).toLowerCase()) || output.toLowerCase().includes(String(c).toLowerCase())).length;
-            const baseCodingAlign = expComps.length > 0 ? clamp01(0.35 + 0.65 * (codeHits / expComps.length)) : (ranCode ? 0.92 : 0.78);
-            claimEvidenceAlignment = contradictedClaims > 0 ? Math.min(baseCodingAlign, 0.35) : baseCodingAlign;
+        } else if (modality === 'coding' && (hasCodeBlock || hasToolExecutedCode)) {
+            if (hasCodeBlock) {
+                const codeMatch = output.match(/```[\w]*\n([\s\S]*?)```/);
+                const codeBody = codeMatch ? codeMatch[1].toLowerCase() : '';
+                const expComps = Array.isArray(task.expectedComponents) ? task.expectedComponents : [];
+                const codeHits = expComps.filter(c => codeBody.includes(String(c).toLowerCase()) || output.toLowerCase().includes(String(c).toLowerCase())).length;
+                const baseCodingAlign = expComps.length > 0 ? clamp01(0.35 + 0.65 * (codeHits / expComps.length)) : (ranCode ? 0.92 : 0.78);
+                claimEvidenceAlignment = contradictedClaims > 0 ? Math.min(baseCodingAlign, 0.35) : baseCodingAlign;
+            } else {
+                // Real tool-executed code verification (RUN_CODE stdout evidence) with concise final answer
+                if (contradictedClaims > 0 || numericContradictedCount > 0) {
+                    claimEvidenceAlignment = Math.min(0.35, Math.max(0.10, 0.40 - (contradictedClaims + numericContradictedCount) * 0.15));
+                } else if (numericClaimAudits.length > 0) {
+                    claimEvidenceAlignment = numericEntailedRatio >= 0.65
+                        ? clamp01(Math.max(0.76, 0.25 + 0.75 * numericEntailedRatio))
+                        : clamp01(0.20 + 0.80 * Math.max(claimEntailmentRatio, numericEntailedRatio));
+                } else {
+                    claimEvidenceAlignment = claims.length > 0 ? clamp01(Math.max(0.74, 0.40 + 0.60 * claimEntailmentRatio)) : 0.84;
+                }
+            }
         } else if ((modality === 'computational' || modality === 'data_reasoning') && ranCode && sourceSegments.some(s => s.isExecutedCode || s.isPhysicalFile)) {
             // In computational/code-backed reports (e.g. Markdown sections explaining equations/headings),
             // grade strict quantitative entailment over numerical claims while never letting unnumbered section prose trigger false-negatives!
@@ -676,14 +690,21 @@ class EvidenceQualityAssessor {
         // --- AXIS 4: Evidence Completeness ---
         let evidenceCompleteness = 0.45;
         const expComps = Array.isArray(task.expectedComponents) ? task.expectedComponents : [];
+        const conciseToolBackedFinal = Boolean(
+            (hasToolExecutedCode || physicalValidFiles > 0)
+            && sourceSegments.length > 0
+            && contradictedClaims === 0
+            && /FINAL ANSWER:\s*\S+/i.test(output)
+            && output.length >= 16
+        );
         const compCoverage = expComps.length > 0
             ? expComps.filter(c => output.toLowerCase().includes(String(c).toLowerCase())).length / expComps.length
-            : (output.length >= 60 ? 0.95 : 0.35);
+            : (output.length >= 60 ? 0.95 : (conciseToolBackedFinal ? 0.88 : 0.35));
         if (modality === 'file_creation') {
             evidenceCompleteness = (physicalValidFiles > 0 && compCoverage >= 0.5) ? clamp01(0.5 + 0.5 * compCoverage) : 0.25;
         } else if (modality === 'coding') {
             const hasAssertions = /\bassert\b|expect\(|unittest/i.test(output);
-            evidenceCompleteness = clamp01(compCoverage * (hasCodeBlock ? 0.85 : 0.40) + (hasAssertions ? 0.15 : 0));
+            evidenceCompleteness = clamp01(compCoverage * ((hasCodeBlock || hasToolExecutedCode) ? 0.85 : 0.40) + (hasAssertions ? 0.15 : 0));
         } else if ((modality === 'computational' || modality === 'data_reasoning') && ranCode && numericClaimAudits.length > 0 && contradictedClaims === 0) {
             evidenceCompleteness = clamp01(compCoverage * 0.45 + Math.max(claimEntailmentRatio, numericEntailedRatio) * 0.55);
         } else if (claims.length > 0 && sourceSegments.length > 0) {

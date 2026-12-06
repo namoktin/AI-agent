@@ -105,55 +105,69 @@ class SelfEvolutionLoop {
 
     /**
      * Format clean, injection-free memory & meta-learning guidance for agent prompt augmentation.
+     * Supports `options.compactWithActiveSkill` so verified memory complements an active Skill
+     * without duplicating procedures or overflowing lightweight model context budgets.
      */
-    buildPromptGuidance(prepResult = {}) {
+    buildPromptGuidance(prepResult = {}, options = {}) {
         if (!prepResult || !prepResult.strategyPlan) return '';
+        const compact = Boolean(options.compactWithActiveSkill);
         const sections = [];
         const { strategyPlan, retrievedContext = {} } = prepResult;
 
         if (strategyPlan.transferPrinciples?.length > 0) {
+            const maxPrinciples = compact ? 2 : 4;
             sections.push('[META-LEARNING TRANSFER PRINCIPLES & PROTOCOLS]:\n' +
-                strategyPlan.transferPrinciples.map(p => {
+                strategyPlan.transferPrinciples.slice(0, maxPrinciples).map(p => {
                     const wf = Array.isArray(p.workflowSteps) && p.workflowSteps.length > 0
-                        ? ` | Workflow: [${p.workflowSteps.slice(0, 4).join(' -> ')}]`
+                        ? ` | Workflow: [${p.workflowSteps.slice(0, compact ? 3 : 4).join(' -> ')}]`
                         : '';
-                    return `- [${p.structuralSchema || p.modality}|conf=${p.confidence}] ${p.actionPrinciple}${wf} (Avoid: ${p.failureAvoidance})`;
+                    const principleText = compact ? String(p.actionPrinciple || '').slice(0, 150) : p.actionPrinciple;
+                    const avoidText = compact ? String(p.failureAvoidance || '').slice(0, 90) : p.failureAvoidance;
+                    return `- [${p.structuralSchema || p.modality}|conf=${p.confidence}] ${principleText}${wf} (Avoid: ${avoidText})`;
                 }).join('\n'));
         }
 
-        const verifiedProc = (retrievedContext.proceduralStrategies || []).filter(p => p.verified && Array.isArray(p.steps) && p.steps.length > 0).slice(0, 2);
-        if (verifiedProc.length > 0) {
-            sections.push('[LEARNED PROCEDURAL WORKFLOWS]:\n' +
-                verifiedProc.map(p => `- Strategy=${p.name} (${p.domain}): ${p.steps.slice(0, 4).join(' -> ')}`).join('\n'));
+        if (!compact) {
+            const verifiedProc = (retrievedContext.proceduralStrategies || []).filter(p => p.verified && Array.isArray(p.steps) && p.steps.length > 0).slice(0, 2);
+            if (verifiedProc.length > 0) {
+                sections.push('[LEARNED PROCEDURAL WORKFLOWS]:\n' +
+                    verifiedProc.map(p => `- Strategy=${p.name} (${p.domain}): ${p.steps.slice(0, 4).join(' -> ')}`).join('\n'));
+            }
+
+            const verifiedSem = (retrievedContext.semanticKnowledge || []).filter(s => s.verified).slice(0, 3);
+            if (verifiedSem.length > 0) {
+                sections.push('[VERIFIED SEMANTIC KNOWLEDGE]:\n' +
+                    verifiedSem.map(s => `- ${s.statement}`).join('\n'));
+            }
         }
 
-        const verifiedSem = (retrievedContext.semanticKnowledge || []).filter(s => s.verified).slice(0, 3);
-        if (verifiedSem.length > 0) {
-            sections.push('[VERIFIED SEMANTIC KNOWLEDGE]:\n' +
-                verifiedSem.map(s => `- ${s.statement}`).join('\n'));
-        }
-
-        const goodEpisodes = (strategyPlan.applicableEpisodes || []).filter(e => e.lesson && e.verified).slice(0, 3);
+        const goodEpisodes = (strategyPlan.applicableEpisodes || []).filter(e => e.lesson && e.verified).slice(0, compact ? 1 : 3);
         if (goodEpisodes.length > 0) {
             sections.push('[RELEVANT VERIFIED EPISODES]:\n' +
-                goodEpisodes.map(e => `- [${e.structuralSchema || e.domain}] Task: ${e.goal.slice(0, 90)} -> Lesson: ${e.abstractRule || e.lesson.slice(0, 180)}`).join('\n'));
+                goodEpisodes.map(e => `- [${e.structuralSchema || e.domain}] Task: ${e.goal.slice(0, compact ? 65 : 90)} -> Lesson: ${String(e.abstractRule || e.lesson).slice(0, compact ? 120 : 180)}`).join('\n'));
         }
 
-        if (strategyPlan.rejectedStaleOrMismatched?.length > 0) {
+        if (!compact && strategyPlan.rejectedStaleOrMismatched?.length > 0) {
             sections.push('[NEGATIVE APPLICABILITY CAVEAT]: Skip previously mismatched shortcuts (' +
                 strategyPlan.rejectedStaleOrMismatched.map(c => c.warnings.join(',')).slice(0, 2).join('; ') + ').');
         }
 
         if (sections.length > 0) {
             sections.push(
-                '[GUIDANCE APPLICATION CONSTRAINT]:\n' +
-                '- Apply ONLY high-level methodology, planning structure, and verification habits from retrieved experience.\n' +
-                '- NEVER copy task-specific row filters (such as status=="OK"), column assumptions, hardcoded formulas, or cutoff rules from past tasks unless explicitly stated in the CURRENT prompt.\n' +
-                '- If the current prompt explicitly names a tool sequence to attempt (e.g., "Try READ_FILE on ..."), invoke every explicitly named tool step rather than shortcutting around it.'
+                compact
+                    ? '[GUIDANCE CONSTRAINT]: Apply ONLY high-level methodology & verification habits; NEVER copy past task filters/formulas; execute every explicitly requested tool step.'
+                    : '[GUIDANCE APPLICATION CONSTRAINT]:\n' +
+                      '- Apply ONLY high-level methodology, planning structure, and verification habits from retrieved experience.\n' +
+                      '- NEVER copy task-specific row filters (such as status=="OK"), column assumptions, hardcoded formulas, or cutoff rules from past tasks unless explicitly stated in the CURRENT prompt.\n' +
+                      '- If the current prompt explicitly names a tool sequence to attempt (e.g., "Try READ_FILE on ..."), invoke every explicitly named tool step rather than shortcutting around it.'
             );
         }
 
-        return sections.join('\n\n');
+        const joined = sections.join('\n\n');
+        if (compact && joined.length > 950) {
+            return `${joined.slice(0, 950)}\n[...memory guidance compacted]`;
+        }
+        return joined;
     }
 
     /**

@@ -811,11 +811,6 @@ ${CORE_TIER5_AXIOMS}
                 try {
                     evoPrep = this.evolutionLoop.prepareTaskExecution({ taskId, userRequest, context });
                     context._evolutionPrep = evoPrep;
-                    const allowCleanGuidance = !context.benchmark || context.cleanSelfLearning === true || context.allowCleanSelfLearnedGuidance === true;
-                    if (allowCleanGuidance && !context.harnessProbe && !context._evolutionPromptGuidance) {
-                        const evoGuidance = this.evolutionLoop.buildPromptGuidance(evoPrep);
-                        if (evoGuidance) context._evolutionPromptGuidance = evoGuidance;
-                    }
                 } catch (_) {}
             }
 
@@ -836,12 +831,31 @@ ${CORE_TIER5_AXIOMS}
                     });
                     context._skillCompositionPlan = skillPlan;
                     context.executionTopology = skillPlan.executionTopology;
-                    if (skillPlan.skills.length > 0) {
-                        context.activeSkill = skillPlan.skills[0];
-                        context._skillPromptBlock = this.skillComposer.formatSkillPromptBlock(skillPlan);
-                        this.log(`🧩 [SkillEngine] Selected ${skillPlan.skills.length} ACTIVE skill(s) [${skillPlan.skills.map(s => `${s.id}@${s.version}`).join(', ')}] | Topology=${skillPlan.executionTopology} | L1=${skillPlan.totalLevel1Tokens}tok -> Loaded=${skillPlan.totalLoadedTokens}tok`);
-                    }
                 } catch (_) {}
+            }
+
+            // Context Arbitration: compact both Skill & Memory blocks when simultaneously active to prevent prompt dilution
+            const allowCleanGuidance = !context.benchmark || context.cleanSelfLearning === true || context.allowCleanSelfLearnedGuidance === true;
+            const hasActiveSkills = Boolean(skillPlan && Array.isArray(skillPlan.skills) && skillPlan.skills.length > 0);
+            const willInjectMemory = Boolean(allowEvolutionLifecycle && evoPrep && allowCleanGuidance && !context.harnessProbe);
+            const dualGuidanceActive = hasActiveSkills && willInjectMemory;
+
+            if (willInjectMemory && !context._evolutionPromptGuidance) {
+                try {
+                    const evoGuidance = this.evolutionLoop.buildPromptGuidance(evoPrep, { compactWithActiveSkill: dualGuidanceActive });
+                    if (evoGuidance) context._evolutionPromptGuidance = evoGuidance;
+                } catch (_) {}
+            }
+
+            if (hasActiveSkills) {
+                context.activeSkill = skillPlan.skills[0];
+                context._skillPromptBlock = this.skillComposer.formatSkillPromptBlock(skillPlan, { compact: dualGuidanceActive });
+                context._contextArbitration = {
+                    dualGuidanceActive,
+                    skillChars: context._skillPromptBlock.length,
+                    memoryChars: (context._evolutionPromptGuidance || '').length
+                };
+                this.log(`🧩 [SkillEngine] Selected ${skillPlan.skills.length} ACTIVE skill(s) [${skillPlan.skills.map(s => `${s.id}@${s.version}`).join(', ')}] | Topology=${skillPlan.executionTopology} | L1=${skillPlan.totalLevel1Tokens}tok -> Loaded=${skillPlan.totalLoadedTokens}tok | Arbitration=${dualGuidanceActive ? 'DUAL_COMPACT' : 'SINGLE'}`);
             }
 
             const deadlineMs = taskStore.taskDeadlineMs;

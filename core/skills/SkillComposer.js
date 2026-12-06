@@ -48,7 +48,15 @@ class SkillComposer {
             ? Math.min(preliminaryMax, routing.selectedSkills.length)
             : Math.min(this.estimateRequiredSkillCount(taskText, routing.detectedIntents), routing.selectedSkills.length);
 
-        const chosen = routing.selectedSkills.slice(0, neededCount);
+        const preliminaryChosen = routing.selectedSkills.slice(0, neededCount);
+        // Relevance-gap filter: drop weak secondary skills (< 72% of primary score) unless explicitly requested via maxSkills
+        const topScore = preliminaryChosen.length > 0 ? Number(preliminaryChosen[0].score || preliminaryChosen[0].relevance || 0) : 0;
+        const chosen = preliminaryChosen.filter((sk, idx) => {
+            if (idx === 0) return true;
+            if (context.maxSkills) return true;
+            const sc = Number(sk.score || sk.relevance || 0);
+            return topScore <= 0 || sc >= topScore * 0.72;
+        });
         if (chosen.length === 0) {
             return {
                 composed: false,
@@ -151,11 +159,13 @@ class SkillComposer {
     /**
      * Format concise Progressive-Disclosure instructions for Orchestrator prompt injection.
      * Enforces strict safety boundary so skill bodies can NEVER override system instructions.
+     * Supports `options.compact` for Context Arbitration when Verified Memory is also active.
      */
-    formatSkillPromptBlock(compositionPlan) {
+    formatSkillPromptBlock(compositionPlan, options = {}) {
         if (!compositionPlan || !Array.isArray(compositionPlan.skills) || compositionPlan.skills.length === 0) {
             return '';
         }
+        const compact = Boolean(options.compact);
         const header = [
             '[ACTIVE VALIDATED SKILLS — PROGRESSIVE DISCLOSURE L2]',
             `Topology: ${compositionPlan.executionTopology} | Active Skills: ${compositionPlan.skills.map(s => `${s.id}@${s.version}`).join(', ')}`,
@@ -164,28 +174,41 @@ class SkillComposer {
 
         const blocks = compositionPlan.skills.map((sk, idx) => {
             const sec = sk.sections || {};
-            const proc = sec.Procedure || sk.instructions?.slice(0, 1400) || '';
+            const proc = sec.Procedure || sk.instructions?.slice(0, compact ? 600 : 1200) || '';
             const toolUse = sec['Tool Usage'] || '';
             const val = sec.Validation || '';
             const err = sec['Error Handling'] || '';
+            if (compact) {
+                const procLim = idx === 0 ? 520 : 240;
+                const valLim = idx === 0 ? 220 : 150;
+                return [
+                    `--- SKILL ${idx + 1}: ${sk.name} (${sk.id}@${sk.version}) ---`,
+                    `Tools: ${(sk.requiredTools || []).join(', ') || 'standard'}`,
+                    proc ? `Procedure: ${proc.slice(0, procLim)}` : '',
+                    idx === 0 && toolUse ? `Tool Usage: ${toolUse.slice(0, 200)}` : '',
+                    val ? `Validation: ${val.slice(0, valLim)}` : ''
+                ].filter(Boolean).join('\n');
+            }
             return [
                 `--- SKILL ${idx + 1}: ${sk.name} (${sk.id}@${sk.version}) ---`,
                 `Required Tools: ${(sk.requiredTools || []).join(', ') || 'standard'}`,
-                proc ? `Procedure:\n${proc.slice(0, 1100)}` : '',
-                toolUse ? `Tool Usage:\n${toolUse.slice(0, 450)}` : '',
-                val ? `Validation:\n${val.slice(0, 350)}` : '',
-                err ? `Error Handling:\n${err.slice(0, 300)}` : ''
+                proc ? `Procedure:\n${proc.slice(0, 900)}` : '',
+                toolUse ? `Tool Usage:\n${toolUse.slice(0, 360)}` : '',
+                val ? `Validation:\n${val.slice(0, 300)}` : '',
+                err ? `Error Handling:\n${err.slice(0, 220)}` : ''
             ].filter(Boolean).join('\n');
         });
 
         if (compositionPlan.waves?.length > 1) {
             blocks.push(
-                'Composition Order:\n' +
-                compositionPlan.waves.map(w => `Wave ${w.waveIndex} (${w.parallelSafe ? 'parallel' : 'sequential'}): ${w.skillIds.join(', ')}`).join('\n')
+                'Composition Order: ' +
+                compositionPlan.waves.map(w => `W${w.waveIndex}(${w.parallelSafe ? 'par' : 'seq'}:${w.skillIds.join(',')})`).join(' -> ')
             );
         }
 
-        return [...header, ...blocks].join('\n\n');
+        const out = [...header, ...blocks].join('\n\n');
+        const maxChars = compact ? 1450 : 2600;
+        return out.length > maxChars ? `${out.slice(0, maxChars)}\n[...skill instructions compacted]` : out;
     }
 }
 

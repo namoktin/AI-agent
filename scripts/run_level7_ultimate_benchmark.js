@@ -50,7 +50,14 @@ require('../server');
 const { shutdownHarness } = require('../services/server_context');
 
 const PINNED_MODEL = process.env.LVL7_REAL_MODEL || 'gemini-3.5-flash-lite';
-const REPORT_PATH = path.join(ROOT_DIR, 'benchmarks', 'gaia', 'results', 'level7_ultimate_benchmark_report.json');
+const CONFIG_H_ONLY = process.argv.includes('--config-h-check');
+const REPORT_PATH = path.join(
+    ROOT_DIR,
+    'benchmarks',
+    'gaia',
+    'results',
+    CONFIG_H_ONLY ? 'level7_config_h_arbitration_validation.json' : 'level7_ultimate_benchmark_report.json'
+);
 // Blended gemini-3.5-flash-lite cost approximation ($0.075/1M in, $0.30/1M out -> ~$0.12/1M blended)
 const COST_PER_1M_TOKENS_USD = 0.12;
 
@@ -455,6 +462,7 @@ async function main() {
         // =====================================================================
         // MODULE 1: LIVE SKILL ENGINE (5 REAL SKILLS + COMPOSITION + ROUTING)
         // =====================================================================
+        if (!CONFIG_H_ONLY) {
         console.log('\n🧩 [Module 1] Live REAL_LLM Skill Engine Verification (Routing, Composition, Progressive Disclosure)...');
         const orchSk = buildIsolatedOrch(path.join(runRoot, 'mod1_skills'), process.env.PORT);
         const bootRes = await orchSk.skillEngine.bootstrapVerifiedSkills();
@@ -480,12 +488,14 @@ async function main() {
         };
         assertRealBenchmarkReport(report.module1_skillEngineLive, { requireZeroSeedLeakage: true });
         save();
+        }
 
         // =====================================================================
         // MODULE 2: 8 CONFIGS (A..H) + 5 CROSS-TASK TRANSFER PAIRS (CLEAN MEMORY)
         // =====================================================================
         console.log('\n🔬 [Module 2] Running Controlled Configs A..H across 5 Cross-Task Transfer Targets...');
 
+        if (!CONFIG_H_ONLY) {
         // Config A: Baseline Cyber (fast, Memory OFF, Skills OFF, Harness OFF)
         console.log('\n  [Config A] Baseline Cyber (fast, no memory, no skills, no harness)...');
         const orchA = buildIsolatedOrch(path.join(runRoot, 'cfgA'), process.env.PORT);
@@ -498,6 +508,7 @@ async function main() {
         assertRealBenchmarkReport(sumA, { requireZeroSeedLeakage: true });
         report.module2_configsAndCrossTaskTransfer.configA_baseline = sumA;
         save();
+        }
 
         // Clean Self-Learning Phase on Group A (5 Source Tasks — ZERO holdout contact, ZERO seeded memory!)
         console.log('\n  [Clean Train Group A] Self-learning on 5 disjoint source tasks (Memory=CLEAN)...');
@@ -517,6 +528,7 @@ async function main() {
         report.module2_configsAndCrossTaskTransfer.cleanTrainGroupA = sumTrain;
         save();
 
+        if (!CONFIG_H_ONLY) {
         // Config B & C: Cyber + Clean Learned Memory + Meta-Learning (Skills OFF)
         console.log('\n  [Config B/C] Cyber + Clean Learned Memory + Meta-Learning (Skills OFF)...');
         const adC = createBenchmarkAdapter({ mode: BENCHMARK_MODES.REAL_LLM, orchestrator: orchLearn, pinnedModel: PINNED_MODEL, benchmarkName: 'ConfigC_Memory_Meta' });
@@ -569,12 +581,14 @@ async function main() {
         assertRealBenchmarkReport(sumG, { requireZeroSeedLeakage: true });
         report.module2_configsAndCrossTaskTransfer.configG_fullCleanMemory = sumG;
         save();
+        }
 
-        // Config H (Repeat 1 of 3): Cyber Full System Post-Clean-Learning (Learned Memory + Meta + Validated Skills + Harness²)
-        console.log('\n  [Config H — Repeat 1/3] Cyber Full System Post-Clean-Learning (Skills ON + Learned Memory + Harness²)...');
+        // Config H (Repeat 1..N): Cyber Full System Post-Clean-Learning (Learned Memory + Meta + Validated Skills + Harness²)
+        const repeatCount = CONFIG_H_ONLY ? 2 : 3;
+        console.log(`\n  [Config H — ${repeatCount} Repeats] Cyber Full System Post-Clean-Learning (Skills ON + Learned Memory + Harness²)...`);
         const repeatSummaries = [];
-        for (let rep = 1; rep <= 3; rep++) {
-            console.log(`   🔁 [Full System Stability Repeat ${rep}/3]...`);
+        for (let rep = 1; rep <= repeatCount; rep++) {
+            console.log(`   🔁 [Full System Stability Repeat ${rep}/${repeatCount}]...`);
             const adH = createBenchmarkAdapter({ mode: BENCHMARK_MODES.REAL_LLM, orchestrator: orchLearn, pinnedModel: PINNED_MODEL, benchmarkName: `ConfigH_FullLearned_Rep${rep}` });
             await runPaced(adH, targetTransferTasks, () => ({
                 executionMode: 'adaptive',
@@ -606,7 +620,7 @@ async function main() {
             return round(Math.sqrt(arr.reduce((s, x) => s + Math.pow(x - m, 2), 0) / arr.length));
         };
         report.module3_threeRepeatStability = {
-            repeats: 3,
+            repeats: repeatCount,
             tasksPerRepeat: targetTransferTasks.length,
             perRepeat: repeatSummaries.map(r => ({
                 repeat: r.repeat,
@@ -629,6 +643,7 @@ async function main() {
         // =====================================================================
         // MODULE 4: LIVE SANDBOXED STRATEGY EVOLUTION (fast incumbent -> evolved)
         // =====================================================================
+        if (!CONFIG_H_ONLY) {
         console.log('\n🧬 [Module 4] Live Sandboxed Strategy Evolution (REAL_LLM: weak fast incumbent vs evolved strategy)...');
         const orchEvo = buildIsolatedOrch(path.join(runRoot, 'mod4_sevo'), process.env.PORT);
         let seIdx = 0;
@@ -676,6 +691,7 @@ async function main() {
             evaluated: seReport.evaluated
         };
         console.log(`   🧬 Live Strategy Evolution Result: adopted=${seReport.adopted} | winner=${seReport.adoptedStrategyId || 'none'}`);
+        }
 
         // Final comparison table
         report.ablationSummaryTable = [
@@ -713,7 +729,9 @@ async function main() {
         console.log('====================================================================');
         console.table(report.ablationSummaryTable);
         console.log('🔁 3-Repeat Stability:', report.module3_threeRepeatStability);
-        console.log('🧬 Live Strategy Evolution:', { adopted: report.module4_liveStrategyEvolution.adopted, winner: report.module4_liveStrategyEvolution.adoptedStrategyId });
+        if (report.module4_liveStrategyEvolution) {
+            console.log('🧬 Live Strategy Evolution:', { adopted: report.module4_liveStrategyEvolution.adopted, winner: report.module4_liveStrategyEvolution.adoptedStrategyId });
+        }
         console.log(`🔒 experiences.json preserved: ${report.experiencesIntegrity.preserved} (${postExpCount} entries)`);
         console.log(`💾 Saved: ${REPORT_PATH}`);
     } finally {

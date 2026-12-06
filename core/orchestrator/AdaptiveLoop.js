@@ -548,31 +548,48 @@ async function runSingleTrajectory(orchestrator, effectiveRequest, context = {},
     const stratCfg = context?._evolutionPrep?.strategyPlan?.strategyConfig || null;
 
     let augmentedRequest = opts.taskPromptOverride || effectiveRequest;
-    if (!opts.taskPromptOverride && stratCfg?.preExecutionProtocol?.length > 0 && (!context.benchmark || context.cleanSelfLearning === true || context.allowCleanSelfLearnedGuidance === true)) {
-        augmentedRequest = `[EVOLVED EXECUTION STRATEGY (${stratCfg.strategyName})]: Follow protocol: ${stratCfg.preExecutionProtocol.join(' -> ')}\n\n${augmentedRequest}`;
-    }
-    if (!opts.taskPromptOverride && !context.benchmark) {
-        const expList = (memPolicy.injectAdaptiveExperiences !== false && Array.isArray(context.experiences))
-            ? context.experiences.slice(-(Number(memPolicy.maxInjectedExperiences) || 5))
-            : [];
-        if (expList.length > 0) {
-            const maxChars = Number(memPolicy.maxExperienceChars || 1400);
-            const expBlock = expList.map(e => `- ${e.task || ''}: ${e.takeaway || ''}`).join('\n').slice(0, maxChars);
-            augmentedRequest = `[PRIOR EXECUTION LESSONS]:\n${expBlock}\n\n${augmentedRequest}`;
+    if (!opts.taskPromptOverride) {
+        const guidanceBlocks = [];
+        if (stratCfg?.preExecutionProtocol?.length > 0 && (!context.benchmark || context.cleanSelfLearning === true || context.allowCleanSelfLearnedGuidance === true)) {
+            guidanceBlocks.push(`[EVOLVED EXECUTION STRATEGY (${stratCfg.strategyName})]: Follow protocol: ${stratCfg.preExecutionProtocol.join(' -> ')}`);
         }
-        const optStrat = orchestrator.skillLibrary?.getOptimalStrategy?.(effectiveRequest);
-        if (optStrat?.bestRoute) {
-            augmentedRequest = `⚡ [PROVEN STRATEGY]: ${optStrat.bestRoute}\n\n${augmentedRequest}`;
+        const hasSkillBlock = Boolean(context.disableSkills !== true && !context.harnessProbe && context?._skillPromptBlock);
+        if (hasSkillBlock) {
+            guidanceBlocks.push(context._skillPromptBlock);
         }
-        if (context?._evolutionPromptGuidance) {
-            augmentedRequest = `${context._evolutionPromptGuidance}\n\n${augmentedRequest}`;
+        if (!context.benchmark) {
+            const expList = (memPolicy.injectAdaptiveExperiences !== false && Array.isArray(context.experiences))
+                ? context.experiences.slice(-(Number(memPolicy.maxInjectedExperiences) || 5))
+                : [];
+            if (expList.length > 0 && !hasSkillBlock) {
+                const maxChars = Number(memPolicy.maxExperienceChars || 1400);
+                const expBlock = expList.map(e => `- ${e.task || ''}: ${e.takeaway || ''}`).join('\n').slice(0, maxChars);
+                guidanceBlocks.push(`[PRIOR EXECUTION LESSONS]:\n${expBlock}`);
+            }
+            const optStrat = orchestrator.skillLibrary?.getOptimalStrategy?.(effectiveRequest);
+            if (optStrat?.bestRoute && !hasSkillBlock) {
+                guidanceBlocks.push(`⚡ [PROVEN STRATEGY]: ${optStrat.bestRoute}`);
+            }
+            if (context?._evolutionPromptGuidance) {
+                guidanceBlocks.push(context._evolutionPromptGuidance);
+            }
+        } else if ((context.cleanSelfLearning === true || context.allowCleanSelfLearnedGuidance === true) && context?._evolutionPromptGuidance) {
+            // Only inject verified SELF_LEARNED guidance accumulated inside this clean run (never legacy seeded experiences!)
+            guidanceBlocks.push(context._evolutionPromptGuidance);
         }
-    } else if (!opts.taskPromptOverride && (context.cleanSelfLearning === true || context.allowCleanSelfLearnedGuidance === true) && context?._evolutionPromptGuidance) {
-        // Only inject verified SELF_LEARNED guidance accumulated inside this clean run (never legacy seeded experiences!)
-        augmentedRequest = `${context._evolutionPromptGuidance}\n\n${augmentedRequest}`;
-    }
-    if (!opts.taskPromptOverride && context.disableSkills !== true && !context.harnessProbe && context?._skillPromptBlock) {
-        augmentedRequest = `${context._skillPromptBlock}\n\n${augmentedRequest}`;
+
+        if (guidanceBlocks.length > 0) {
+            const hasDualGuidance = hasSkillBlock && Boolean(context?._evolutionPromptGuidance);
+            const combinedBudget = hasDualGuidance ? 2400 : 3200;
+            let combinedGuidance = guidanceBlocks.join('\n\n');
+            if (combinedGuidance.length > combinedBudget) {
+                combinedGuidance = `${combinedGuidance.slice(0, combinedBudget)}\n[...guidance arbitrated within budget]`;
+            }
+            // Recency-preserving Context Arbitration: keep compact budget-bounded guidance first,
+            // followed immediately by the PRIMARY USER REQUEST at the end so lightweight models
+            // retain maximum focus on concrete file paths, constraints, and tool calls.
+            augmentedRequest = `${combinedGuidance}\n\n${effectiveRequest}`;
+        }
     }
 
     const budgetMs = Math.min(opts.budgetMs || context?.taskBudgetMs || 330000, 390000);
