@@ -370,6 +370,7 @@ class SelfEvolutionLoop {
                 outcome: {
                     taskCompleted: verificationReport.taskCompleted,
                     strategyUsed,
+                    modelUsed: result?.modelUsed || result?.stats?.model || context?.model || null,
                     toolsUsed: verificationReport.toolsUsed,
                     toolCalls: result?.toolCalls || [],
                     errors: errList,
@@ -386,6 +387,38 @@ class SelfEvolutionLoop {
                 extractedLesson
             });
 
+            // Assemble strict 7-state verification & learning truth table (P0.1)
+            const experienceValidated = Boolean(cognitiveUpdate?.episode?.verified && verificationReport.evidenceVerified);
+            const principleValidated = Boolean(metaUpdate?.principleValidated && metaUpdate?.learned && experienceValidated);
+            const skillValidated = Boolean(
+                result?.skillExecution?.skillValidated
+                ?? (context?.activeSkill?.status === 'ACTIVE' && verificationReport.evidenceVerified)
+            );
+            verificationReport.experienceValidated = experienceValidated;
+            verificationReport.principleValidated = principleValidated;
+            verificationReport.skillValidated = skillValidated;
+            verificationReport.states7 = {
+                TASK_COMPLETED: Boolean(verificationReport.taskCompleted),
+                OUTPUT_VALIDATED: Boolean(verificationReport.outputValidated),
+                EVIDENCE_VERIFIED: Boolean(verificationReport.evidenceVerified),
+                EXPERIENCE_VALIDATED: experienceValidated,
+                PRINCIPLE_VALIDATED: principleValidated,
+                SKILL_VALIDATED: skillValidated,
+                USER_APPROVED: verificationReport.userApproved
+            };
+
+            const learningPipelineStages = {
+                OBSERVE: { status: 'done', taskId: id, domain: features.domain },
+                EXECUTE: { status: verificationReport.taskCompleted ? 'done' : 'failed', steps: verificationReport.stepsExecuted },
+                COLLECT_EVIDENCE: { status: verificationReport.evidenceSources.length > 0 || verificationReport.toolsUsed.length > 0 ? 'done' : 'empty', sourcesCount: verificationReport.evidenceSources.length },
+                VERIFY_RESULT: { status: verificationReport.verificationStatus, evidenceVerified: verificationReport.evidenceVerified, score: verificationReport.evidenceScore },
+                REFLECT: { status: 'done', failureRootCauses: cognitiveUpdate?.episodeReflection?.failureRootCauses || [] },
+                EXTRACT_EXPERIENCE: { status: 'done', experienceId: cognitiveUpdate?.episode?.episodeId || null, knowledgeTier: cognitiveUpdate?.episode?.knowledgeTier || 'UNVERIFIED_EXPERIENCE' },
+                VALIDATE_EXPERIENCE: { status: experienceValidated ? 'validated' : 'unverified_quarantined', experienceValidated },
+                UPDATE_MEMORY: { status: 'done', provenance: cognitiveUpdate?.episode?.provenance || 'UNVERIFIED_INFERENCE' },
+                GENERALIZE: { status: principleValidated ? 'verified_principle_promoted' : 'candidate_only_not_promoted', principleValidated, knowledgeTier: metaUpdate?.knowledgeTier || 'CANDIDATE_PRINCIPLE' }
+            };
+
             // Close WorkManager tracking
             this.workManager.completeWork(id, {
                 success: verificationReport.taskCompleted && (verificationReport.evidenceVerified || !verificationReport.requiresEvidence),
@@ -397,6 +430,8 @@ class SelfEvolutionLoop {
             return {
                 taskId: id,
                 verificationReport,
+                states7: verificationReport.states7,
+                learningPipelineStages,
                 cognitiveUpdate,
                 metaUpdate,
                 extractedLesson

@@ -1,0 +1,28 @@
+{
+  "skillId": "github-repo-audit",
+  "version": "1.0.0",
+  "positiveTriggers": [
+    "Conduct a GitHub repository audit of this codebase to identify architecture gaps and security risks.",
+    "Run a full repository audit and codebase review checking whether modules are wired into runtime execution.",
+    "Perform an architecture audit and security audit across agents/, core/, and routes/."
+  ],
+  "negativeTriggers": [
+    "Compute the median and 90th percentile of revenue in metrics.csv using pandas.",
+    "Write a Python function to reverse a linked list.",
+    "Tell me a short poem about mountains."
+  ],
+  "tasks": [
+    {
+      "id": "gra_eval_1",
+      "prompt": "Audit a local repository structure, trace live execution paths, and list wired vs dead modules.",
+      "expectedTools": ["LIST_FILES", "READ_FILE"],
+      "requiredProcedureKeywords": ["entry points", "execution paths", "security", "file paths"]
+    },
+    {
+      "id": "gra_eval_2",
+      "prompt": "Perform a security audit of routes and tool executors for secret leakage and SSRF risks.",
+      "expectedTools": ["READ_FILE", "RUN_CODE"],
+      "requiredProcedureKeywords": ["secret", "SSRF", "permission", "read-only"]
+    }
+  ]
+}

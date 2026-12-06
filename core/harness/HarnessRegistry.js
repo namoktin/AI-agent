@@ -135,6 +135,15 @@ function defaultBaselineComponents() {
             modelRoutingPolicy: {
                 preferFastTierThreshold: 1,
                 reasoningThinkingLevel: 'LOW'
+            },
+            skillSelectionPolicy: {
+                activationThreshold: 0.34,
+                maxComposedSkills: 3,
+                enableProgressiveDisclosure: true
+            },
+            skillVersionPolicy: {
+                pinnedVersions: {},
+                requireEvalPassBeforeActivate: true
             }
         }
     };
@@ -591,6 +600,31 @@ class HarnessRegistry {
             fromVersion: previousActive,
             activeVersion: targetSnap.version,
             snapshot: targetSnap
+        };
+    }
+
+    /**
+     * Phase 4 / Security Gate: Determine whether a proposed harness edit touches high-risk
+     * surfaces requiring explicit Human-in-the-Loop approval before production deployment.
+     */
+    requiresHumanApprovalForEdits(edits = {}) {
+        if (!edits || typeof edits !== 'object') return { required: false, reasons: [] };
+        const reasons = [];
+        if (edits.guardrails && Object.keys(edits.guardrails).length > 0) {
+            reasons.push('Modifies guardrails/verification policy');
+        }
+        if (edits.pluginMcpConfigs && (edits.pluginMcpConfigs.mcpAllowlistMode || edits.pluginMcpConfigs.hooks)) {
+            reasons.push('Modifies plugin/MCP allowlist or execution hooks');
+        }
+        if (edits.subagentConfigs && edits.subagentConfigs.coordinationPolicy) {
+            reasons.push('Modifies multi-agent concurrency/coordination limits');
+        }
+        if (edits.pluginMcpConfigs && edits.pluginMcpConfigs.skillVersionPolicy && edits.pluginMcpConfigs.skillVersionPolicy.requireEvalPassBeforeActivate === false) {
+            reasons.push('Attempts to relax skill evaluation gate');
+        }
+        return {
+            required: reasons.length > 0,
+            reasons
         };
     }
 }

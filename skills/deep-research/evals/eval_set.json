@@ -1,0 +1,28 @@
+{
+  "skillId": "deep-research",
+  "version": "1.0.0",
+  "positiveTriggers": [
+    "Perform deep research using Wikipedia historical revision and primary source citations for 2012 penguin population estimates.",
+    "Conduct a literature review on arXiv and PubMed papers about Michaelis-Menten kinetics and cross-check primary citations.",
+    "Run document analysis on this long specification and verify every claim against primary sources."
+  ],
+  "negativeTriggers": [
+    "Write a Python binary search function lowerBound and run unit assertions.",
+    "Calculate the mean and standard deviation of column revenue_usd in sales.csv.",
+    "Say hello world in French."
+  ],
+  "tasks": [
+    {
+      "id": "dr_eval_1",
+      "prompt": "Research primary-source historical Wikipedia revision data and cross-check dates and unit definitions before answering.",
+      "expectedTools": ["WEB_SEARCH", "READ_URL", "SEARCH_ARTIFACT"],
+      "requiredProcedureKeywords": ["primary", "asOfDate", "cross-verify", "SEARCH_ARTIFACT"]
+    },
+    {
+      "id": "dr_eval_2",
+      "prompt": "Synthesize conflicting academic paper claims across arXiv and PubMed with verified citations.",
+      "expectedTools": ["WEB_SEARCH", "READ_URL"],
+      "requiredProcedureKeywords": ["contradictions", "citation", "authoritative"]
+    }
+  ]
+}

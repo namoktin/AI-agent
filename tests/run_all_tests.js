@@ -48,7 +48,9 @@ const suites = [
     { name: '40. Phase 3 Meta-Learning Uncertainty, Sandboxed Strategy Evolution & Mid-Task Adaptive Switching', file: 'test_phase3_meta_strategy_evolution.js' },
     { name: '41. Phase 4 Self-Optimizing Harness² 8-Stage Loop, Proposal Contract, Insufficient Data & Auto-Rollback', file: 'test_phase4_harness_loop.js' },
     { name: '42. Phase 5 Autonomous Budgets (Token/API/Time), WorkManager DAG Supervision & GAIA Root-Cause Guards', file: 'test_phase5_autonomous_manager.js' },
-    { name: '43. Phase 6 Independent 7-Axis Verification, False-Success Defense, SSRF/Injection & Secret Scrubbing', file: 'test_phase6_verification_security.js' }
+    { name: '43. Phase 6 Independent 7-Axis Verification, False-Success Defense, SSRF/Injection & Secret Scrubbing', file: 'test_phase6_verification_security.js' },
+    { name: '44. Phase 7 Evidence-Gated Learning (P0.1), 7 Knowledge Tiers, 7 States, Layered Manager & Word-Boundary SkillLibrary', file: 'test_phase7_evidence_gated_learning.js' },
+    { name: '45. Phase 8 Complete Skill Engine (Registry, Progressive Disclosure L1-L3, Router, Evaluator, Creator, Evolution, Composer, Security)', file: 'test_phase8_skill_engine_complete.js' }
 ];
 
 async function runSuite(suite) {

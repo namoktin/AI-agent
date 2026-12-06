@@ -7,15 +7,18 @@ const fs = require('fs');
 const path = require('path');
 
 class SkillLibrary {
-    constructor(baseDir = process.cwd()) {
+    constructor(baseDir = process.cwd(), options = {}) {
         this.baseDir = baseDir;
+        this.benchmarkCleanMode = Boolean(options.benchmarkCleanMode);
         this.skillsDir = path.join(this.baseDir, 'memory', 'skills');
         this.optimalStrategiesFile = path.join(this.skillsDir, 'optimal_strategies.json');
 
         if (!fs.existsSync(this.skillsDir)) {
             fs.mkdirSync(this.skillsDir, { recursive: true });
         }
-        this._ensureOptimalStrategiesFile();
+        if (!this.benchmarkCleanMode) {
+            this._ensureOptimalStrategiesFile();
+        }
     }
 
     _ensureOptimalStrategiesFile() {
@@ -23,7 +26,8 @@ class SkillLibrary {
             const seed = {
                 "facebook_reels": {
                     "pattern": "facebook.com",
-                    "keywords": ["facebook", "fb", "reel", "xemlacuon"],
+                    "keywords": ["facebook", "fb reel", "facebook reel", "xemlacuon"],
+                    "provenance": "PRIOR_KNOWLEDGE",
                     "bestRoute": "Sử dụng BROWSE_WEB kèm extractReels: true hoặc SCRAPE_SOCIAL_MEDIA để trích xuất cả caption, view count, author và canonical reel url. Nếu tải batch, tạo script Node.js / Python tải tuần tự thay vì gọi lệnh thô.",
                     "tokensSaved": 2400,
                     "runsCount": 10,
@@ -34,6 +38,7 @@ class SkillLibrary {
                 "tiktok_video": {
                     "pattern": "tiktok.com",
                     "keywords": ["tiktok", "video tiktok", "tik tok"],
+                    "provenance": "PRIOR_KNOWLEDGE",
                     "bestRoute": "Dùng SCRAPE_SOCIAL_MEDIA hoặc BROWSE_WEB trích xuất trực tiếp selector [data-e2e='browse-video-desc'], like-count và comment-count qua UniversalSocialScraper.",
                     "tokensSaved": 1800,
                     "runsCount": 12,
@@ -43,7 +48,8 @@ class SkillLibrary {
                 },
                 "youtube_shorts": {
                     "pattern": "youtube.com",
-                    "keywords": ["youtube", "shorts", "yt", "youtu.be"],
+                    "keywords": ["youtube", "youtube shorts", "youtu.be"],
+                    "provenance": "PRIOR_KNOWLEDGE",
                     "bestRoute": "Dùng SCRAPE_SOCIAL_MEDIA bóc tách JSON-LD Schema.org VideoObject và thẻ ytd-watch-metadata để lấy chuẩn xác 100% view, like, author.",
                     "tokensSaved": 1900,
                     "runsCount": 15,
@@ -54,6 +60,7 @@ class SkillLibrary {
                 "batch_daemon": {
                     "pattern": "tiến trình ngầm",
                     "keywords": ["tiến trình ngầm", "chạy ngầm", "daemon", "tải ngầm", "background task"],
+                    "provenance": "PRIOR_KNOWLEDGE",
                     "bestRoute": "BẮT BUỘC viết file script Node.js hoặc Python vào thư mục chỉ định, sau đó gọi START_BACKGROUND_TASK với scriptPath hoặc command để chạy ngầm không gây nghẽn chat. Dùng MANAGE_BACKGROUND_TASK action='status' để theo dõi tiến độ.",
                     "tokensSaved": 2500,
                     "runsCount": 8,
@@ -153,7 +160,14 @@ class SkillLibrary {
                 }
                 if (!isMatch && Array.isArray(strat.keywords)) {
                     for (const kw of strat.keywords) {
-                        if (lower.includes(kw.toLowerCase())) {
+                        const kwLow = String(kw || '').trim().toLowerCase();
+                        if (!kwLow) continue;
+                        const escaped = kwLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                        // Enforce token boundaries for ASCII short keywords so "yt" never matches "Python"
+                        const re = /^[a-z0-9._-]+$/i.test(kwLow)
+                            ? new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i')
+                            : null;
+                        if (re ? re.test(lower) : lower.includes(kwLow)) {
                             isMatch = true;
                             break;
                         }

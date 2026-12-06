@@ -8,6 +8,8 @@
 const {
     UnifiedMemorySystem,
     EPISTEMIC_STATES,
+    KNOWLEDGE_TIERS,
+    VERIFICATION_STATES_7,
     MEMORY_PROVENANCE,
     tokenizeNormalized,
     jaccardAndCosineSimilarity
@@ -72,6 +74,8 @@ module.exports = {
     createEvolutionEngine,
     UnifiedMemorySystem,
     EPISTEMIC_STATES,
+    KNOWLEDGE_TIERS,
+    VERIFICATION_STATES_7,
     MEMORY_PROVENANCE,
     tokenizeNormalized,
     jaccardAndCosineSimilarity,

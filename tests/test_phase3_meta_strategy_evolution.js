@@ -204,6 +204,7 @@ async function runTests() {
                 passed++;
                 console.log('✅ [TEST 4] PASS: AgentOrchestrator detected repeated tool failures and performed live mid-task strategy switch');
             } finally {
+                if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
                 srv.close();
             }
         }
@@ -212,6 +213,7 @@ async function runTests() {
     } finally {
         try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (_) {}
     }
+    process.exit(0);
 }
 
 runTests().catch(err => {

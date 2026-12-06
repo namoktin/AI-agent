@@ -1,0 +1,28 @@
+{
+  "skillId": "coding-debugging",
+  "version": "1.0.0",
+  "positiveTriggers": [
+    "Implement a JavaScript lowerBound binary search algorithm and execute unit test assertions.",
+    "Debug this Python traceback NameError and fix the off-by-one bug in the function.",
+    "Refactor this Node.js helper function and verify edge cases with unit tests."
+  ],
+  "negativeTriggers": [
+    "Conduct a deep research literature review of arXiv papers with Wikipedia citations.",
+    "Perform a GitHub repository audit of security policies and architecture docs.",
+    "What is the capital of Japan?"
+  ],
+  "tasks": [
+    {
+      "id": "cd_eval_1",
+      "prompt": "Implement an O(1) LRU cache function in JavaScript and run edge-case assertions via RUN_CODE.",
+      "expectedTools": ["RUN_CODE"],
+      "requiredProcedureKeywords": ["edge cases", "RUN_CODE", "assertions", "stdout"]
+    },
+    {
+      "id": "cd_eval_2",
+      "prompt": "Debug a Python script raising NameError and verify clean zero-exception execution.",
+      "expectedTools": ["READ_FILE", "RUN_CODE"],
+      "requiredProcedureKeywords": ["traceback", "root cause", "NameError", "import"]
+    }
+  ]
+}

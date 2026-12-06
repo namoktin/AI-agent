@@ -571,6 +571,9 @@ async function runSingleTrajectory(orchestrator, effectiveRequest, context = {},
         // Only inject verified SELF_LEARNED guidance accumulated inside this clean run (never legacy seeded experiences!)
         augmentedRequest = `${context._evolutionPromptGuidance}\n\n${augmentedRequest}`;
     }
+    if (!opts.taskPromptOverride && context.disableSkills !== true && !context.harnessProbe && context?._skillPromptBlock) {
+        augmentedRequest = `${context._skillPromptBlock}\n\n${augmentedRequest}`;
+    }
 
     const budgetMs = Math.min(opts.budgetMs || context?.taskBudgetMs || 330000, 390000);
     const taskDeadlineMs = opts.taskDeadlineMs || (startTime + budgetMs);

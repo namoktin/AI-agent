@@ -66,8 +66,21 @@ class MetaLearningEngine {
         if (!memorySystem) throw new Error('MetaLearningEngine requires UnifiedMemorySystem');
         this.memory = memorySystem;
         this.principlesPath = path.join(this.memory.evolutionDir, 'transfer_principles.json');
+        this.candidatePrinciplesPath = path.join(this.memory.evolutionDir, 'candidate_principles.json');
         this.metaStatsPath = path.join(this.memory.evolutionDir, 'meta_learning_stats.json');
         this.evolvedStrategiesPath = path.join(this.memory.evolutionDir, 'evolved_strategies.json');
+    }
+
+    _readCandidatePrinciples() {
+        const d = readJsonSafe(this.candidatePrinciplesPath, { candidates: [] });
+        return Array.isArray(d?.candidates) ? d.candidates : [];
+    }
+
+    _writeCandidatePrinciples(candidates) {
+        atomicWriteJson(this.candidatePrinciplesPath, {
+            updatedAt: new Date().toISOString(),
+            candidates: (Array.isArray(candidates) ? candidates : []).slice(-200)
+        });
     }
 
     _readEvolvedStrategies() {
@@ -265,7 +278,9 @@ class MetaLearningEngine {
         const cleanMode = Boolean(options.cleanMode || options.benchmarkCleanMode || this.memory.benchmarkCleanMode);
         const principles = this._readPrinciples().filter(p => {
             if (p.quarantined) return false;
-            if (cleanMode && (p.provenance === 'SEEDED' || p.provenance === 'DEV_PROVIDED')) return false;
+            // P0.1 Strict Evidence-Gated Retrieval: only verified principles may transfer as proven methodology
+            if (!p.verified || p.principleValidated === false || p.knowledgeTier === 'CANDIDATE_PRINCIPLE') return false;
+            if (cleanMode && (p.provenance === 'SEEDED' || p.provenance === 'DEV_PROVIDED' || p.provenance === 'PRIOR_KNOWLEDGE')) return false;
             return true;
         });
         if (principles.length === 0) return [];
@@ -915,15 +930,11 @@ class MetaLearningEngine {
     } = {}) {
         const evidenceVerified = Boolean(verificationReport.evidenceVerified);
         const taskCompleted = Boolean(verificationReport.taskCompleted ?? outcome.taskCompleted);
-        const isFailureCase = !taskCompleted || !evidenceVerified || errors.length > 0;
+        const outputValidated = verificationReport.outputValidated !== false;
+        const falseSuccessDetected = Boolean(verificationReport.falseSuccessDetected);
+        const isFailureCase = !taskCompleted || !outputValidated || !evidenceVerified || falseSuccessDetected || errors.length > 0;
+        const canPromoteVerifiedPrinciple = Boolean(evidenceVerified && taskCompleted && outputValidated && !falseSuccessDetected && errors.length === 0);
 
-        // Rule: We CAN learn failure-avoidance guards from failures, AND strategy transfers from verified successes!
-        // We NEVER promote an UNVERIFIED claim/success into a positive principle.
-        if (!isFailureCase && !evidenceVerified) {
-            return { learned: false, reason: 'positive_principle_requires_verified_evidence' };
-        }
-
-        const principles = this._readPrinciples();
         const distilled = this.distillStructuredStrategy({
             goal,
             features,
@@ -939,16 +950,89 @@ class MetaLearningEngine {
         const actionPrinciple = distilled.actionPrinciple;
         const failureAvoidance = distilled.failureAvoidance;
 
-        const idKey = `${distilled.structuralSchema}:${features.modality}:${features.quantitativeNeed}:${isFailureCase ? 'guard' : strategyUsed}`;
+        // P0.1 STRICT EVIDENCE-GATED PRINCIPLE CREATION:
+        // If evidence is NOT verified (including taskCompleted=true with evidenceVerified=false!),
+        // NEVER create a Verified Transfer Principle or claim metaLearned=true.
+        // Store strictly as an isolated CANDIDATE_PRINCIPLE hypothesis until corroborated by verified evidence.
+        if (!canPromoteVerifiedPrinciple) {
+            const candidates = this._readCandidatePrinciples();
+            const candKey = `${distilled.structuralSchema}:${features.modality}:${features.quantitativeNeed}:candidate`;
+            let cand = candidates.find(c => c.patternKey === candKey);
+            if (cand) {
+                cand.observationCount = (cand.observationCount || 1) + 1;
+                cand.updatedAt = new Date().toISOString();
+                if (failureAvoidance && !cand.failureAvoidance.includes(failureAvoidance.slice(0, 40))) {
+                    cand.failureAvoidance = `${cand.failureAvoidance}; ${failureAvoidance}`.slice(0, 400);
+                }
+            } else {
+                cand = {
+                    candidatePrincipleId: `cprin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    patternKey: candKey,
+                    taskId,
+                    domain: features.domain || 'general',
+                    modality: features.modality || 'general',
+                    structuralSchema: distilled.structuralSchema,
+                    transferDomains: distilled.transferDomains,
+                    workflowSteps: distilled.workflowSteps,
+                    condition,
+                    recommendedStrategy: 'adaptive_verified',
+                    recommendedTools,
+                    actionPrinciple,
+                    failureAvoidance,
+                    knowledgeTier: 'CANDIDATE_PRINCIPLE',
+                    provenance: 'UNVERIFIED_INFERENCE',
+                    verified: false,
+                    principleValidated: false,
+                    confidence: Math.min(0.45, Number(verificationReport.evidenceScore || 0.35)),
+                    observationCount: 1,
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString()
+                };
+                candidates.push(cand);
+            }
+            this._writeCandidatePrinciples(candidates);
+
+            if (isFailureCase) {
+                this.memory.upsertProceduralStrategy({
+                    name: strategyUsed,
+                    domain: features.domain || 'general',
+                    featureSignature: `${distilled.structuralSchema}|${features.signatureKey}`,
+                    avoidWhen: [features.requiresEvidence ? 'requires_evidence_when_fast' : `failure_${distilled.structuralSchema.toLowerCase()}`],
+                    verified: false,
+                    success: false,
+                    provenance: 'UNVERIFIED_INFERENCE',
+                    pipelineProof,
+                    taskId,
+                    latencyMs: outcome.latencyMs || 0,
+                    tokensUsed: outcome.totalTokens || 0
+                });
+            }
+
+            this._updateMetaStats({ learned: false, isTransferPrinciple: false, verified: false, candidateRecorded: true, strategyUsed });
+            return {
+                learned: false,
+                metaLearned: false,
+                principleValidated: false,
+                knowledgeTier: 'CANDIDATE_PRINCIPLE',
+                principle: null,
+                candidatePrinciple: cand,
+                distilled,
+                epistemicMode: 'candidate_unverified_only',
+                reason: 'evidence_not_verified_stored_as_candidate_only'
+            };
+        }
+
+        const principles = this._readPrinciples();
+        const idKey = `${distilled.structuralSchema}:${features.modality}:${features.quantitativeNeed}:${strategyUsed}`;
         let existing = principles.find(p => p.patternKey === idKey);
         if (existing) {
             existing.evidenceCount = (existing.evidenceCount || 1) + 1;
-            if (!isFailureCase && evidenceVerified) {
-                existing.successCount = (existing.successCount || 0) + 1;
-                existing.verified = true;
-                existing.provenance = 'SELF_LEARNED';
-                existing.confidence = Math.min(0.98, Math.round((existing.confidence + 0.08) * 1000) / 1000);
-            }
+            existing.successCount = (existing.successCount || 0) + 1;
+            existing.verified = true;
+            existing.principleValidated = true;
+            existing.knowledgeTier = 'VERIFIED_PRINCIPLE';
+            existing.provenance = 'SELF_LEARNED';
+            existing.confidence = Math.min(0.98, Math.round((existing.confidence + 0.08) * 1000) / 1000);
             existing.structuralSchema = distilled.structuralSchema;
             existing.workflowSteps = distilled.workflowSteps;
             existing.transferDomains = Array.from(new Set([...(existing.transferDomains || []), ...distilled.transferDomains]));
@@ -971,15 +1055,17 @@ class MetaLearningEngine {
                 externalLookupNeed: Boolean(features.externalLookupNeed),
                 multiHopNeed: Boolean(features.multiHopNeed),
                 condition,
-                recommendedStrategy: isFailureCase ? 'adaptive_verified' : strategyUsed,
+                recommendedStrategy: strategyUsed,
                 recommendedTools,
                 actionPrinciple,
                 failureAvoidance,
-                provenance: (!isFailureCase && evidenceVerified) ? 'SELF_LEARNED' : 'UNVERIFIED_INFERENCE',
-                verified: Boolean(!isFailureCase && evidenceVerified),
-                confidence: (!isFailureCase && evidenceVerified) ? 0.80 : 0.55,
+                knowledgeTier: 'VERIFIED_PRINCIPLE',
+                provenance: 'SELF_LEARNED',
+                verified: true,
+                principleValidated: true,
+                confidence: Math.max(0.78, Math.min(0.95, Number(verificationReport.evidenceScore || 0.82))),
                 evidenceCount: 1,
-                successCount: (!isFailureCase && evidenceVerified) ? 1 : 0,
+                successCount: 1,
                 tokens: tokenizeNormalized(`${condition} ${actionPrinciple} ${failureAvoidance} ${distilled.workflowSteps.join(' ')} ${recommendedTools.join(' ')}`),
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
@@ -990,44 +1076,32 @@ class MetaLearningEngine {
 
         this._writePrinciples(principles);
 
-        // Also update Procedural Memory ONLY with structured workflow steps when verified (never unverified positive claims)
-        if (!isFailureCase && evidenceVerified) {
-            this.memory.upsertProceduralStrategy({
-                name: strategyUsed,
-                domain: features.domain || 'general',
-                featureSignature: `${distilled.structuralSchema}|${features.signatureKey}`,
-                recommendedTools,
-                steps: distilled.workflowSteps,
-                verified: true,
-                success: true,
-                provenance: 'SELF_LEARNED',
-                pipelineProof,
-                taskId,
-                latencyMs: outcome.latencyMs || 0,
-                tokensUsed: outcome.totalTokens || 0
-            });
-        } else if (isFailureCase) {
-            this.memory.upsertProceduralStrategy({
-                name: strategyUsed,
-                domain: features.domain || 'general',
-                featureSignature: `${distilled.structuralSchema}|${features.signatureKey}`,
-                avoidWhen: [features.requiresEvidence ? 'requires_evidence_when_fast' : `failure_${distilled.structuralSchema.toLowerCase()}`],
-                verified: false,
-                success: false,
-                provenance: 'UNVERIFIED_INFERENCE',
-                pipelineProof,
-                taskId,
-                latencyMs: outcome.latencyMs || 0,
-                tokensUsed: outcome.totalTokens || 0
-            });
-        }
+        // Update Procedural Memory as REUSABLE_PROCEDURE strictly on verified execution
+        this.memory.upsertProceduralStrategy({
+            name: strategyUsed,
+            domain: features.domain || 'general',
+            featureSignature: `${distilled.structuralSchema}|${features.signatureKey}`,
+            recommendedTools,
+            steps: distilled.workflowSteps,
+            knowledgeTier: 'REUSABLE_PROCEDURE',
+            verified: true,
+            success: true,
+            provenance: 'SELF_LEARNED',
+            pipelineProof,
+            taskId,
+            latencyMs: outcome.latencyMs || 0,
+            tokensUsed: outcome.totalTokens || 0
+        });
 
-        this._updateMetaStats({ learned: true, isTransferPrinciple: true, verified: evidenceVerified, strategyUsed });
+        this._updateMetaStats({ learned: true, isTransferPrinciple: true, verified: true, strategyUsed });
         return {
             learned: true,
+            metaLearned: true,
+            principleValidated: true,
+            knowledgeTier: 'VERIFIED_PRINCIPLE',
             principle: existing,
             distilled,
-            epistemicMode: isFailureCase ? 'failure_guard' : 'verified_transfer_principle'
+            epistemicMode: 'verified_transfer_principle'
         };
     }
 
@@ -1035,12 +1109,14 @@ class MetaLearningEngine {
         const cur = readJsonSafe(this.metaStatsPath, {
             totalDecisions: 0,
             totalPrinciples: 0,
+            candidatePrinciplesCount: 0,
             verifiedTransferCount: 0,
             strategyUsage: {}
         });
         cur.totalDecisions += 1;
-        cur.totalPrinciples = this._readPrinciples().length;
-        if (event.verified) cur.verifiedTransferCount += 1;
+        cur.totalPrinciples = this._readPrinciples().filter(p => p.verified && !p.quarantined).length;
+        cur.candidatePrinciplesCount = this._readCandidatePrinciples().length;
+        if (event.verified && event.learned) cur.verifiedTransferCount += 1;
         if (event.strategyUsed) cur.strategyUsage[event.strategyUsed] = (cur.strategyUsage[event.strategyUsed] || 0) + 1;
         cur.updatedAt = new Date().toISOString();
         atomicWriteJson(this.metaStatsPath, cur);
@@ -1048,11 +1124,13 @@ class MetaLearningEngine {
 
     getStats() {
         const principles = this._readPrinciples();
+        const candidates = this._readCandidatePrinciples();
         const raw = readJsonSafe(this.metaStatsPath, { totalDecisions: 0, verifiedTransferCount: 0, strategyUsage: {} });
         return {
             ...raw,
-            activePrinciplesCount: principles.filter(p => !p.quarantined).length,
-            verifiedPrinciplesCount: principles.filter(p => p.verified && !p.quarantined).length
+            activePrinciplesCount: principles.filter(p => p.verified && !p.quarantined).length,
+            verifiedPrinciplesCount: principles.filter(p => p.verified && !p.quarantined).length,
+            candidatePrinciplesCount: candidates.length
         };
     }
 }

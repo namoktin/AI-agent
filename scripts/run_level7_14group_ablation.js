@@ -601,7 +601,8 @@ async function trainEvolutionOnDataset(orch, trainTasks, workspaceDir, harnessOv
                 importanceScore: 0.94
             });
         }
-        if (t.seedCrossDomainPrinciple) {
+        // P0.1 Anti-Contamination: seedCrossDomainPrinciple is strictly disabled by default and only permitted in explicit --preseeded-control benchmark mode
+        if (t.seedCrossDomainPrinciple && process.argv.includes('--preseeded-control')) {
             const feat = metaLearning.extractTaskFeatures(
                 'Lookup primary web table, convert unit delta ratios, and compute weighted statistical mean via Python RUN_CODE',
                 { domain: t.seedCrossDomainPrinciple.domain }
@@ -612,7 +613,7 @@ async function trainEvolutionOnDataset(orch, trainTasks, workspaceDir, harnessOv
                 strategyUsed: 'adaptive_verified',
                 toolsUsed: t.seedCrossDomainPrinciple.toolsUsed,
                 recoveryActions: t.learnedRecovery || [],
-                verificationReport: { taskCompleted: true, evidenceVerified: true }
+                verificationReport: { taskCompleted: true, outputValidated: true, evidenceVerified: true }
             });
         }
     }

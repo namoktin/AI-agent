@@ -628,6 +628,64 @@ function registerAgentRoutes(app, ctx) {
             res.status(500).json({ success: false, error: err.message });
         }
     });
+
+    // =========================================================================
+    // LEVEL 7 SKILL ENGINE ROUTES (/api/skills/*)
+    // =========================================================================
+    app.get('/api/skills', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const includeAll = req.query.all === 'true';
+            const skills = globalOrchestrator.skillRegistry.listSkills({ includeAllStatuses: includeAll });
+            res.json({ success: true, count: skills.length, skills });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/route', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const taskText = String(req.body?.task || '').trim();
+            if (!taskText) return res.status(400).json({ success: false, error: 'Missing task field' });
+            const plan = await globalOrchestrator.skillComposer.compose(taskText, req.body?.context || {});
+            res.json({
+                success: true,
+                executionTopology: plan.executionTopology,
+                selectedSkills: plan.skills.map(s => ({ id: s.id, name: s.name, version: s.version, relevance: s.relevance })),
+                waves: plan.waves.map(w => ({ waveIndex: w.waveIndex, parallelSafe: w.parallelSafe, skillIds: w.skillIds })),
+                totalLevel1Tokens: plan.totalLevel1Tokens,
+                totalLoadedTokens: plan.totalLoadedTokens,
+                rejectedSkills: plan.routing?.rejectedSkills || []
+            });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/bootstrap', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const results = await globalOrchestrator.skillEngine.bootstrapVerifiedSkills();
+            res.json({ success: true, results });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/:skillId/rollback', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const rolled = globalOrchestrator.skillRegistry.rollbackSkill(
+                req.params.skillId,
+                req.body?.targetVersion || null,
+                req.body?.reason || 'Manual API rollback'
+            );
+            res.json({ success: true, skill: { id: rolled.id, version: rolled.version, status: rolled.status } });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
 }
 
 module.exports = { registerAgentRoutes };

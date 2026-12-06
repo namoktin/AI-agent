@@ -311,6 +311,9 @@ class AgentWorkManager {
                 taskCompleted: Boolean(verificationReport.taskCompleted),
                 outputValidated: Boolean(verificationReport.outputValidated),
                 evidenceVerified: Boolean(verificationReport.evidenceVerified),
+                experienceValidated: Boolean(verificationReport.experienceValidated),
+                principleValidated: Boolean(verificationReport.principleValidated),
+                skillValidated: Boolean(verificationReport.skillValidated),
                 userApproved: verificationReport.userApproved ?? null,
                 confidence: verificationReport.confidence ?? null
             };
@@ -410,6 +413,59 @@ class AgentWorkManager {
             reassignments,
             cancelledIds: cancelled,
             audit
+        };
+    }
+
+    /**
+     * Explicitly separate Process Manager != Agent Manager != Task Manager responsibilities (Phase 6).
+     * Process restarts alone NEVER count as autonomous task resumption without verified checkpoint state.
+     */
+    getLayeredManagerStatus({ processManager = null } = {}) {
+        const list = Object.values(this._readLedger());
+        const counts = {};
+        for (const st of Object.values(WORK_STATES)) counts[st] = 0;
+        for (const w of list) counts[w.status] = (counts[w.status] || 0) + 1;
+
+        const runningProcesses = processManager && typeof processManager.listTasks === 'function'
+            ? processManager.listTasks()
+            : [];
+
+        const agentHealth = {};
+        for (const w of list) {
+            const role = w.agentRole || 'developer';
+            if (!agentHealth[role]) agentHealth[role] = { assigned: 0, running: 0, stalled: 0, reassigned: 0, failed: 0 };
+            agentHealth[role].assigned++;
+            if (w.status === WORK_STATES.RUNNING) agentHealth[role].running++;
+            if (w.status === WORK_STATES.STALLED) agentHealth[role].stalled++;
+            if (w.status === WORK_STATES.REASSIGNED) agentHealth[role].reassigned++;
+            if (w.status === WORK_STATES.FAILED) agentHealth[role].failed++;
+        }
+
+        const resumableWithCheckpoint = list.filter(w =>
+            (w.status === WORK_STATES.STALLED || w.interruptedByRestart) && w.hasCheckpoint
+        );
+        const budgetExceededTasks = list.filter(w => Boolean(w.budget?.exceeded));
+
+        return {
+            separationInvariant: 'ProcessManager != AgentManager != TaskManager',
+            processManager: {
+                scope: 'OS subprocess & daemon PID lifecycle (restart != work resume)',
+                pid: process.pid,
+                activeBackgroundProcesses: Array.isArray(runningProcesses) ? runningProcesses.length : 0
+            },
+            agentManager: {
+                scope: 'Agent health, stall detection, reassignment & worker conflict arbitration',
+                byRole: agentHealth,
+                stalledAgentsCount: list.filter(w => w.status === WORK_STATES.STALLED).length,
+                conflictedCount: list.filter(w => w.status === WORK_STATES.CONFLICTED).length
+            },
+            taskManager: {
+                scope: 'Long-horizon task goals, checkpoints, budgets, resumption & verified completion',
+                totalWorks: list.length,
+                counts,
+                resumableWithCheckpointCount: resumableWithCheckpoint.length,
+                budgetExceededCount: budgetExceededTasks.length
+            }
         };
     }
 

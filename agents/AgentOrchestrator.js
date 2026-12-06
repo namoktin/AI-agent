@@ -35,6 +35,7 @@ const { executeAdaptive } = require('../core/orchestrator/AdaptiveLoop');
 const { compactConversationWithScratchpad } = require('../core/orchestrator/ContextCompactor');
 const { HarnessRegistry, HarnessOptimizer, TokenBudgetManager, VERIFICATION_STATES } = require('../core/harness');
 const { createEvolutionEngine } = require('../core/evolution');
+const { createSkillEngine } = require('../core/skills');
 
 let DynamicEnvironmentDiscoveryModule;
 try {
@@ -219,6 +220,20 @@ class AgentOrchestrator {
         this.recoveryRouter = this.evolutionEngine.recoveryRouter;
         this.workManager = this.evolutionEngine.workManager;
         this.evolutionLoop = this.evolutionEngine.evolutionLoop;
+
+        // Level 7 Complete Skill Engine (Registry + Progressive Disclosure Loader + Router + Evaluator + Creator + Composer)
+        this.skillEngine = options.skillEngine || createSkillEngine(this.baseDir, {
+            governance: this.governance,
+            skillsRootDir: options.skillsRootDir || path.join(process.cwd(), 'skills'),
+            registryDir: options.skillRegistryDir || path.join(this.baseDir, 'memory', 'skills_registry'),
+            autoDiscover: options.autoDiscoverSkills !== false
+        });
+        this.skillRegistry = this.skillEngine.registry;
+        this.skillLoader = this.skillEngine.loader;
+        this.skillRouter = this.skillEngine.router;
+        this.skillEvaluator = this.skillEngine.evaluator;
+        this.skillCreator = this.skillEngine.creator;
+        this.skillComposer = this.skillEngine.composer;
 
         // Khởi tạo công cụ thực thi song song (chia sẻ instance nếu được truyền từ bên ngoài)
         this.toolExecutor = options.toolExecutor || new ToolExecutor(this.config.serverUrl);
@@ -804,6 +819,31 @@ ${CORE_TIER5_AXIOMS}
                 } catch (_) {}
             }
 
+            // Progressive Disclosure Skill Routing & Composition (Level 1 scan -> Level 2 load ONLY for selected ACTIVE skills)
+            let skillPlan = null;
+            if (this.skillComposer && context.disableSkills !== true && !context.harnessProbe) {
+                try {
+                    const activeSkillsCount = this.skillRegistry.listSkills({ status: 'ACTIVE' }).length;
+                    if (activeSkillsCount === 0 && context.autoBootstrapSkills === true && typeof this.skillEngine?.bootstrapVerifiedSkills === 'function') {
+                        await this.skillEngine.bootstrapVerifiedSkills();
+                    }
+                    skillPlan = await this.skillComposer.compose(userRequest, {
+                        domain: context.domain || evoPrep?.features?.domain,
+                        maxSkills: context.maxSkills,
+                        allowedPermissions: context.allowedPermissions,
+                        availableTools: context.availableTools,
+                        loadLevel3: Boolean(context.loadSkillLevel3)
+                    });
+                    context._skillCompositionPlan = skillPlan;
+                    context.executionTopology = skillPlan.executionTopology;
+                    if (skillPlan.skills.length > 0) {
+                        context.activeSkill = skillPlan.skills[0];
+                        context._skillPromptBlock = this.skillComposer.formatSkillPromptBlock(skillPlan);
+                        this.log(`🧩 [SkillEngine] Selected ${skillPlan.skills.length} ACTIVE skill(s) [${skillPlan.skills.map(s => `${s.id}@${s.version}`).join(', ')}] | Topology=${skillPlan.executionTopology} | L1=${skillPlan.totalLevel1Tokens}tok -> Loaded=${skillPlan.totalLoadedTokens}tok`);
+                    }
+                } catch (_) {}
+            }
+
             const deadlineMs = taskStore.taskDeadlineMs;
             let hardTimer = null;
             let deadlineController = null;
@@ -885,12 +925,17 @@ ${CORE_TIER5_AXIOMS}
                     verificationReport = evoFinal?.verificationReport || null;
                     if (verificationReport) {
                         result.verificationReport = verificationReport;
+                        result.states7 = verificationReport.states7 || null;
                         result.evidenceScore = result.evidenceScore ?? verificationReport.evidenceScore;
                         result.evolutionSummary = {
                             episodeId: evoFinal?.cognitiveUpdate?.episodeId || null,
                             epistemicState: evoFinal?.cognitiveUpdate?.epistemicState || null,
+                            knowledgeTier: evoFinal?.cognitiveUpdate?.episode?.knowledgeTier || null,
                             surprise: evoFinal?.cognitiveUpdate?.surprise || null,
-                            metaLearned: Boolean(evoFinal?.metaUpdate?.learned),
+                            experienceValidated: Boolean(verificationReport.experienceValidated),
+                            principleValidated: Boolean(verificationReport.principleValidated),
+                            skillValidated: Boolean(verificationReport.skillValidated),
+                            metaLearned: Boolean(evoFinal?.metaUpdate?.learned && evoFinal?.metaUpdate?.principleValidated),
                             selectedStrategy: evoPrep?.strategyPlan?.selectedStrategy || null,
                             memoryRetrievedCount: Number(
                                 (evoPrep?.retrievedContext?.episodes?.length || 0)
@@ -900,7 +945,8 @@ ${CORE_TIER5_AXIOMS}
                             transferPrinciplesCount: Number(evoPrep?.strategyPlan?.transferPrinciples?.length || 0),
                             legacyExperiencesCount: Number(evoPrep?.retrievedContext?.retrievalMeta?.legacyExperiencesCount ?? evoPrep?.retrievedContext?.legacyExperiences?.length ?? 0),
                             provenanceCounts: evoPrep?.retrievedContext?.retrievalMeta?.provenanceCounts || {},
-                            leakageFree: Boolean(evoPrep?.retrievedContext?.retrievalMeta?.leakageFree)
+                            leakageFree: Boolean(evoPrep?.retrievedContext?.retrievalMeta?.leakageFree),
+                            learningPipelineStages: evoFinal?.learningPipelineStages || null
                         };
                     }
                 } catch (_) {}
@@ -915,6 +961,33 @@ ${CORE_TIER5_AXIOMS}
                     });
                     result.verificationReport = verificationReport;
                 } catch (_) {}
+            }
+
+            // Record runtime telemetry for active skills used during this execution
+            if (skillPlan && result && typeof result === 'object') {
+                const usedSkillIds = skillPlan.skills.map(s => s.id);
+                const skillVer = Boolean(usedSkillIds.length > 0 && verificationReport?.evidenceVerified);
+                result.skillExecution = {
+                    executionTopology: skillPlan.executionTopology,
+                    selectedSkills: skillPlan.skills.map(s => ({ id: s.id, name: s.name, version: s.version, relevance: s.relevance })),
+                    waves: skillPlan.waves.map(w => ({ waveIndex: w.waveIndex, parallelSafe: w.parallelSafe, skillIds: w.skillIds })),
+                    disclosureLevel: usedSkillIds.length > 0 ? (context.loadSkillLevel3 ? 3 : 2) : 1,
+                    totalLevel1Tokens: skillPlan.totalLevel1Tokens,
+                    totalLoadedTokens: skillPlan.totalLoadedTokens,
+                    skillValidated: skillVer
+                };
+                if (!this.fetch || this._isolatedBaseDir) {
+                    for (const skId of usedSkillIds) {
+                        try {
+                            this.skillRegistry.recordRuntimeOutcome(skId, {
+                                success: Boolean(result.success),
+                                evidenceVerified: Boolean(verificationReport?.evidenceVerified),
+                                tokens: Number(result?.stats?.taskUsage?.totalTokens || 0),
+                                latencyMs: dtMs
+                            });
+                        } catch (_) {}
+                    }
+                }
             }
 
             // Determine independent verification status strictly separate from task completion (P1 + Level 7 4-state)

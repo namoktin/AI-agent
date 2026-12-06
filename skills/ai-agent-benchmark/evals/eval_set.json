@@ -1,0 +1,28 @@
+{
+  "skillId": "ai-agent-benchmark",
+  "version": "1.0.0",
+  "positiveTriggers": [
+    "Design and run an AI agent benchmark ablation comparing baseline vs full system on a clean holdout split.",
+    "Audit our GAIA eval suite for seed leakage, mock contamination, pass rate, and token cost metrics.",
+    "Run a harness optimization benchmark with strict REAL_LLM separation and cost per verified task."
+  ],
+  "negativeTriggers": [
+    "Debug a syntax error in a CSS layout file.",
+    "Look up the boiling point of liquid nitrogen on Wikipedia.",
+    "Translate good morning into Japanese."
+  ],
+  "tasks": [
+    {
+      "id": "ab_eval_1",
+      "prompt": "Verify disjoint Train/Validation/Holdout splits and compute ablation pass rate and token cost deltas.",
+      "expectedTools": ["RUN_CODE", "READ_FILE", "WRITE_FILE"],
+      "requiredProcedureKeywords": ["disjoint", "REAL_LLM", "INFRA_FAILURE", "seed leakage"]
+    },
+    {
+      "id": "ab_eval_2",
+      "prompt": "Audit benchmark integrity ensuring unmodified scoring.py and zero mock fallback on HTTP 429.",
+      "expectedTools": ["READ_FILE", "RUN_CODE"],
+      "requiredProcedureKeywords": ["scoring.py", "SHA-256", "mock", "redacted"]
+    }
+  ]
+}

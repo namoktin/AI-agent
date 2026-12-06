@@ -1,0 +1,28 @@
+{
+  "skillId": "data-analysis",
+  "version": "1.0.0",
+  "positiveTriggers": [
+    "Run data analysis on metrics.csv using pandas to compute group by quarter total revenue and mean.",
+    "Parse this Excel xlsx spreadsheet and calculate sample standard deviation and percentile ratios.",
+    "Analyze this structured CSV dataset and compute correlation and exact filtered aggregation."
+  ],
+  "negativeTriggers": [
+    "Conduct a GitHub repository audit of authentication middleware.",
+    "Search Wikipedia historical revisions for a 1998 historical event.",
+    "Write a greeting card message for a birthday."
+  ],
+  "tasks": [
+    {
+      "id": "da_eval_1",
+      "prompt": "Parse a CSV dataset via Python RUN_CODE and compute exact grouped totals without adding unrequested filters.",
+      "expectedTools": ["RUN_CODE", "READ_FILE"],
+      "requiredProcedureKeywords": ["COMPLETE", "schema", "filter", "Python"]
+    },
+    {
+      "id": "da_eval_2",
+      "prompt": "Compute sample vs population standard deviation on an Excel spreadsheet with exact decimal rounding.",
+      "expectedTools": ["RUN_CODE"],
+      "requiredProcedureKeywords": ["ddof", "openpyxl", "rounding", "stdout"]
+    }
+  ]
+}

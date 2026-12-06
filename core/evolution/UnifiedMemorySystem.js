@@ -24,9 +24,30 @@ const EPISTEMIC_STATES = Object.freeze({
     VERIFIED: 'VERIFIED'
 });
 
+const KNOWLEDGE_TIERS = Object.freeze({
+    RAW_OBSERVATION: 'RAW_OBSERVATION',
+    UNVERIFIED_EXPERIENCE: 'UNVERIFIED_EXPERIENCE',
+    VERIFIED_EXPERIENCE: 'VERIFIED_EXPERIENCE',
+    CANDIDATE_PRINCIPLE: 'CANDIDATE_PRINCIPLE',
+    VERIFIED_PRINCIPLE: 'VERIFIED_PRINCIPLE',
+    REUSABLE_PROCEDURE: 'REUSABLE_PROCEDURE',
+    VALIDATED_SKILL: 'VALIDATED_SKILL'
+});
+
+const VERIFICATION_STATES_7 = Object.freeze({
+    TASK_COMPLETED: 'TASK_COMPLETED',
+    OUTPUT_VALIDATED: 'OUTPUT_VALIDATED',
+    EVIDENCE_VERIFIED: 'EVIDENCE_VERIFIED',
+    EXPERIENCE_VALIDATED: 'EXPERIENCE_VALIDATED',
+    PRINCIPLE_VALIDATED: 'PRINCIPLE_VALIDATED',
+    SKILL_VALIDATED: 'SKILL_VALIDATED',
+    USER_APPROVED: 'USER_APPROVED'
+});
+
 const MEMORY_PROVENANCE = Object.freeze({
     SELF_LEARNED: 'SELF_LEARNED',
     DEV_PROVIDED: 'DEV_PROVIDED',
+    PRIOR_KNOWLEDGE: 'PRIOR_KNOWLEDGE',
     SEEDED: 'SEEDED',
     EXTERNAL_RETRIEVED: 'EXTERNAL_RETRIEVED',
     UNVERIFIED_INFERENCE: 'UNVERIFIED_INFERENCE'
@@ -249,22 +270,41 @@ class UnifiedMemorySystem {
     recordEpisode(raw = {}) {
         const goalText = String(raw.goal || raw.task || '').trim();
         this._assertNoAnswerKeyLeakage([goalText, raw.lesson, raw.takeaway]);
-        const epistemicState = EPISTEMIC_STATES[raw.epistemicState] ||
+        const explicitEvidenceVerified = raw.outcome?.evidenceVerified ?? raw.evidenceVerified;
+        const explicitTaskCompleted = raw.outcome?.taskCompleted ?? raw.taskCompleted;
+        const explicitOutputValidated = raw.outcome?.outputValidated ?? raw.outputValidated;
+        const explicitFalseSuccess = Boolean(raw.outcome?.falseSuccessDetected ?? raw.falseSuccessDetected);
+        // P0.1 Strict Evidence-Gated Rule: never promote to VERIFIED if evidenceVerified is explicitly false
+        const evidenceBlocksVerification = explicitEvidenceVerified === false || explicitFalseSuccess;
+        const rawEpistemic = EPISTEMIC_STATES[raw.epistemicState] ||
             (raw.verified ? EPISTEMIC_STATES.VERIFIED : (raw.observedOnly ? EPISTEMIC_STATES.OBSERVED : EPISTEMIC_STATES.INFERRED));
-        const isVerified = epistemicState === EPISTEMIC_STATES.VERIFIED;
+        const epistemicState = evidenceBlocksVerification && rawEpistemic === EPISTEMIC_STATES.VERIFIED
+            ? EPISTEMIC_STATES.INFERRED
+            : rawEpistemic;
+        const isVerified = epistemicState === EPISTEMIC_STATES.VERIFIED && !evidenceBlocksVerification;
+        const knowledgeTier = raw.knowledgeTier && KNOWLEDGE_TIERS[raw.knowledgeTier]
+            ? (evidenceBlocksVerification && raw.knowledgeTier === KNOWLEDGE_TIERS.VERIFIED_EXPERIENCE ? KNOWLEDGE_TIERS.UNVERIFIED_EXPERIENCE : raw.knowledgeTier)
+            : (isVerified
+                ? KNOWLEDGE_TIERS.VERIFIED_EXPERIENCE
+                : (raw.observedOnly ? KNOWLEDGE_TIERS.RAW_OBSERVATION : KNOWLEDGE_TIERS.UNVERIFIED_EXPERIENCE));
         const provenance = this._resolveProvenance(raw, {
             defaultProvenance: isVerified ? MEMORY_PROVENANCE.SELF_LEARNED : MEMORY_PROVENANCE.UNVERIFIED_INFERENCE,
             verified: isVerified
         });
         const domain = String(raw.domain || raw.features?.domain || 'general').toLowerCase();
+        const episodeId = raw.episodeId || raw.experienceId || `ep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         const ep = {
-            episodeId: raw.episodeId || `ep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            episodeId,
+            experienceId: episodeId,
             timestamp: raw.timestamp || new Date().toISOString(),
             origin: String(raw.origin || 'execution'),
             provenance,
+            knowledgeTier,
             pipelineVerified: this.verifyPipelineProof(raw.pipelineProof, raw.taskId),
             learnedInRunId: raw.learnedInRunId || null,
             taskId: raw.taskId || null,
+            taskType: String(raw.taskType || raw.structuralSchema || raw.features?.structuralSchema || domain),
+            taskDescription: goalText.slice(0, 600),
             domain,
             modality: String(raw.modality || raw.features?.modality || 'general'),
             structuralSchema: String(raw.structuralSchema || raw.features?.structuralSchema || 'general'),
@@ -272,17 +312,30 @@ class UnifiedMemorySystem {
             featureSignature: raw.features?.signatureKey || `${domain}:${raw.modality || 'general'}`,
             features: raw.features || null,
             strategyUsed: String(raw.strategyUsed || raw.mode || 'adaptive'),
+            modelUsed: raw.modelUsed || raw.outcome?.modelUsed || null,
+            executionTrace: Array.isArray(raw.executionTrace) ? raw.executionTrace.slice(0, 20) : (Array.isArray(raw.actions) ? raw.actions.slice(0, 20) : []),
             actions: Array.isArray(raw.actions) ? raw.actions.slice(0, 20) : [],
             toolsUsed: Array.isArray(raw.toolsUsed) ? Array.from(new Set(raw.toolsUsed)) : [],
+            predictions: raw.predictions || raw.prediction || null,
+            actualResults: raw.actualResults || null,
+            evidenceReferences: Array.isArray(raw.evidenceReferences) ? raw.evidenceReferences.slice(0, 12) : [],
+            verificationStatus: String(raw.verificationStatus || (isVerified ? 'VERIFIED' : (evidenceBlocksVerification ? 'UNVERIFIED' : 'UNKNOWN'))),
+            failureInformation: (Array.isArray(raw.errors) && raw.errors.length > 0) || evidenceBlocksVerification ? {
+                errors: Array.isArray(raw.errors) ? raw.errors.slice(0, 10) : [],
+                rootCauses: Array.isArray(raw.failureRootCauses) ? raw.failureRootCauses.slice(0, 8) : [],
+                recoveryActions: Array.isArray(raw.recoveryActions) ? raw.recoveryActions.slice(0, 10) : [],
+                falseSuccessDetected: explicitFalseSuccess
+            } : null,
             errors: Array.isArray(raw.errors) ? raw.errors.slice(0, 10) : [],
             failureRootCauses: Array.isArray(raw.failureRootCauses) ? raw.failureRootCauses.slice(0, 8) : [],
             recoveryActions: Array.isArray(raw.recoveryActions) ? raw.recoveryActions.slice(0, 10) : [],
             workflowSteps: Array.isArray(raw.workflowSteps) ? raw.workflowSteps.slice(0, 12) : [],
             episodeReflection: raw.episodeReflection || null,
             outcome: {
-                taskCompleted: Boolean(raw.outcome?.taskCompleted ?? raw.taskCompleted),
-                outputValidated: Boolean(raw.outcome?.outputValidated ?? raw.outputValidated),
-                evidenceVerified: Boolean(raw.outcome?.evidenceVerified ?? raw.evidenceVerified),
+                taskCompleted: Boolean(explicitTaskCompleted),
+                outputValidated: Boolean(explicitOutputValidated),
+                evidenceVerified: Boolean(explicitEvidenceVerified),
+                experienceValidated: isVerified,
                 success: Boolean(raw.outcome?.success ?? raw.success),
                 evidenceScore: Number(raw.outcome?.evidenceScore ?? raw.evidenceScore ?? 0),
                 latencyMs: Number(raw.outcome?.latencyMs ?? raw.latencyMs ?? 0),
@@ -292,9 +345,10 @@ class UnifiedMemorySystem {
             abstractRule: raw.abstractRule ? String(raw.abstractRule).slice(0, 400) : null,
             epistemicState,
             verified: isVerified,
+            experienceValidated: isVerified,
             predictionError: Number.isFinite(Number(raw.predictionError)) ? Number(raw.predictionError) : 0,
-            importanceScore: Number.isFinite(Number(raw.importanceScore)) ? Number(raw.importanceScore) : (raw.verified ? 0.8 : 0.45),
-            confidence: Number.isFinite(Number(raw.confidence)) ? Number(raw.confidence) : (isVerified ? 0.82 : 0.35),
+            importanceScore: Number.isFinite(Number(raw.importanceScore)) ? Number(raw.importanceScore) : (isVerified ? 0.8 : 0.45),
+            confidence: Number.isFinite(Number(raw.confidence)) ? (isVerified ? Number(raw.confidence) : Math.min(0.49, Number(raw.confidence))) : (isVerified ? 0.82 : 0.35),
             retrievalCount: Number(raw.retrievalCount || 0),
             reuseCount: Number(raw.reuseCount || 0),
             reuseSuccesses: Number(raw.reuseSuccesses || 0),
@@ -966,7 +1020,13 @@ class UnifiedMemorySystem {
             toolProfilesCount: Object.keys(tools).length,
             graphNodes: Object.keys(graph.nodes).length,
             graphEdges: graph.edges.length,
-            legacyExperiencesCount: this.getLegacyExperiencesReadOnly().length
+            legacyExperiencesCount: this.getLegacyExperiencesReadOnly().length,
+            knowledgeTierCounts: {
+                [KNOWLEDGE_TIERS.RAW_OBSERVATION]: episodes.filter(e => e.knowledgeTier === KNOWLEDGE_TIERS.RAW_OBSERVATION).length,
+                [KNOWLEDGE_TIERS.UNVERIFIED_EXPERIENCE]: episodes.filter(e => !e.verified && e.knowledgeTier !== KNOWLEDGE_TIERS.RAW_OBSERVATION).length,
+                [KNOWLEDGE_TIERS.VERIFIED_EXPERIENCE]: episodes.filter(e => e.verified).length,
+                [KNOWLEDGE_TIERS.REUSABLE_PROCEDURE]: procedural.filter(p => p.verified).length
+            }
         };
     }
 }
@@ -974,6 +1034,8 @@ class UnifiedMemorySystem {
 module.exports = {
     UnifiedMemorySystem,
     EPISTEMIC_STATES,
+    KNOWLEDGE_TIERS,
+    VERIFICATION_STATES_7,
     MEMORY_PROVENANCE,
     tokenizeNormalized,
     jaccardAndCosineSimilarity
