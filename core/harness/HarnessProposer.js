@@ -11,6 +11,16 @@
 const { HARNESS_COMPONENT_NAMES } = require('./HarnessRegistry');
 const { TokenBudgetManager } = require('./TokenBudgetManager');
 
+const HARNESS_OPTIMIZATION_DOMAINS = Object.freeze([
+    'skill_optimization',
+    'skill_router_optimization',
+    'memory_retrieval_optimization',
+    'multi_agent_strategy_optimization',
+    'dynamic_dag_optimization',
+    'context_budget_optimization',
+    'model_routing_optimization'
+]);
+
 const ANSWER_STRIP_KEYS = new Set([
     'expected', 'expectedanswer', 'expected_answer', 'ground_truth', 'groundtruth',
     'final_answer', 'grader', 'graderverdict', 'rubric', 'answer_key', 'score_key'
@@ -526,6 +536,39 @@ class HarnessProposer {
 
         // Validate every proposal strictly through HarnessRegistry BEFORE entering Probe
         const baselineAlwaysOn = this.registry.measureAlwaysOnChars(baseComponents);
+        if (allSignatures.includes('high_token_cost') || allSignatures.includes('high_latency')) {
+            rawProposals.push({
+                id: 'cand_context_skill_router_pareto',
+                source: 'heuristic_trace',
+                scope: 'general',
+                dim: 'INV',
+                domain: 'general',
+                optimizationDomain: 'context_budget_optimization',
+                rootCauseAnalysis: `Observed token/latency overhead [${allSignatures.join(', ')}] from over-injected memory or excessive multi-skill/agent fan-out.`,
+                rationale: 'Tighten Context Arbitration memory cap, selective Skill Router threshold, and prefer single-agent + skill over unnecessary multi-agent fan-out.',
+                expectedMetrics: { outputQuality: '>= 0.00 (no accuracy sacrifice)', tokenImpact: '-12% to -25%', latencyImpact: '-10% to -20%' },
+                regressionRisk: 'low',
+                verificationCriteria: [
+                    'Preserve or improve Verified Success Rate (never sacrifice correctness for token savings)',
+                    'Reduce average tokens per verified success by >= 5% with zero security violations'
+                ],
+                edits: {
+                    memoryPolicies: {
+                        maxInjectedExperiences: 3,
+                        maxExperienceChars: 950
+                    },
+                    pluginMcpConfigs: {
+                        skillSelectionPolicy: {
+                            requireActiveStatus: true,
+                            minRelevanceThreshold: 0.38,
+                            maxActiveSkillsPerTask: 2,
+                            preferSingleAgentWhenSufficient: true
+                        }
+                    }
+                }
+            });
+        }
+
         const validated = [];
         const rejected = [];
 
@@ -615,6 +658,7 @@ class HarnessProposer {
 
 module.exports = {
     HarnessProposer,
+    HARNESS_OPTIMIZATION_DOMAINS,
     createDynamicLlmProposer,
     assessOptimizationComplexity,
     parseLlmProposalJson,

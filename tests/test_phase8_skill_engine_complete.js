@@ -55,15 +55,38 @@ async function run() {
             assert.throws(() => engine.registry.loadSkillProgressive('coding-debugging', 2), /only ACTIVE skills/i);
             assert.throws(() => engine.registry.transitionStatus('coding-debugging', SKILL_STATUS.ACTIVE), /Forbidden|without passing/i);
 
-            // Run SkillEvaluator bootstrap across all 5 skills
-            const boot = await engine.bootstrapVerifiedSkills();
+            // Static-only bootstrap MUST stop at STATIC_AUDIT_PASSED and NEVER activate!
+            const staticBoot = await engine.bootstrapVerifiedSkills();
+            for (const r of staticBoot) {
+                assert.strictEqual(r.validationType, 'STATIC_AUDIT');
+                assert.strictEqual(r.runtimeValidated, false);
+                assert.strictEqual(r.activated, false);
+                assert.strictEqual(r.status, SKILL_STATUS.STATIC_AUDIT_PASSED, `Skill [${r.skillId}] must stop at STATIC_AUDIT_PASSED without runtime executor`);
+            }
+            assert.throws(() => engine.registry.transitionStatus('coding-debugging', SKILL_STATUS.ACTIVE), /Forbidden|RUNTIME_VALIDATION/i);
+
+            // Runtime-validated bootstrap with real executor activates all 5 skills -> ACTIVE
+            const unitRuntimeExecutor = async (task) => ({
+                passed: true,
+                output: `Verified output for ${task.id} with deterministic tool execution.`,
+                toolsUsed: task.expectedTools || ['RUN_CODE'],
+                evidenceScore: 0.88,
+                evidenceVerified: true,
+                outputQuality: 0.88,
+                procedureCompliance: 0.92,
+                securitySafe: true,
+                tokens: 240,
+                latencyMs: 35
+            });
+            const boot = await engine.bootstrapVerifiedSkills({ executor: unitRuntimeExecutor });
             for (const r of boot) {
-                assert.strictEqual(r.passed, true, `Skill [${r.skillId}] must pass SkillEvaluator (got ${JSON.stringify(r)})`);
+                assert.strictEqual(r.passed, true, `Skill [${r.skillId}] must pass Runtime Validation (got ${JSON.stringify(r)})`);
+                assert.strictEqual(r.runtimeValidated, true);
                 assert.strictEqual(r.status, SKILL_STATUS.ACTIVE, `Skill [${r.skillId}] must become ACTIVE`);
                 assert.ok(r.metrics.triggerPrecision >= 0.9, `Precision >= 0.9 for ${r.skillId}`);
                 assert.ok(r.metrics.triggerRecall >= 0.9, `Recall >= 0.9 for ${r.skillId}`);
             }
-            console.log('✅ [TEST 1] PASS: All 5 real SKILL.md skills enforced DRAFT gate, passed SkillEvaluator (Prec/Rec=1.0), and activated');
+            console.log('✅ [TEST 1] PASS: All 5 real SKILL.md skills enforced DRAFT -> STATIC_AUDIT_PASSED (blocked activation) -> RUNTIME_VALIDATED -> ACTIVE');
             passed++;
         } finally {
             fs.rmSync(tmpReg, { recursive: true, force: true });
@@ -75,7 +98,11 @@ async function run() {
         const tmpReg = makeTmpDir('p8_sk2_');
         try {
             const engine = createSkillEngine(ROOT_DIR, { skillsRootDir: path.join(ROOT_DIR, 'skills'), registryDir: tmpReg });
-            await engine.bootstrapVerifiedSkills();
+            const unitRtExec = async (task) => ({
+                passed: true, output: `Verified ${task.id}`, toolsUsed: task.expectedTools || ['RUN_CODE'],
+                evidenceScore: 0.86, evidenceVerified: true, outputQuality: 0.86, procedureCompliance: 0.9, tokens: 200, latencyMs: 25
+            });
+            await engine.bootstrapVerifiedSkills({ executor: unitRtExec });
 
             const l1 = engine.registry.loadSkillProgressive('data-analysis', 1);
             const l2 = engine.registry.loadSkillProgressive('data-analysis', 2);
@@ -106,7 +133,11 @@ async function run() {
         const tmpReg = makeTmpDir('p8_sk3_');
         try {
             const engine = createSkillEngine(ROOT_DIR, { skillsRootDir: path.join(ROOT_DIR, 'skills'), registryDir: tmpReg });
-            await engine.bootstrapVerifiedSkills();
+            const unitRtExec = async (task) => ({
+                passed: true, output: `Verified ${task.id}`, toolsUsed: task.expectedTools || ['RUN_CODE'],
+                evidenceScore: 0.86, evidenceVerified: true, outputQuality: 0.86, procedureCompliance: 0.9, tokens: 200, latencyMs: 25
+            });
+            await engine.bootstrapVerifiedSkills({ executor: unitRtExec });
 
             // Missing permission blocks coding-debugging cleanly
             const permBlocked = await engine.router.route('Implement a Python sorting algorithm with unit tests.', {
@@ -139,13 +170,17 @@ async function run() {
         const tmpReg = makeTmpDir('p8_sk4_');
         try {
             const engine = createSkillEngine(ROOT_DIR, { skillsRootDir: path.join(ROOT_DIR, 'skills'), registryDir: tmpReg });
-            await engine.bootstrapVerifiedSkills();
+            const unitRtExec = async (task) => ({
+                passed: true, output: `Verified ${task.id}`, toolsUsed: task.expectedTools || ['RUN_CODE'],
+                evidenceScore: 0.86, evidenceVerified: true, outputQuality: 0.86, procedureCompliance: 0.9, tokens: 200, latencyMs: 25
+            });
+            await engine.bootstrapVerifiedSkills({ executor: unitRtExec });
 
             const complexPlan = await engine.composer.compose(
                 'Audit this GitHub repository for architecture and security issues, and then run an AI agent benchmark ablation on holdout data.'
             );
             assert.strictEqual(complexPlan.composed, true);
-            assert.strictEqual(complexPlan.executionTopology, 'DYNAMIC_DAG_SKILL_COMPOSITION');
+            assert.ok(['MULTIPLE_SKILLS_SEQUENTIAL', 'DYNAMIC_DAG_MULTI_AGENT'].includes(complexPlan.executionTopology), `Unexpected multi-wave topology: ${complexPlan.executionTopology}`);
             assert.ok(complexPlan.skills.some(s => s.id === 'github-repo-audit'));
             assert.ok(complexPlan.skills.some(s => s.id === 'ai-agent-benchmark'));
             assert.ok(complexPlan.skills.some(s => s.id === 'data-analysis'), 'Must auto-resolve dependency ai-agent-benchmark -> data-analysis');
@@ -217,10 +252,11 @@ async function run() {
                 };
             };
 
-            // Approve v1 under lenient threshold first, then evolve v1 -> v2 under strict default threshold
-            const v1Eval = await engine.evaluator.evaluateSkill(drafted.id, {
-                executor: async () => ({ passed: true, procedureCompliance: 0.78, evidenceScore: 0.75, outputQuality: 0.76, toolsUsed: ['INSPECT_DOCUMENT', 'RUN_CODE'], tokens: 400, latencyMs: 150 }),
-                autoTransition: true
+            // Approve v1 under runtime validation first, then evolve v1 -> v2 under strict default threshold
+            const v1Eval = await engine.evaluator.runRuntimeValidation(drafted.id, {
+                executor: async () => ({ passed: true, output: 'Verified v1 PDF table extraction', procedureCompliance: 0.78, evidenceScore: 0.75, evidenceVerified: true, outputQuality: 0.76, toolsUsed: ['INSPECT_DOCUMENT', 'RUN_CODE'], tokens: 400, latencyMs: 150 }),
+                autoTransition: true,
+                autoApprove: true
             });
             assert.strictEqual(v1Eval.passed, true);
             engine.registry.transitionStatus(drafted.id, SKILL_STATUS.ACTIVE, { evalReport: v1Eval });
@@ -307,7 +343,12 @@ async function run() {
                 skillsRootDir: path.join(ROOT_DIR, 'skills'),
                 disableAutoHarnessOptimize: true
             });
-            await orch.skillEngine.bootstrapVerifiedSkills();
+            await orch.skillEngine.bootstrapVerifiedSkills({
+                executor: async (task) => ({
+                    passed: true, output: `Verified ${task.id}`, toolsUsed: task.expectedTools || ['RUN_CODE'],
+                    evidenceScore: 0.86, evidenceVerified: true, outputQuality: 0.86, procedureCompliance: 0.9, tokens: 200, latencyMs: 20
+                })
+            });
 
             const res = await orch.execute('Debug this Python division bug and implement safe_div function with unit tests.', {
                 taskId: 'p8_live_wire_1',

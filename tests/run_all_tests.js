@@ -50,7 +50,8 @@ const suites = [
     { name: '42. Phase 5 Autonomous Budgets (Token/API/Time), WorkManager DAG Supervision & GAIA Root-Cause Guards', file: 'test_phase5_autonomous_manager.js' },
     { name: '43. Phase 6 Independent 7-Axis Verification, False-Success Defense, SSRF/Injection & Secret Scrubbing', file: 'test_phase6_verification_security.js' },
     { name: '44. Phase 7 Evidence-Gated Learning (P0.1), 7 Knowledge Tiers, 7 States, Layered Manager & Word-Boundary SkillLibrary', file: 'test_phase7_evidence_gated_learning.js' },
-    { name: '45. Phase 8 Complete Skill Engine (Registry, Progressive Disclosure L1-L3, Router, Evaluator, Creator, Evolution, Composer, Security)', file: 'test_phase8_skill_engine_complete.js' }
+    { name: '45. Phase 8 Complete Skill Engine (Registry, Progressive Disclosure L1-L3, Router, Evaluator, Creator, Evolution, Composer, Security)', file: 'test_phase8_skill_engine_complete.js' },
+    { name: '46. Phase 9 Advanced Skill Runtime Validation (7 States), LLM SkillCreator, Real Multi-Agent Executor, Conflict Resolution & Memory Applicability', file: 'test_phase9_advanced_skill_multiagent.js' }
 ];
 
 async function runSuite(suite) {

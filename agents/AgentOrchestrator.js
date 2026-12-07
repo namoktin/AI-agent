@@ -234,6 +234,7 @@ class AgentOrchestrator {
         this.skillEvaluator = this.skillEngine.evaluator;
         this.skillCreator = this.skillEngine.creator;
         this.skillComposer = this.skillEngine.composer;
+        this.multiAgentSkillExecutor = this.skillEngine.multiAgentExecutor;
 
         // Khởi tạo công cụ thực thi song song (chia sẻ instance nếu được truyền từ bên ngoài)
         this.toolExecutor = options.toolExecutor || new ToolExecutor(this.config.serverUrl);
@@ -814,20 +815,56 @@ ${CORE_TIER5_AXIOMS}
                 } catch (_) {}
             }
 
-            // Progressive Disclosure Skill Routing & Composition (Level 1 scan -> Level 2 load ONLY for selected ACTIVE skills)
+            // Progressive Disclosure Skill Routing & Composition (Level 1 scan -> Level 2/3 load ONLY for selected skills)
+            const skillTraceSteps = [];
             let skillPlan = null;
             if (this.skillComposer && context.disableSkills !== true && !context.harnessProbe) {
                 try {
-                    const activeSkillsCount = this.skillRegistry.listSkills({ status: 'ACTIVE' }).length;
-                    if (activeSkillsCount === 0 && context.autoBootstrapSkills === true && typeof this.skillEngine?.bootstrapVerifiedSkills === 'function') {
-                        await this.skillEngine.bootstrapVerifiedSkills();
+                    skillTraceSteps.push({ stage: 'TASK_CLASSIFICATION', at: new Date().toISOString(), domain: context.domain || evoPrep?.features?.domain || 'general' });
+                    if (context.forceSkillPayload) {
+                        const forced = context.forceSkillPayload;
+                        skillPlan = {
+                            composed: false,
+                            executionTopology: 'SINGLE_AGENT_WITH_SKILL',
+                            skills: [{
+                                id: forced.id,
+                                name: forced.name || forced.id,
+                                version: forced.version || '1.0.0',
+                                relevance: 1.0,
+                                confidence: 1.0,
+                                activationReason: 'runtime_validation_forced_skill',
+                                executionMode: forced.executionMode || 'TOOL_ASSISTED',
+                                disclosureLevel: 2,
+                                requiredTools: forced.requiredTools || [],
+                                requiredPermissions: forced.requiredPermissions || ['read_only'],
+                                instructions: forced.instructions || '',
+                                sections: forced.sections || {},
+                                loadedResources: forced.loadedResources || [],
+                                estimatedTokens: forced.estimatedLevel2Tokens || 450
+                            }],
+                            waves: [{ waveIndex: 1, parallelSafe: false, skillIds: [forced.id], skills: [forced] }],
+                            handoffs: [],
+                            totalLevel1Tokens: 60,
+                            totalLoadedTokens: 60 + (forced.estimatedLevel2Tokens || 450),
+                            disclosureMetrics: { l1LoadMs: 0, l2LoadMs: 1, l3LoadMs: 0, tokensBeforeLoad: 60, tokensAfterL2: 510, tokensAfterL3: 510, onDemandL3Triggered: false }
+                        };
+                    } else {
+                        const activeSkillsCount = this.skillRegistry.listSkills({ status: 'ACTIVE' }).length;
+                        skillTraceSteps.push({ stage: 'SKILL_DISCOVERY', at: new Date().toISOString(), activeSkillsCount });
+                        skillPlan = await this.skillComposer.compose(userRequest, {
+                            domain: context.domain || evoPrep?.features?.domain,
+                            maxSkills: context.maxSkills,
+                            allowedPermissions: context.allowedPermissions,
+                            availableTools: context.availableTools,
+                            loadLevel3: Boolean(context.loadSkillLevel3),
+                            forceMultiAgent: Boolean(context.forceMultiAgent)
+                        });
                     }
-                    skillPlan = await this.skillComposer.compose(userRequest, {
-                        domain: context.domain || evoPrep?.features?.domain,
-                        maxSkills: context.maxSkills,
-                        allowedPermissions: context.allowedPermissions,
-                        availableTools: context.availableTools,
-                        loadLevel3: Boolean(context.loadSkillLevel3)
+                    skillTraceSteps.push({
+                        stage: 'SKILL_ROUTING',
+                        at: new Date().toISOString(),
+                        selected: (skillPlan?.skills || []).map(s => s.id),
+                        topology: skillPlan?.executionTopology || 'SINGLE_AGENT'
                     });
                     context._skillCompositionPlan = skillPlan;
                     context.executionTopology = skillPlan.executionTopology;
@@ -850,12 +887,20 @@ ${CORE_TIER5_AXIOMS}
             if (hasActiveSkills) {
                 context.activeSkill = skillPlan.skills[0];
                 context._skillPromptBlock = this.skillComposer.formatSkillPromptBlock(skillPlan, { compact: dualGuidanceActive });
+                skillTraceSteps.push({
+                    stage: 'SKILL_LOADING',
+                    at: new Date().toISOString(),
+                    disclosureLevel: skillPlan.routing?.disclosureLevel || skillPlan.skills[0].disclosureLevel || 2,
+                    totalLevel1Tokens: skillPlan.totalLevel1Tokens,
+                    totalLoadedTokens: skillPlan.totalLoadedTokens,
+                    loadedReferences: skillPlan.skills.flatMap(s => (s.loadedResources || []).map(r => r.path))
+                });
                 context._contextArbitration = {
                     dualGuidanceActive,
                     skillChars: context._skillPromptBlock.length,
                     memoryChars: (context._evolutionPromptGuidance || '').length
                 };
-                this.log(`🧩 [SkillEngine] Selected ${skillPlan.skills.length} ACTIVE skill(s) [${skillPlan.skills.map(s => `${s.id}@${s.version}`).join(', ')}] | Topology=${skillPlan.executionTopology} | L1=${skillPlan.totalLevel1Tokens}tok -> Loaded=${skillPlan.totalLoadedTokens}tok | Arbitration=${dualGuidanceActive ? 'DUAL_COMPACT' : 'SINGLE'}`);
+                this.log(`🧩 [SkillEngine] Selected ${skillPlan.skills.length} skill(s) [${skillPlan.skills.map(s => `${s.id}@${s.version}:${s.executionMode || 'TOOL_ASSISTED'}`).join(', ')}] | Topology=${skillPlan.executionTopology} | L1=${skillPlan.totalLevel1Tokens}tok -> Loaded=${skillPlan.totalLoadedTokens}tok | Arbitration=${dualGuidanceActive ? 'DUAL_COMPACT' : 'SINGLE'}`);
             }
 
             const deadlineMs = taskStore.taskDeadlineMs;
@@ -865,7 +910,78 @@ ${CORE_TIER5_AXIOMS}
                 deadlineController = new AbortController();
                 context.signal = deadlineController.signal;
             }
-            const execPromise = this._executeInternal(userRequest, context, taskStore);
+            const useMultiAgentSkills = Boolean(
+                this.multiAgentSkillExecutor
+                && skillPlan?.multiAgentRequired === true
+                && !context._isSubAgentExecution
+                && context.disableMultiAgentSkills !== true
+                && !context.harnessProbe
+            );
+
+            const execPromise = useMultiAgentSkills
+                ? this.multiAgentSkillExecutor.executePlan({
+                    runId: taskId,
+                    userRequest,
+                    compositionPlan: skillPlan,
+                    sharedTokenBudget: context.tokenBudget || 90000,
+                    totalTimeoutMs: context.taskBudgetMs || 180000,
+                    signal: context.signal,
+                    workerRunner: async ({ skill, contract, signal }) => {
+                        const upstreamBlock = contract.inputData?.upstreamFindings?.length > 0
+                            ? `\n\n[UPSTREAM SPECIALIST FINDINGS]:\n${contract.inputData.upstreamFindings.map(u => `- ${u.agentId} (${u.skillId}, ev=${u.evidenceScore}): ${u.excerpt}`).join('\n')}`
+                            : '';
+                        const subRes = await this.execute(`${contract.assignedTask}${upstreamBlock}`, {
+                            ...context,
+                            taskId: `${taskId}_${contract.agentId}`,
+                            parentWorkId: taskId,
+                            agentRole: contract.agentId,
+                            _isSubAgentExecution: true,
+                            forceSkillPayload: skill,
+                            allowedTools: contract.permissions.allowedTools,
+                            allowedPermissions: contract.permissions.allowedPermissions,
+                            tokenBudget: contract.tokenBudget,
+                            taskBudgetMs: contract.deadlineMs,
+                            maxToolIterations: Math.min(Number(context.maxToolIterations || 6), 6),
+                            disableEvolution: true,
+                            signal
+                        });
+                        if (Array.isArray(subRes?.llmCallEvidence) && subRes.llmCallEvidence.length > 0) {
+                            taskStore.llmCallEvidence.push(...subRes.llmCallEvidence);
+                        }
+                        if (subRes?.modelUsed && !taskStore.modelUsed) taskStore.modelUsed = subRes.modelUsed;
+                        if (subRes?.provider && !taskStore.provider) taskStore.provider = subRes.provider;
+                        if (subRes?.modelConfig && !taskStore.modelConfig) taskStore.modelConfig = subRes.modelConfig;
+                        const rawTcs = Array.isArray(subRes?.toolCalls) ? subRes.toolCalls : [];
+                        const allowedSet = new Set((contract.permissions.allowedTools || []).map(t => String(t).toUpperCase()));
+                        const executedAllowedTcs = rawTcs.filter(tc => tc && tc.status !== 'denied' && allowedSet.has(String(tc.name || tc.tool || '').toUpperCase()));
+                        const blockedTcs = rawTcs.filter(tc => tc && (tc.status === 'denied' || !allowedSet.has(String(tc.name || tc.tool || '').toUpperCase())));
+                        return {
+                            success: Boolean(subRes?.success !== false && String(subRes?.result || '').trim().length > 0),
+                            output: String(subRes?.result || ''),
+                            toolsUsed: executedAllowedTcs.map(tc => tc?.name || tc?.tool).filter(Boolean),
+                            toolCallRecords: executedAllowedTcs,
+                            evidenceItems: Array.isArray(subRes?.evidence) ? subRes.evidence : [],
+                            blockedUnauthorizedTools: blockedTcs.map(tc => tc?.name || tc?.tool).filter(Boolean),
+                            tokens: Number(subRes?.stats?.taskUsage?.totalTokens || subRes?.stats?.totalTokens || 0),
+                            evidenceScore: Number(subRes?.verificationReport?.evidenceScore || subRes?.evidenceScore || 0),
+                            evidenceVerified: Boolean(subRes?.verificationReport?.evidenceVerified),
+                            error: subRes?.error || null
+                        };
+                    }
+                }).then(maRes => ({
+                    success: maRes.success,
+                    status: maRes.success ? 'COMPLETED' : 'FAILED',
+                    mode: maRes.executionTopology,
+                    result: maRes.result,
+                    toolCalls: maRes.toolCalls,
+                    evidence: maRes.evidence || [],
+                    multiAgentExecution: maRes,
+                    stats: {
+                        taskUsage: { totalTokens: maRes.totalTokens },
+                        totalTokens: maRes.totalTokens
+                    }
+                }))
+                : this._executeInternal(userRequest, context, taskStore);
             let result;
             if (deadlineMs) {
                 const remainMs = Math.max(100, deadlineMs - Date.now());
@@ -977,18 +1093,66 @@ ${CORE_TIER5_AXIOMS}
                 } catch (_) {}
             }
 
-            // Record runtime telemetry for active skills used during this execution
+            // Record complete 15-field SkillRuntimeContext & executionTrace for active skills
             if (skillPlan && result && typeof result === 'object') {
                 const usedSkillIds = skillPlan.skills.map(s => s.id);
+                const primarySkill = skillPlan.skills[0] || null;
                 const skillVer = Boolean(usedSkillIds.length > 0 && verificationReport?.evidenceVerified);
+                const toolsUsedNames = Array.isArray(result.toolCalls)
+                    ? result.toolCalls.map(tc => tc?.name || tc?.tool).filter(Boolean)
+                    : [];
+                const totalTokens = Number(result?.stats?.taskUsage?.totalTokens || result?.stats?.totalTokens || 0);
+                const estCostUsd = Math.round((totalTokens / 1e6) * 0.12 * 1e6) / 1e6;
+                const loadedReferences = skillPlan.skills.flatMap(s => (s.loadedResources || []).map(r => r.path));
+                const selectedProcedures = skillPlan.skills.map(s => ({
+                    skillId: s.id,
+                    executionMode: s.executionMode || 'TOOL_ASSISTED',
+                    procedurePreview: String(s.sections?.Procedure || '').slice(0, 220)
+                }));
+                skillTraceSteps.push(
+                    { stage: 'SKILL_EXECUTION', at: new Date().toISOString(), mode: primarySkill?.executionMode || 'SINGLE_AGENT', multiAgentUsed: Boolean(result.multiAgentExecution) },
+                    { stage: 'TOOL_EXECUTION', at: new Date().toISOString(), toolsUsed: toolsUsedNames },
+                    { stage: 'RESULT_VERIFICATION', at: new Date().toISOString(), evidenceVerified: Boolean(verificationReport?.evidenceVerified), evidenceScore: verificationReport?.evidenceScore ?? null },
+                    { stage: 'EXPERIENCE_CAPTURE', at: new Date().toISOString(), episodeId: result?.evolutionSummary?.episodeId || null, experienceValidated: Boolean(result?.evolutionSummary?.experienceValidated) }
+                );
+                const runtimeContext = primarySkill ? {
+                    skillId: primarySkill.id,
+                    skillVersion: primarySkill.version,
+                    activationReason: primarySkill.activationReason || 'router_match',
+                    executionMode: primarySkill.executionMode || 'TOOL_ASSISTED',
+                    selectedProcedures,
+                    loadedReferences,
+                    toolsUsed: toolsUsedNames,
+                    requiredPermissions: primarySkill.requiredPermissions || [],
+                    executionSteps: skillTraceSteps,
+                    intermediateResults: result.multiAgentExecution?.agentResults
+                        ? result.multiAgentExecution.agentResults.map(a => ({ agent: a.agentId, skillId: a.skillId, passed: a.success, evidenceScore: a.evidenceScore }))
+                        : (result.toolCalls || []).slice(0, 8).map(tc => ({ tool: tc.name || tc.tool, success: tc.success !== false })),
+                    finalOutput: String(result.result || result.output || '').slice(0, 400),
+                    verificationResult: {
+                        taskCompleted: Boolean(verificationReport?.taskCompleted),
+                        outputValidated: Boolean(verificationReport?.outputValidated),
+                        evidenceVerified: Boolean(verificationReport?.evidenceVerified),
+                        evidenceScore: verificationReport?.evidenceScore ?? null
+                    },
+                    tokenUsage: totalTokens,
+                    latencyMs: dtMs,
+                    costUsd: estCostUsd,
+                    failureReason: result.success === false ? (result.error || result.status || 'execution_failed') : null
+                } : null;
+
                 result.skillExecution = {
                     executionTopology: skillPlan.executionTopology,
-                    selectedSkills: skillPlan.skills.map(s => ({ id: s.id, name: s.name, version: s.version, relevance: s.relevance })),
+                    executionMode: primarySkill?.executionMode || 'SINGLE_AGENT',
+                    selectedSkills: skillPlan.skills.map(s => ({ id: s.id, name: s.name, version: s.version, relevance: s.relevance, executionMode: s.executionMode || 'TOOL_ASSISTED' })),
                     waves: skillPlan.waves.map(w => ({ waveIndex: w.waveIndex, parallelSafe: w.parallelSafe, skillIds: w.skillIds })),
-                    disclosureLevel: usedSkillIds.length > 0 ? (context.loadSkillLevel3 ? 3 : 2) : 1,
+                    disclosureLevel: skillPlan.routing?.disclosureLevel || (usedSkillIds.length > 0 ? (loadedReferences.length > 0 ? 3 : 2) : 1),
                     totalLevel1Tokens: skillPlan.totalLevel1Tokens,
                     totalLoadedTokens: skillPlan.totalLoadedTokens,
-                    skillValidated: skillVer
+                    disclosureMetrics: skillPlan.routing?.disclosureMetrics || skillPlan.disclosureMetrics || null,
+                    skillValidated: skillVer,
+                    runtimeContext,
+                    executionTrace: skillTraceSteps
                 };
                 if (!this.fetch || this._isolatedBaseDir) {
                     for (const skId of usedSkillIds) {
@@ -996,7 +1160,7 @@ ${CORE_TIER5_AXIOMS}
                             this.skillRegistry.recordRuntimeOutcome(skId, {
                                 success: Boolean(result.success),
                                 evidenceVerified: Boolean(verificationReport?.evidenceVerified),
-                                tokens: Number(result?.stats?.taskUsage?.totalTokens || 0),
+                                tokens: totalTokens,
                                 latencyMs: dtMs
                             });
                         } catch (_) {}
@@ -3608,6 +3772,24 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                         success: false,
                         error: `LOOP GUARD: You already executed ${tc.name} with these exact arguments and received the same output. Do NOT repeat identical tool calls. Pivot immediately: change your search query keywords, read a different primary URL/section, inspect the saved artifact, or write Python code (RUN_CODE) to compute/verify from the data you already collected.`
                     }));
+                } else if (Array.isArray(payload?.context?.allowedTools) && payload.context.allowedTools.length > 0) {
+                    const allowedSet = new Set(payload.context.allowedTools.map(t => String(t).toUpperCase()));
+                    const blockedCalls = toolCalls.filter(tc => !allowedSet.has(String(tc.name || '').toUpperCase()));
+                    if (blockedCalls.length > 0) {
+                        const allowedCalls = toolCalls.filter(tc => allowedSet.has(String(tc.name || '').toUpperCase()));
+                        const executedAllowed = allowedCalls.length > 0
+                            ? await this.toolExecutor.executeTools(allowedCalls, { ...payload?.context, agentRole, signal: externalSignal })
+                            : [];
+                        const deniedResults = blockedCalls.map(tc => ({
+                            tool: tc.name,
+                            status: 'denied',
+                            success: false,
+                            error: `LEAST_PRIVILEGE_DENIED: Specialist agent [${agentRole}] is restricted to tools [${payload.context.allowedTools.join(', ')}] and cannot invoke ${tc.name}.`
+                        }));
+                        toolResults = [...executedAllowed, ...deniedResults];
+                    } else {
+                        toolResults = await this.toolExecutor.executeTools(toolCalls, { ...payload?.context, agentRole, signal: externalSignal });
+                    }
                 } else {
                     toolResults = await this.toolExecutor.executeTools(toolCalls, { ...payload?.context, agentRole, signal: externalSignal });
                 }

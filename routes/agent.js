@@ -666,10 +666,60 @@ function registerAgentRoutes(app, ctx) {
     app.post('/api/skills/bootstrap', async (req, res) => {
         try {
             const { globalOrchestrator } = getOrchestrator();
-            const results = await globalOrchestrator.skillEngine.bootstrapVerifiedSkills();
-            res.json({ success: true, results });
+            const runRuntime = req.body?.runRuntimeValidation === true;
+            const executor = runRuntime
+                ? globalOrchestrator.skillEngine.createOrchestratorSkillRuntimeExecutor(globalOrchestrator, {
+                    model: req.body?.model,
+                    maxToolIterations: req.body?.maxToolIterations || 6
+                })
+                : null;
+            const results = await globalOrchestrator.skillEngine.bootstrapVerifiedSkills({ executor });
+            res.json({
+                success: true,
+                validationScope: runRuntime ? 'RUNTIME_VALIDATION' : 'STATIC_AUDIT_ONLY',
+                results
+            });
         } catch (err) {
             res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/:skillId/audit', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const report = await globalOrchestrator.skillEvaluator.runStaticAudit(req.params.skillId, {
+                autoTransition: req.body?.autoTransition !== false
+            });
+            res.json({ success: true, report, status: globalOrchestrator.skillRegistry.getSkill(req.params.skillId)?.status });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/:skillId/validate-runtime', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const executor = globalOrchestrator.skillEngine.createOrchestratorSkillRuntimeExecutor(globalOrchestrator, {
+                model: req.body?.model,
+                maxToolIterations: req.body?.maxToolIterations || 6
+            });
+            const report = await globalOrchestrator.skillEvaluator.runRuntimeValidation(req.params.skillId, {
+                executor,
+                autoTransition: true,
+                autoApprove: req.body?.autoApprove !== false
+            });
+            if (report.passed && req.body?.activate === true) {
+                const cur = globalOrchestrator.skillRegistry.getSkill(req.params.skillId);
+                if (cur?.status === 'APPROVED') {
+                    globalOrchestrator.skillRegistry.transitionStatus(req.params.skillId, 'ACTIVE', {
+                        evalReport: report,
+                        reason: 'Activated via /api/skills/:skillId/validate-runtime'
+                    });
+                }
+            }
+            res.json({ success: true, report, status: globalOrchestrator.skillRegistry.getSkill(req.params.skillId)?.status });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
         }
     });
 

@@ -11,6 +11,30 @@ const { tokenizeNormalized, jaccardAndCosineSimilarity } = require('../evolution
 const { SKILL_STATUS } = require('./SkillRegistry');
 const { estimateTokens } = require('./SkillLoader');
 
+const SKILL_EXECUTION_MODES = Object.freeze({
+    PROMPT_GUIDED: 'PROMPT_GUIDED',
+    TOOL_ASSISTED: 'TOOL_ASSISTED',
+    WORKFLOW_EXECUTION: 'WORKFLOW_EXECUTION',
+    MULTI_AGENT_COMPOSITION: 'MULTI_AGENT_COMPOSITION'
+});
+
+function selectSkillExecutionMode(skill = {}, taskText = '', { selectedCount = 1, hasDependencies = false, forceMultiAgent = false } = {}) {
+    const prompt = String(taskText || '');
+    const multiAgentSignal = forceMultiAgent || /\b(?:multi[\s-]?agent|specialist\s+agents?|audit\s+.*\s+security\s+.*\s+benchmark|parallel\s+specialists?|research\s+agent|security\s+agent|code\s+audit\s+agent)\b/i.test(prompt);
+    if (selectedCount >= 2 && (multiAgentSignal || (selectedCount >= 3 && prompt.length >= 100))) {
+        return SKILL_EXECUTION_MODES.MULTI_AGENT_COMPOSITION;
+    }
+    const procText = String(skill?.sections?.Procedure || skill?.instructions || '');
+    const numberedSteps = (procText.match(/^\s*\d+\.\s+/gm) || []).length;
+    if (hasDependencies || numberedSteps >= 3 || selectedCount >= 2) {
+        return SKILL_EXECUTION_MODES.WORKFLOW_EXECUTION;
+    }
+    if (Array.isArray(skill?.requiredTools) && skill.requiredTools.length > 0) {
+        return SKILL_EXECUTION_MODES.TOOL_ASSISTED;
+    }
+    return SKILL_EXECUTION_MODES.PROMPT_GUIDED;
+}
+
 function wordBoundaryMatch(text, phrase) {
     const clean = String(phrase || '').trim().toLowerCase();
     if (!clean) return false;
@@ -61,12 +85,14 @@ class SkillRouter {
         const allowedPermissions = Array.isArray(context.allowedPermissions) ? context.allowedPermissions : this.defaultAllowedPermissions;
         const maxSkills = Math.max(1, Number(context.maxSkills || this.maxSelectedSkills));
         const allowNonActive = Boolean(context.allowNonActiveForEval);
+        const l1StartMs = Date.now();
         const skills = this.registry.listSkills({
             status: allowNonActive ? null : SKILL_STATUS.ACTIVE,
             includeAllStatuses: allowNonActive
         });
 
         const totalLevel1Tokens = skills.reduce((s, sk) => s + estimateTokens(`${sk.name} ${sk.description}`), 0);
+        const l1LoadMs = Date.now() - l1StartMs;
         if (!prompt || skills.length === 0) {
             return {
                 selectedSkills: [],
@@ -75,6 +101,15 @@ class SkillRouter {
                 disclosureLevel: 1,
                 totalLevel1Tokens,
                 totalLoadedTokens: totalLevel1Tokens,
+                disclosureMetrics: {
+                    l1LoadMs,
+                    l2LoadMs: 0,
+                    l3LoadMs: 0,
+                    tokensBeforeLoad: totalLevel1Tokens,
+                    tokensAfterL2: totalLevel1Tokens,
+                    tokensAfterL3: totalLevel1Tokens,
+                    onDemandL3Triggered: false
+                },
                 declinedReason: !prompt ? 'empty_prompt' : 'no_active_skills'
             };
         }
@@ -169,38 +204,91 @@ class SkillRouter {
             } catch (_) {}
         }
 
-        // Progressive Disclosure Level 2: load SKILL.md ONLY for selected skills!
+        // Progressive Disclosure Level 2 (+ selective on-demand Level 3 when reference keywords match)
         const selectedWithL2 = [];
         let loadedL2Tokens = 0;
+        let loadedL3Tokens = 0;
+        let l2LoadMs = 0;
+        let l3LoadMs = 0;
+        let onDemandL3Triggered = false;
+        const promptLower = prompt.toLowerCase();
+
         for (const pick of finalPicked) {
             try {
-                const lvl = context.loadLevel3 ? 3 : 2;
-                const payload = this.registry.loadSkillProgressive(pick.id, lvl, {
+                const rec = this.registry.getSkill(pick.id);
+                const refs = rec?.supportingResources?.references || [];
+                const refMatched = refs.some(rf => {
+                    const stem = String(rf).replace(/^references[\\/]/i, '').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toLowerCase();
+                    return stem.split(/\s+/).some(w => w.length >= 4 && promptLower.includes(w));
+                });
+                const shouldLoadL3 = Boolean(context.loadLevel3 || refMatched);
+                const tL2 = Date.now();
+                const payloadL2 = this.registry.loadSkillProgressive(pick.id, 2, {
                     allowNonActive,
                     allowedPermissions,
                     taskQuery: prompt
                 });
-                loadedL2Tokens += Number(payload.estimatedLevel2Tokens || 0) + Number(payload.estimatedLevel3Tokens || 0);
+                l2LoadMs += (Date.now() - tL2);
+                loadedL2Tokens += Number(payloadL2.estimatedLevel2Tokens || 0);
+
+                let loadedResources = [];
+                let l3Tok = 0;
+                if (shouldLoadL3) {
+                    const tL3 = Date.now();
+                    const payloadL3 = this.registry.loadSkillProgressive(pick.id, 3, {
+                        allowNonActive,
+                        allowedPermissions,
+                        taskQuery: prompt
+                    });
+                    l3LoadMs += (Date.now() - tL3);
+                    loadedResources = payloadL3.loadedResources || [];
+                    l3Tok = Number(payloadL3.estimatedLevel3Tokens || 0);
+                    loadedL3Tokens += l3Tok;
+                    if (loadedResources.length > 0) onDemandL3Triggered = true;
+                }
+
+                const executionMode = selectSkillExecutionMode(
+                    { ...pick, sections: payloadL2.sections, instructions: payloadL2.instructions },
+                    prompt,
+                    {
+                        selectedCount: finalPicked.length,
+                        hasDependencies: (pick.dependencies || []).length > 0,
+                        forceMultiAgent: Boolean(context.forceMultiAgent)
+                    }
+                );
+
                 selectedWithL2.push({
                     ...pick,
-                    disclosureLevel: lvl,
-                    instructions: payload.instructions,
-                    sections: payload.sections,
-                    loadedResources: payload.loadedResources || [],
-                    estimatedTokens: Number(payload.estimatedLevel2Tokens || 0) + Number(payload.estimatedLevel3Tokens || 0)
+                    activationReason: `kw=[${(pick.kwHits || []).join(',')}] intent=${pick.intentScore} semantic=${pick.semanticScore} rel=${pick.relevance}`,
+                    executionMode,
+                    disclosureLevel: shouldLoadL3 && loadedResources.length > 0 ? 3 : 2,
+                    instructions: payloadL2.instructions,
+                    sections: payloadL2.sections,
+                    loadedResources,
+                    estimatedTokens: Number(payloadL2.estimatedLevel2Tokens || 0) + l3Tok
                 });
             } catch (loadErr) {
                 rejectedSkills.push({ id: pick.id, name: pick.name, relevance: pick.relevance, confidence: pick.confidence, reasons: [`load_failed:${loadErr.message}`] });
             }
         }
 
+        const highestLevel = selectedWithL2.some(s => s.disclosureLevel === 3) ? 3 : (selectedWithL2.length > 0 ? 2 : 1);
         return {
             selectedSkills: selectedWithL2,
             rejectedSkills,
             detectedIntents,
-            disclosureLevel: selectedWithL2.length > 0 ? (context.loadLevel3 ? 3 : 2) : 1,
+            disclosureLevel: highestLevel,
             totalLevel1Tokens,
-            totalLoadedTokens: totalLevel1Tokens + loadedL2Tokens,
+            totalLoadedTokens: totalLevel1Tokens + loadedL2Tokens + loadedL3Tokens,
+            disclosureMetrics: {
+                l1LoadMs,
+                l2LoadMs,
+                l3LoadMs,
+                tokensBeforeLoad: totalLevel1Tokens,
+                tokensAfterL2: totalLevel1Tokens + loadedL2Tokens,
+                tokensAfterL3: totalLevel1Tokens + loadedL2Tokens + loadedL3Tokens,
+                onDemandL3Triggered
+            },
             declinedReason: selectedWithL2.length === 0 ? 'no_skill_met_threshold_or_permissions' : null
         };
     }
@@ -208,6 +296,8 @@ class SkillRouter {
 
 module.exports = {
     SkillRouter,
+    SKILL_EXECUTION_MODES,
+    selectSkillExecutionMode,
     wordBoundaryMatch,
     classifyTaskIntents
 };

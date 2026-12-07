@@ -9,6 +9,15 @@
 
 'use strict';
 
+const EXECUTION_TOPOLOGIES = Object.freeze({
+    SINGLE_AGENT: 'SINGLE_AGENT',
+    SINGLE_AGENT_WITH_SKILL: 'SINGLE_AGENT_WITH_SKILL',
+    MULTIPLE_SKILLS_SEQUENTIAL: 'MULTIPLE_SKILLS_SEQUENTIAL',
+    MULTIPLE_SKILLS_PARALLEL: 'MULTIPLE_SKILLS_PARALLEL',
+    MULTI_AGENT: 'MULTI_AGENT',
+    DYNAMIC_DAG_MULTI_AGENT: 'DYNAMIC_DAG_MULTI_AGENT'
+});
+
 class SkillComposer {
     /**
      * @param {import('./SkillRegistry').SkillRegistry} registry
@@ -98,11 +107,13 @@ class SkillComposer {
             }
         }
 
-        // Topological wave scheduling (Kahn's algorithm; parallel wave when no inter-dependency)
+        // Topological wave scheduling with explicit Cycle Detection (Kahn's algorithm)
         const nodes = Array.from(byId.values());
         const remaining = new Set(nodes.map(n => n.id));
         const completed = new Set();
         const waves = [];
+        let cycleDetected = false;
+        const cycleNodes = [];
 
         while (remaining.size > 0) {
             const ready = [];
@@ -112,7 +123,8 @@ class SkillComposer {
                 if (unmet.length === 0) ready.push(node);
             }
             if (ready.length === 0) {
-                // Break cyclic dependency deterministically
+                cycleDetected = true;
+                cycleNodes.push(...Array.from(remaining));
                 ready.push(byId.get(Array.from(remaining)[0]));
             }
             const allReadOnly = ready.every(n => (n.requiredPermissions || []).every(p => p === 'read_only' || p === 'web_read' || p === 'file_read'));
@@ -128,7 +140,7 @@ class SkillComposer {
             }
         }
 
-        // Intermediate handoff contracts between sequential waves
+        // Structured inter-wave handoff contracts
         const handoffs = [];
         for (let i = 0; i < waves.length - 1; i++) {
             handoffs.push({
@@ -136,22 +148,47 @@ class SkillComposer {
                 toWave: waves[i + 1].waveIndex,
                 fromSkills: waves[i].skillIds,
                 toSkills: waves[i + 1].skillIds,
-                artifactContract: `verified_findings_wave_${waves[i].waveIndex}`
+                artifactContract: `verified_findings_wave_${waves[i].waveIndex}`,
+                requiredEvidence: 'Tool-verified outputs from upstream wave'
             });
         }
 
-        const executionTopology = nodes.length === 1
-            ? 'SINGLE_AGENT_WITH_SKILL'
-            : (waves.length > 1 ? 'DYNAMIC_DAG_SKILL_COMPOSITION' : 'MULTI_SKILL_AGENT');
+        // Intelligent 6-topology selection (never spawns multi-agent unnecessarily when 1 agent + skill is optimal)
+        const explicitMultiAgentSignal = Boolean(
+            context.forceMultiAgent === true
+            || /\b(?:multi[\s-]?agent|specialist\s+agents?|parallel\s+specialists?|research\s+agent|security\s+agent|code\s+audit\s+agent|benchmark\s+agent)\b/i.test(taskText || '')
+        );
+        const multiDomainSpecialistNeed = nodes.length >= 2 && (
+            explicitMultiAgentSignal
+            || (nodes.length >= 3 && String(taskText || '').length >= 130)
+            || nodes.some(n => n.executionMode === 'MULTI_AGENT_COMPOSITION')
+        );
+
+        let executionTopology = EXECUTION_TOPOLOGIES.SINGLE_AGENT_WITH_SKILL;
+        if (nodes.length === 1) {
+            executionTopology = EXECUTION_TOPOLOGIES.SINGLE_AGENT_WITH_SKILL;
+        } else if (multiDomainSpecialistNeed) {
+            executionTopology = waves.length > 1
+                ? EXECUTION_TOPOLOGIES.DYNAMIC_DAG_MULTI_AGENT
+                : EXECUTION_TOPOLOGIES.MULTI_AGENT;
+        } else {
+            executionTopology = waves.length > 1
+                ? EXECUTION_TOPOLOGIES.MULTIPLE_SKILLS_SEQUENTIAL
+                : EXECUTION_TOPOLOGIES.MULTIPLE_SKILLS_PARALLEL;
+        }
 
         return {
             composed: nodes.length > 1,
             executionTopology,
+            multiAgentRequired: executionTopology === EXECUTION_TOPOLOGIES.MULTI_AGENT || executionTopology === EXECUTION_TOPOLOGIES.DYNAMIC_DAG_MULTI_AGENT,
+            cycleDetected,
+            cycleNodes,
             skills: nodes,
             waves,
             handoffs,
             totalLevel1Tokens: routing.totalLevel1Tokens,
             totalLoadedTokens: routing.totalLevel1Tokens + nodes.reduce((s, n) => s + Number(n.estimatedTokens || 0), 0),
+            disclosureMetrics: routing.disclosureMetrics || null,
             routing
         };
     }
@@ -212,4 +249,4 @@ class SkillComposer {
     }
 }
 
-module.exports = { SkillComposer };
+module.exports = { SkillComposer, EXECUTION_TOPOLOGIES };

@@ -20,6 +20,7 @@ const {
 const { HarnessReflection, sanitizeDomainSlug, assertNoAnswerOrGraderLeak } = require('./HarnessReflection');
 const {
     HarnessProposer,
+    HARNESS_OPTIMIZATION_DOMAINS,
     createDynamicLlmProposer,
     assessOptimizationComplexity,
     parseLlmProposalJson,
@@ -97,6 +98,7 @@ module.exports = {
     HarnessOptimizationStateManager,
     BackgroundOptimizationScheduler,
     HARNESS_COMPONENT_NAMES,
+    HARNESS_OPTIMIZATION_DOMAINS,
     ALWAYS_ON_COMPONENTS,
     FORBIDDEN_SECURITY_EDIT_PATTERNS,
     SECURITY_RUNTIME_VIOLATION_PATTERNS,

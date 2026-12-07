@@ -15,7 +15,7 @@ const {
     jaccardAndCosineSimilarity
 } = require('./UnifiedMemorySystem');
 const { CognitiveAdapter } = require('./CognitiveAdapter');
-const { MetaLearningEngine, STRATEGY_CATALOG, inferStructuralSchema } = require('./MetaLearningEngine');
+const { MetaLearningEngine, STRATEGY_CATALOG, PRINCIPLE_STATUS, inferStructuralSchema } = require('./MetaLearningEngine');
 const { ToolRecoveryRouter, ERROR_TAXONOMY, PROMPT_INJECTION_PATTERNS } = require('./ToolRecoveryRouter');
 const { AgentWorkManager, WORK_STATES, TERMINAL_WORK_STATES } = require('./AgentWorkManager');
 const {
@@ -82,6 +82,7 @@ module.exports = {
     CognitiveAdapter,
     MetaLearningEngine,
     STRATEGY_CATALOG,
+    PRINCIPLE_STATUS,
     inferStructuralSchema,
     ToolRecoveryRouter,
     ERROR_TAXONOMY,

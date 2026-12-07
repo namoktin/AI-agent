@@ -17,6 +17,12 @@ const { EvidenceQualityAssessor } = require('../harness/EvidenceQualityAssessor'
 const { atomicWriteJson, readJsonSafe } = require('../harness/HarnessLifecycle');
 const { tokenizeNormalized, jaccardAndCosineSimilarity, EPISTEMIC_STATES } = require('./UnifiedMemorySystem');
 
+const PRINCIPLE_STATUS = Object.freeze({
+    CANDIDATE_PRINCIPLE: 'CANDIDATE_PRINCIPLE',
+    VALIDATED_PRINCIPLE: 'VALIDATED_PRINCIPLE',
+    REJECTED_PRINCIPLE: 'REJECTED_PRINCIPLE'
+});
+
 const STRATEGY_CATALOG = Object.freeze({
     fast_direct: { executionMode: 'fast', enableConsensus: false, verifyEvidence: false, estimatedCostTier: 1 },
     adaptive_standard: { executionMode: 'adaptive', enableConsensus: false, verifyEvidence: true, estimatedCostTier: 2 },
@@ -272,12 +278,120 @@ class MetaLearningEngine {
     }
 
     /**
+     * Phase 5: Explicit 6-factor Memory Applicability Evaluator (NEVER applies memory by keyword match alone!):
+     *  - taskSimilarity, contextCompatibility, evidenceReliability, principleConfidence, applicability, knownLimitations
+     */
+    evaluateMemoryApplicability(item = {}, taskText = '', features = {}) {
+        const qTokens = features.tokens || tokenizeNormalized(taskText);
+        const itemTokens = item.tokens || tokenizeNormalized(`${item.condition || ''} ${item.actionPrinciple || ''} ${item.goal || ''} ${item.lesson || ''} ${(item.workflowSteps || []).join(' ')}`);
+        const taskSimilarity = Math.round(jaccardAndCosineSimilarity(qTokens, itemTokens) * 1000) / 1000;
+
+        const targetSchema = features.structuralSchema || inferStructuralSchema(taskText, features);
+        const itemSchema = item.structuralSchema || inferStructuralSchema(`${item.condition || ''} ${item.actionPrinciple || ''}`, item);
+        const schemaBonus = itemSchema === targetSchema ? 0.50 : 0;
+        const modalityBonus = item.modality && item.modality === features.modality ? 0.25 : 0;
+        const domainBonus = (item.domain === features.domain || (Array.isArray(item.transferDomains) && item.transferDomains.includes(features.domain))) ? 0.15 : 0;
+        const cognitiveFeatureBonus = (
+            (item.quantitativeNeed && features.quantitativeNeed ? 0.18 : 0)
+            + (item.externalLookupNeed && features.externalLookupNeed ? 0.18 : 0)
+            + (item.multiHopNeed && features.multiHopNeed ? 0.12 : 0)
+        );
+        const baseApp = this.assessApplicability(item, features);
+        const contextCompatibility = baseApp.applicable
+            ? Math.min(1, Math.round((schemaBonus + modalityBonus + domainBonus + cognitiveFeatureBonus) * 1000) / 1000)
+            : 0.1;
+
+        const evidenceReliability = item.verified
+            ? Math.min(1, Math.max(0.65, Number(item.evidenceScore || item.confidence || 0.8)))
+            : Math.min(0.45, Number(item.evidenceScore || 0.3));
+        const principleConfidence = Math.min(1, Math.max(0, Number(item.confidence ?? 0.5)));
+
+        const knownLimitations = [
+            ...(Array.isArray(item.knownLimitations) ? item.knownLimitations : []),
+            ...(baseApp.warnings || [])
+        ];
+        if (item.domain && features.domain && item.domain !== features.domain) {
+            knownLimitations.push(`cross_domain_transfer:${item.domain}->${features.domain}`);
+        }
+        if (item.principleStatus === PRINCIPLE_STATUS.REJECTED_PRINCIPLE || item.quarantined) {
+            knownLimitations.push('principle_rejected_or_quarantined');
+        }
+
+        const applicabilityScore = Math.round((
+            contextCompatibility * 0.40
+            + evidenceReliability * 0.25
+            + principleConfidence * 0.20
+            + taskSimilarity * 0.15
+        ) * 1000) / 1000;
+
+        const applicable = Boolean(
+            baseApp.applicable
+            && item.principleStatus !== PRINCIPLE_STATUS.REJECTED_PRINCIPLE
+            && !item.quarantined
+            && evidenceReliability >= 0.65
+            && contextCompatibility >= 0.20
+            && applicabilityScore >= 0.42
+        );
+
+        return {
+            taskSimilarity,
+            contextCompatibility,
+            evidenceReliability,
+            principleConfidence,
+            applicability: applicabilityScore,
+            applicable,
+            knownLimitations
+        };
+    }
+
+    /**
+     * Record cross-task validation result for a Transfer Principle (promoting to VALIDATED_PRINCIPLE
+     * or quarantining into REJECTED_PRINCIPLE when transfer degrades outcomes).
+     */
+    recordPrincipleValidationOutcome(principleId, { taskId, domain = 'general', passed = false, evidenceVerified = false, evidenceScore = 0 } = {}) {
+        const principles = this._readPrinciples();
+        const target = principles.find(p => p.principleId === principleId);
+        if (!target) return null;
+
+        target.validationTasks = Array.isArray(target.validationTasks) ? target.validationTasks : [];
+        target.validationResults = Array.isArray(target.validationResults) ? target.validationResults : [];
+        if (taskId && !target.validationTasks.includes(taskId)) target.validationTasks.push(taskId);
+        target.validationResults.push({
+            taskId: taskId || `val_${Date.now()}`,
+            domain,
+            passed: Boolean(passed),
+            evidenceVerified: Boolean(evidenceVerified),
+            evidenceScore: Number(evidenceScore || 0),
+            at: new Date().toISOString()
+        });
+
+        const total = target.validationResults.length;
+        const verifiedWins = target.validationResults.filter(r => r.passed && r.evidenceVerified).length;
+        const winRate = total > 0 ? verifiedWins / total : 0;
+
+        if (total >= 2 && winRate < 0.40) {
+            target.principleStatus = PRINCIPLE_STATUS.REJECTED_PRINCIPLE;
+            target.principleValidated = false;
+            target.quarantined = true;
+            target.knownLimitations = Array.from(new Set([...(target.knownLimitations || []), `rejected_on_domain:${domain}_winRate=${Math.round(winRate * 100)}%`]));
+        } else if (verifiedWins >= 1 && winRate >= 0.50) {
+            target.principleStatus = PRINCIPLE_STATUS.VALIDATED_PRINCIPLE;
+            target.principleValidated = true;
+            target.verified = true;
+            target.confidence = Math.min(0.98, Math.round((target.confidence * 0.7 + Math.max(0.75, winRate) * 0.3) * 1000) / 1000);
+        }
+        target.updatedAt = new Date().toISOString();
+        this._writePrinciples(principles);
+        return target;
+    }
+
+    /**
      * Retrieve generalized cross-task principles matching task features/modality even across unseen domains!
      */
     retrieveTransferablePrinciples(taskText, features = {}, limit = 4, options = {}) {
         const cleanMode = Boolean(options.cleanMode || options.benchmarkCleanMode || this.memory.benchmarkCleanMode);
         const principles = this._readPrinciples().filter(p => {
-            if (p.quarantined) return false;
+            if (p.quarantined || p.principleStatus === PRINCIPLE_STATUS.REJECTED_PRINCIPLE) return false;
             // P0.1 Strict Evidence-Gated Retrieval: only verified principles may transfer as proven methodology
             if (!p.verified || p.principleValidated === false || p.knowledgeTier === 'CANDIDATE_PRINCIPLE') return false;
             if (cleanMode && (p.provenance === 'SEEDED' || p.provenance === 'DEV_PROVIDED' || p.provenance === 'PRIOR_KNOWLEDGE')) return false;
@@ -289,6 +403,7 @@ class MetaLearningEngine {
         const targetSchema = features.structuralSchema || inferStructuralSchema(taskText, features);
         const scored = principles.map(p => {
             const pSchema = p.structuralSchema || inferStructuralSchema(`${p.condition} ${p.actionPrinciple}`, p);
+            const appReport = this.evaluateMemoryApplicability({ ...p, structuralSchema: pSchema }, taskText, { ...features, tokens: qTokens, structuralSchema: targetSchema });
             const schemaMatch = pSchema === targetSchema ? 0.34 : 0;
             const transferDomainMatch = Array.isArray(p.transferDomains) && p.transferDomains.includes(features.domain) ? 0.14 : 0;
             const featureOverlap = [
@@ -299,12 +414,17 @@ class MetaLearningEngine {
                 p.reasoningDepth === features.reasoningDepth ? 0.08 : 0
             ].reduce((a, b) => a + b, 0);
 
-            const lexicalSim = jaccardAndCosineSimilarity(qTokens, p.tokens || tokenizeNormalized(`${p.condition} ${p.actionPrinciple} ${p.failureAvoidance} ${(p.workflowSteps || []).join(' ')}`));
+            const lexicalSim = appReport.taskSimilarity;
             const crossDomainBonus = p.domain !== features.domain && (schemaMatch > 0 || featureOverlap >= 0.40) ? 0.15 : 0;
             const conf = p.verified ? (p.confidence || 0.8) : 0.45;
             const total = (schemaMatch + transferDomainMatch + featureOverlap * 0.45 + lexicalSim * 0.25 + crossDomainBonus) * conf;
-            return { ...p, structuralSchema: pSchema, transferScore: Math.round(total * 1000) / 1000 };
-        }).filter(p => p.transferScore >= 0.18)
+            return {
+                ...p,
+                structuralSchema: pSchema,
+                applicabilityAssessment: appReport,
+                transferScore: Math.round(total * 1000) / 1000
+            };
+        }).filter(p => p.transferScore >= 0.18 && p.applicabilityAssessment.applicable)
             .sort((a, b) => b.transferScore - a.transferScore);
 
         return scored.slice(0, limit);
@@ -1060,6 +1180,22 @@ class MetaLearningEngine {
                 actionPrinciple,
                 failureAvoidance,
                 knowledgeTier: 'VERIFIED_PRINCIPLE',
+                principleStatus: PRINCIPLE_STATUS.VALIDATED_PRINCIPLE,
+                sourceExperience: taskId || null,
+                evidenceReferences: Array.isArray(verificationReport.evidenceReferences)
+                    ? verificationReport.evidenceReferences
+                    : (toolsUsed || []).map(t => `tool:${t}`),
+                applicabilityConditions: [condition, `schema=${distilled.structuralSchema}`],
+                knownLimitations: [`unvalidated_outside_schemas_beyond_${distilled.structuralSchema}`],
+                validationTasks: taskId ? [taskId] : [],
+                validationResults: [{
+                    taskId: taskId || 'origin',
+                    domain: features.domain || 'general',
+                    passed: true,
+                    evidenceVerified: true,
+                    evidenceScore: Number(verificationReport.evidenceScore || 0.82),
+                    at: new Date().toISOString()
+                }],
                 provenance: 'SELF_LEARNED',
                 verified: true,
                 principleValidated: true,
@@ -1138,5 +1274,6 @@ class MetaLearningEngine {
 module.exports = {
     MetaLearningEngine,
     STRATEGY_CATALOG,
+    PRINCIPLE_STATUS,
     inferStructuralSchema
 };

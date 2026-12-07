@@ -1,0 +1,72 @@
+{
+  "timestamp": "2026-12-07T08:51:01.104Z",
+  "benchmarkMode": "REAL_LLM",
+  "provider": "google_gemini",
+  "pinnedModel": "gemini-3.5-flash-lite",
+  "ttsProviderUsed": "google",
+  "pillar2_closedLoopLlmSkillCreation": {
+    "created": true,
+    "skillId": "ndjson-log-anomaly-parser",
+    "status": "ACTIVE",
+    "activated": true,
+    "staticAuditPassed": true,
+    "staticGateFailures": [],
+    "runtimeValidationPassed": true,
+    "runtimeMetrics": {
+      "triggerPrecision": 1,
+      "triggerRecall": 1,
+      "taskSuccessRate": 1,
+      "verifiedSuccessRate": 1,
+      "procedureCompliance": 1,
+      "toolExecutionScore": 1,
+      "toolEfficiency": 1,
+      "evidenceQuality": 0.9156,
+      "outputQuality": 0.9156,
+      "securityCompliance": 1,
+      "tokenCost": 19356,
+      "latencyMs": 9343,
+      "regressionRate": 0
+    },
+    "sandboxDir": "C:\\Users\\Nam\\Desktop\\AI agent\\skills\\_drafts\\ndjson-log-anomaly-parser",
+    "knowledgeProvenance": {
+      "internalVerifiedCount": 1,
+      "externalVerifiedCount": 1,
+      "externalUrls": [
+        "https://docs.python.org/3/library/json.html"
+      ]
+    },
+    "holdoutTaskUsingNewSkill": {
+      "passed": true,
+      "selectedSkills": [
+        "ndjson-log-anomaly-parser"
+      ],
+      "executionMode": "WORKFLOW_EXECUTION",
+      "evidenceVerified": true,
+      "evidenceScore": 0.92,
+      "tokens": 27851
+    }
+  },
+  "pillar3_liveMultiAgentExecution": {
+    "passed": true,
+    "executionTopology": "MULTI_AGENT",
+    "multiAgentExecuted": true,
+    "agentCount": 2,
+    "succeededAgents": 2,
+    "leastPrivilegeEnforced": true,
+    "blockedUnauthorizedAttempts": [
+      {
+        "agentId": "data_analyst_agent",
+        "tool": "LIST_FILES"
+      }
+    ],
+    "handoffContractsCount": 2,
+    "evidenceVerified": true,
+    "evidenceScore": 0.808,
+    "conflictResolution": {
+      "conflictsDetected": 0,
+      "status": "NO_CONFLICT",
+      "resolutions": [],
+      "method": "EVIDENCE_WEIGHTED_AUDIT"
+    }
+  }
+}

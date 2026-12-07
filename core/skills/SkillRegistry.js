@@ -17,18 +17,22 @@ const { SkillLoader, validateSkillMarkdown } = require('./SkillLoader');
 
 const SKILL_STATUS = Object.freeze({
     DRAFT: 'DRAFT',
+    STATIC_AUDIT_PASSED: 'STATIC_AUDIT_PASSED',
     TESTING: 'TESTING',
+    RUNTIME_VALIDATED: 'RUNTIME_VALIDATED',
     APPROVED: 'APPROVED',
     ACTIVE: 'ACTIVE',
     DEPRECATED: 'DEPRECATED'
 });
 
 const ALLOWED_TRANSITIONS = Object.freeze({
-    DRAFT: ['TESTING', 'DEPRECATED'],
-    TESTING: ['APPROVED', 'DRAFT', 'DEPRECATED'],
+    DRAFT: ['STATIC_AUDIT_PASSED', 'DEPRECATED'],
+    STATIC_AUDIT_PASSED: ['TESTING', 'DRAFT', 'DEPRECATED'],
+    TESTING: ['RUNTIME_VALIDATED', 'STATIC_AUDIT_PASSED', 'DRAFT', 'DEPRECATED'],
+    RUNTIME_VALIDATED: ['APPROVED', 'TESTING', 'DEPRECATED'],
     APPROVED: ['ACTIVE', 'TESTING', 'DEPRECATED'],
     ACTIVE: ['DEPRECATED', 'TESTING'],
-    DEPRECATED: ['DRAFT', 'TESTING']
+    DEPRECATED: ['DRAFT', 'STATIC_AUDIT_PASSED', 'TESTING']
 });
 
 function sha256Text(text = '') {
@@ -139,6 +143,9 @@ class SkillRegistry {
                     },
                     status: SKILL_STATUS.DRAFT,
                     trusted: false,
+                    legacyUnverified: false,
+                    staticAudit: null,
+                    runtimeValidation: null,
                     securitySafe: meta.securitySafe,
                     securityViolations: meta.securityViolations
                 };
@@ -230,6 +237,9 @@ class SkillRegistry {
             },
             status: SKILL_STATUS.DRAFT,
             trusted: false,
+            legacyUnverified: false,
+            staticAudit: null,
+            runtimeValidation: null,
             securitySafe: true,
             securityViolations: []
         };
@@ -275,6 +285,9 @@ class SkillRegistry {
                 skillMdPath: s.skillMdPath,
                 supportingResources: s.supportingResources,
                 successMetrics: s.successMetrics,
+                staticAudit: s.staticAudit || null,
+                runtimeValidation: s.runtimeValidation || null,
+                legacyUnverified: Boolean(s.legacyUnverified),
                 status: s.status,
                 trusted: Boolean(s.trusted),
                 securitySafe: s.securitySafe !== false
@@ -282,10 +295,49 @@ class SkillRegistry {
     }
 
     /**
-     * Transition status strictly along DRAFT -> TESTING -> APPROVED -> ACTIVE -> DEPRECATED.
-     * Enforces SkillEvaluator proof before APPROVED / ACTIVE.
+     * Audit pre-existing ACTIVE skills: if any ACTIVE skill lacks genuine RUNTIME_VALIDATION proof,
+     * never delete it abruptly — flag it as LEGACY_UNVERIFIED, keep rollback snapshot intact, and require re-validation.
      */
-    transitionStatus(skillId, nextStatus, { evalReport = null, reason = '', approver = 'system_evaluator' } = {}) {
+    flagLegacyUnverifiedSkills() {
+        const store = this._readStore();
+        const flagged = [];
+        let mutated = false;
+        for (const rec of Object.values(store.skills)) {
+            if (rec.status === SKILL_STATUS.ACTIVE) {
+                const hasRealRuntimeProof = Boolean(
+                    rec.runtimeValidation
+                    && rec.runtimeValidation.validationType === 'RUNTIME_VALIDATION'
+                    && rec.runtimeValidation.executionMode === 'RUNTIME_EXECUTED'
+                    && rec.runtimeValidation.passed === true
+                );
+                if (!hasRealRuntimeProof && !rec.legacyUnverified) {
+                    rec.legacyUnverified = true;
+                    rec.trusted = false;
+                    rec.updatedAt = new Date().toISOString();
+                    rec.changelog = [
+                        ...(rec.changelog || []),
+                        {
+                            version: rec.version,
+                            at: rec.updatedAt,
+                            action: 'FLAGGED_LEGACY_UNVERIFIED',
+                            note: 'Pre-existing ACTIVE skill lacks RUNTIME_VALIDATION proof; rollback preserved, runtime re-validation required'
+                        }
+                    ];
+                    flagged.push(rec.id);
+                    mutated = true;
+                }
+            }
+        }
+        if (mutated) this._writeStore(store);
+        return flagged;
+    }
+
+    /**
+     * Transition status strictly along:
+     *   DRAFT -> STATIC_AUDIT_PASSED -> TESTING -> RUNTIME_VALIDATED -> APPROVED -> ACTIVE -> DEPRECATED
+     * Hard invariant: STATIC_AUDIT_PASSED can NEVER substitute for RUNTIME_VALIDATED / APPROVED / ACTIVE.
+     */
+    transitionStatus(skillId, nextStatus, { evalReport = null, staticAuditReport = null, reason = '', approver = 'system_evaluator' } = {}) {
         if (!SKILL_STATUS[nextStatus]) {
             throw new Error(`Invalid skill status: ${nextStatus}`);
         }
@@ -298,13 +350,27 @@ class SkillRegistry {
             throw new Error(`Forbidden skill transition ${rec.status} -> ${nextStatus} for [${skillId}]`);
         }
 
-        if (nextStatus === SKILL_STATUS.APPROVED || nextStatus === SKILL_STATUS.ACTIVE) {
+        const effectiveStatic = staticAuditReport || (evalReport?.validationType === 'STATIC_AUDIT' ? evalReport : null) || rec.staticAudit;
+        const effectiveRuntime = (evalReport?.validationType === 'RUNTIME_VALIDATION' ? evalReport : null) || rec.runtimeValidation;
+
+        if (nextStatus === SKILL_STATUS.STATIC_AUDIT_PASSED) {
             if (!rec.securitySafe) {
-                throw new Error(`Cannot approve/activate unsafe skill [${skillId}]`);
+                throw new Error(`Cannot pass static audit for unsafe skill [${skillId}]`);
             }
-            const report = evalReport || rec.lastEvalReport;
-            if (!report || report.passed !== true) {
-                throw new Error(`Skill [${skillId}] cannot transition to ${nextStatus} without passing SkillEvaluator validation`);
+            if (!effectiveStatic || effectiveStatic.validationType !== 'STATIC_AUDIT' || effectiveStatic.passed !== true) {
+                throw new Error(`Skill [${skillId}] cannot transition to STATIC_AUDIT_PASSED without passing runStaticAudit()`);
+            }
+        }
+
+        if (nextStatus === SKILL_STATUS.RUNTIME_VALIDATED || nextStatus === SKILL_STATUS.APPROVED || nextStatus === SKILL_STATUS.ACTIVE) {
+            if (!rec.securitySafe) {
+                throw new Error(`Cannot runtime-validate/approve/activate unsafe skill [${skillId}]`);
+            }
+            if (!effectiveRuntime || effectiveRuntime.validationType !== 'RUNTIME_VALIDATION' || effectiveRuntime.executionMode !== 'RUNTIME_EXECUTED' || effectiveRuntime.passed !== true) {
+                throw new Error(`Skill [${skillId}] cannot transition to ${nextStatus} without passing RUNTIME_VALIDATION (STATIC_AUDIT_PASSED is not sufficient)`);
+            }
+            if (nextStatus === SKILL_STATUS.APPROVED && rec.status !== SKILL_STATUS.RUNTIME_VALIDATED && rec.status !== SKILL_STATUS.APPROVED) {
+                throw new Error(`Skill [${skillId}] must be RUNTIME_VALIDATED before APPROVED (current: ${rec.status})`);
             }
             if (nextStatus === SKILL_STATUS.ACTIVE && rec.status !== SKILL_STATUS.APPROVED && rec.status !== SKILL_STATUS.ACTIVE) {
                 throw new Error(`Skill [${skillId}] must be APPROVED before ACTIVE (current: ${rec.status})`);
@@ -315,18 +381,52 @@ class SkillRegistry {
         const prevStatus = rec.status;
         rec.status = nextStatus;
         rec.updatedAt = now;
-        if (evalReport) {
+
+        if (staticAuditReport && staticAuditReport.validationType === 'STATIC_AUDIT') {
+            rec.staticAudit = {
+                validationType: 'STATIC_AUDIT',
+                passed: Boolean(staticAuditReport.passed),
+                checkedAt: staticAuditReport.timestamp || now,
+                triggerPrecision: staticAuditReport.metrics?.triggerPrecision ?? null,
+                triggerRecall: staticAuditReport.metrics?.triggerRecall ?? null,
+                structuralErrors: staticAuditReport.structuralErrors || [],
+                securitySafe: staticAuditReport.securitySafe !== false,
+                securityViolations: staticAuditReport.securityViolations || [],
+                dependencyCheck: staticAuditReport.dependencyCheck || null,
+                scriptCheck: staticAuditReport.scriptCheck || null
+            };
+        }
+
+        if (evalReport && evalReport.validationType === 'RUNTIME_VALIDATION') {
             rec.lastEvalReport = evalReport;
+            rec.runtimeValidation = {
+                validationType: 'RUNTIME_VALIDATION',
+                executionMode: evalReport.executionMode,
+                passed: Boolean(evalReport.passed),
+                validatedAt: evalReport.timestamp || now,
+                metrics: evalReport.metrics,
+                gateFailures: evalReport.gateFailures || [],
+                totalTasks: Array.isArray(evalReport.taskResults) ? evalReport.taskResults.length : 0,
+                evidenceVerifiedCount: Array.isArray(evalReport.taskResults)
+                    ? evalReport.taskResults.filter(t => t.evidenceVerified).length
+                    : 0
+            };
             rec.successMetrics = {
                 ...(rec.successMetrics || {}),
                 ...evalReport.metrics
             };
             if (rec.versions?.[rec.version]) {
                 rec.versions[rec.version].metrics = evalReport.metrics;
+                rec.versions[rec.version].runtimeValidation = rec.runtimeValidation;
+            }
+            if (evalReport.passed) {
+                rec.legacyUnverified = false;
             }
         }
+
         if (nextStatus === SKILL_STATUS.ACTIVE) {
             rec.trusted = true;
+            rec.legacyUnverified = false;
             rec.activatedVersion = rec.version;
         }
         rec.changelog = [
@@ -385,8 +485,8 @@ class SkillRegistry {
         if (!rec) throw new Error(`Skill not found: ${skillId}`);
         const cand = rec.versions?.[candidateVersion];
         if (!cand) throw new Error(`Candidate version ${candidateVersion} not found for [${skillId}]`);
-        if (!evalReport || evalReport.passed !== true) {
-            throw new Error(`Cannot promote version ${candidateVersion} for [${skillId}]: evaluation did not pass`);
+        if (!evalReport || evalReport.passed !== true || evalReport.validationType !== 'RUNTIME_VALIDATION' || evalReport.executionMode !== 'RUNTIME_EXECUTED') {
+            throw new Error(`Cannot promote version ${candidateVersion} for [${skillId}]: requires passing RUNTIME_VALIDATION report`);
         }
 
         const prevVersion = rec.version;
