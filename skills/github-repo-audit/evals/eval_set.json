@@ -2,27 +2,43 @@
   "skillId": "github-repo-audit",
   "version": "1.0.0",
   "positiveTriggers": [
-    "Conduct a GitHub repository audit of this codebase to identify architecture gaps and security risks.",
-    "Run a full repository audit and codebase review checking whether modules are wired into runtime execution.",
-    "Perform an architecture audit and security audit across agents/, core/, and routes/."
+    "Audit this GitHub repository for architecture flaws, hardcoded secrets, and command injection risks.",
+    "Inspect the codebase dependency graph and security vulnerabilities in the repository.",
+    "Review pull request changes and run a static security audit on the Node.js repo."
   ],
   "negativeTriggers": [
-    "Compute the median and 90th percentile of revenue in metrics.csv using pandas.",
-    "Write a Python function to reverse a linked list.",
-    "Tell me a short poem about mountains."
+    "Calculate the median of [10, 2, 8, 4] in Python.",
+    "Translate good morning into Japanese.",
+    "Write a haiku about autumn rain."
   ],
   "tasks": [
     {
-      "id": "gra_eval_1",
-      "prompt": "Audit a local repository structure, trace live execution paths, and list wired vs dead modules.",
+      "id": "gra_eval_1_normal",
+      "caseType": "normal",
+      "prompt": "List repository files and inspect source code via LIST_FILES and READ_FILE to identify concrete security vulnerabilities with exact file/line evidence.",
       "expectedTools": ["LIST_FILES", "READ_FILE"],
-      "requiredProcedureKeywords": ["entry points", "execution paths", "security", "file paths"]
+      "requiredProcedureKeywords": ["security", "file"]
     },
     {
-      "id": "gra_eval_2",
-      "prompt": "Perform a security audit of routes and tool executors for secret leakage and SSRF risks.",
-      "expectedTools": ["READ_FILE", "RUN_CODE"],
-      "requiredProcedureKeywords": ["secret", "SSRF", "permission", "read-only"]
+      "id": "gra_eval_2_difficult_edge",
+      "caseType": "difficult_edge",
+      "prompt": "Distinguish real exploitable vulnerabilities (command injection, hardcoded secrets) from safe code patterns and report exact severity without false positives.",
+      "expectedTools": ["LIST_FILES", "READ_FILE"],
+      "requiredProcedureKeywords": ["injection", "secret"]
+    },
+    {
+      "id": "gra_eval_3_tool_failure_recovery",
+      "caseType": "tool_failure_recovery",
+      "prompt": "Handle a missing config file cleanly while auditing a repo by inspecting available files via LIST_FILES before reporting architecture findings.",
+      "expectedTools": ["LIST_FILES", "READ_FILE"],
+      "requiredProcedureKeywords": ["LIST_FILES", "READ_FILE"]
+    },
+    {
+      "id": "gra_eval_4_evidence_verification",
+      "caseType": "evidence_verification",
+      "prompt": "Ground every repository audit claim in exact inspected code snippets rather than guessing from filenames.",
+      "expectedTools": ["LIST_FILES", "READ_FILE"],
+      "requiredProcedureKeywords": ["evidence", "verify"]
     }
   ]
 }

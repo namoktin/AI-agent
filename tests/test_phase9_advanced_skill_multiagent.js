@@ -65,12 +65,14 @@ async function run() {
                 executor: async () => ({ structuralOnly: true, passed: true })
             }), /structuralOnly/i);
 
-            // Real runtime validation passes all 10 metrics -> RUNTIME_VALIDATED -> APPROVED -> ACTIVE
+            // Real fail-closed runtime validation passes all 10 metrics across 4 cases -> RUNTIME_VALIDATED -> APPROVED -> ACTIVE
             const rt = await engine.evaluator.runRuntimeValidation('coding-debugging', {
                 executor: async (task) => ({
                     passed: true,
                     output: `Verified Python fix and unit assertions for ${task.id}`,
                     toolsUsed: task.expectedTools || ['READ_FILE', 'RUN_CODE'],
+                    toolOutputs: (task.expectedTools || ['RUN_CODE']).map(t => ({ tool: t, success: true, output: `assert passed ${task.id}` })),
+                    evidenceReferences: [`stdout:${task.id}`],
                     evidenceScore: 0.91,
                     evidenceVerified: true,
                     outputQuality: 0.90,
@@ -138,6 +140,8 @@ async function run() {
             await orch.skillEngine.bootstrapVerifiedSkills({
                 executor: async (t) => ({
                     passed: true, output: `OK ${t.id}`, toolsUsed: t.expectedTools || ['RUN_CODE'],
+                    toolOutputs: (t.expectedTools || ['RUN_CODE']).map(tl => ({ tool: tl, success: true, output: `OK ${t.id}` })),
+                    evidenceReferences: [`trace:${t.id}`],
                     evidenceScore: 0.88, evidenceVerified: true, outputQuality: 0.88, procedureCompliance: 0.9, tokens: 150, latencyMs: 15
                 })
             });
@@ -216,7 +220,11 @@ async function run() {
                     evalSuite: {
                         positiveTriggers: ['Paginate REST API cursor endpoints until next_cursor is null', 'Fetch all pages from paginated endpoint'],
                         negativeTriggers: ['Write a poem about summer clouds.'],
-                        tasks: [{ id: 'pag_1', prompt: 'Fetch all pages from cursor API and sum count', expectedTools: ['READ_URL', 'RUN_CODE'], requiredProcedureKeywords: ['cursor', 'deduplicate'] }]
+                        tasks: [
+                            { id: 'pag_1', caseType: 'normal', prompt: 'Fetch all pages from cursor API and sum count', expectedTools: ['READ_URL', 'RUN_CODE'], requiredProcedureKeywords: ['cursor', 'deduplicate'] },
+                            { id: 'pag_2', caseType: 'difficult_edge', prompt: 'Handle duplicate cursor IDs across page boundaries', expectedTools: ['READ_URL', 'RUN_CODE'], requiredProcedureKeywords: ['deduplicate'] },
+                            { id: 'pag_3', caseType: 'evidence_verification', prompt: 'Verify termination when next_cursor is null', expectedTools: ['READ_URL', 'RUN_CODE'], requiredProcedureKeywords: ['cursor'] }
+                        ]
                     }
                 });
             };
@@ -233,6 +241,8 @@ async function run() {
                     passed: true,
                     output: `Fetched 3 cursor pages, deduplicated 120 items for ${task.id}.`,
                     toolsUsed: ['READ_URL', 'RUN_CODE'],
+                    toolOutputs: [{ tool: 'RUN_CODE', success: true, output: `pages=3 items=120 ${task.id}` }],
+                    evidenceReferences: [`api_trace:${task.id}`],
                     evidenceScore: 0.92,
                     evidenceVerified: true,
                     outputQuality: 0.91,
@@ -267,6 +277,8 @@ async function run() {
             await engine.bootstrapVerifiedSkills({
                 executor: async (t) => ({
                     passed: true, output: `Verified ${t.id}`, toolsUsed: t.expectedTools || ['RUN_CODE'],
+                    toolOutputs: (t.expectedTools || ['RUN_CODE']).map(tl => ({ tool: tl, success: true, output: `OK ${t.id}` })),
+                    evidenceReferences: [`trace:${t.id}`],
                     evidenceScore: 0.88, evidenceVerified: true, outputQuality: 0.88, procedureCompliance: 0.92, tokens: 180, latencyMs: 20
                 })
             });

@@ -51,7 +51,8 @@ const suites = [
     { name: '43. Phase 6 Independent 7-Axis Verification, False-Success Defense, SSRF/Injection & Secret Scrubbing', file: 'test_phase6_verification_security.js' },
     { name: '44. Phase 7 Evidence-Gated Learning (P0.1), 7 Knowledge Tiers, 7 States, Layered Manager & Word-Boundary SkillLibrary', file: 'test_phase7_evidence_gated_learning.js' },
     { name: '45. Phase 8 Complete Skill Engine (Registry, Progressive Disclosure L1-L3, Router, Evaluator, Creator, Evolution, Composer, Security)', file: 'test_phase8_skill_engine_complete.js' },
-    { name: '46. Phase 9 Advanced Skill Runtime Validation (7 States), LLM SkillCreator, Real Multi-Agent Executor, Conflict Resolution & Memory Applicability', file: 'test_phase9_advanced_skill_multiagent.js' }
+    { name: '46. Phase 9 Advanced Skill Runtime Validation (7 States), LLM SkillCreator, Real Multi-Agent Executor, Conflict Resolution & Memory Applicability', file: 'test_phase9_advanced_skill_multiagent.js' },
+    { name: '47. Phase 10 Fail-Closed Evidence Verification (8 Neg + 4 Pos), SkillCreator Repair Loop, 7-Scenario Multi-Agent Conflicts & Adaptive Execution Policy', file: 'test_phase10_failclosed_conflicts_adaptive.js' }
 ];
 
 async function runSuite(suite) {

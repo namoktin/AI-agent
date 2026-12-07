@@ -18,6 +18,131 @@ const EXECUTION_TOPOLOGIES = Object.freeze({
     DYNAMIC_DAG_MULTI_AGENT: 'DYNAMIC_DAG_MULTI_AGENT'
 });
 
+const ADAPTIVE_EXECUTION_PATHS = Object.freeze({
+    SINGLE_AGENT: 'SINGLE_AGENT',
+    SINGLE_AGENT_WITH_SKILL: 'SINGLE_AGENT_WITH_SKILL',
+    AGENT_WITH_MEMORY: 'AGENT_WITH_MEMORY',
+    MULTIPLE_SEQUENTIAL_SKILLS: 'MULTIPLE_SEQUENTIAL_SKILLS',
+    PARALLEL_SKILL_EXECUTION: 'PARALLEL_SKILL_EXECUTION',
+    MULTI_AGENT_EXECUTION: 'MULTI_AGENT_EXECUTION',
+    FULL_SYSTEM: 'FULL_SYSTEM'
+});
+
+/**
+ * Intelligent Adaptive Execution Policy choosing the leanest path whose expected
+ * verified-quality gain justifies its latency & token overhead.
+ */
+function selectAdaptiveExecutionPath({
+    taskText = '',
+    features = {},
+    skillPlan = null,
+    memoryGuidanceAvailable = false,
+    memoryApplicabilityScore = 0,
+    tokenBudget = 90000,
+    deadlineMs = 120000,
+    riskLevel = 'normal',
+    forceMultiAgent = false
+} = {}) {
+    const prompt = String(taskText || '').trim();
+    const skillCount = Array.isArray(skillPlan?.skills) ? skillPlan.skills.length : 0;
+    const waveCount = Array.isArray(skillPlan?.waves) ? skillPlan.waves.length : 0;
+    const topSkillRel = skillCount > 0 ? Number(skillPlan.skills[0].relevance || 0) : 0;
+    const depth = Number(features.reasoningDepth || 1);
+    const requiresEvidence = Boolean(features.requiresEvidence);
+    const multiHop = Boolean(features.multiHopNeed);
+    const highRisk = riskLevel === 'high' || Boolean(features.highStakesConstraint);
+    const tightBudget = Number(tokenBudget || 90000) < 25000 || Number(deadlineMs || 120000) < 25000;
+
+    // Trivial / simple request with low complexity and tight or standard budget -> lean SINGLE_AGENT
+    if (skillCount === 0 && !memoryGuidanceAvailable && depth <= 1 && !multiHop) {
+        return {
+            path: ADAPTIVE_EXECUTION_PATHS.SINGLE_AGENT,
+            useSkills: false,
+            useMemory: false,
+            useMultiAgent: false,
+            useHarness: false,
+            rationale: 'Simple single-step task: minimal latency single-agent path avoids overhead'
+        };
+    }
+
+    // Explicit Multi-Agent need with sufficient budget & >= 2 specialist skills
+    if ((forceMultiAgent || skillPlan?.multiAgentRequired) && skillCount >= 2 && !tightBudget) {
+        const useFull = Boolean(memoryGuidanceAvailable && memoryApplicabilityScore >= 0.55);
+        return {
+            path: useFull ? ADAPTIVE_EXECUTION_PATHS.FULL_SYSTEM : ADAPTIVE_EXECUTION_PATHS.MULTI_AGENT_EXECUTION,
+            useSkills: true,
+            useMemory: useFull,
+            useMultiAgent: true,
+            useHarness: true,
+            rationale: useFull
+                ? 'Multi-specialist task with high-applicability verified memory: FULL_SYSTEM warranted'
+                : 'Multi-specialist task with isolated skill roles: MULTI_AGENT_EXECUTION warranted'
+        };
+    }
+
+    // Multiple skills without multi-agent overhead
+    if (skillCount >= 2) {
+        const isSeq = waveCount > 1;
+        const useMem = Boolean(memoryGuidanceAvailable && memoryApplicabilityScore >= 0.55 && (multiHop || requiresEvidence || highRisk) && !tightBudget);
+        return {
+            path: useMem
+                ? ADAPTIVE_EXECUTION_PATHS.FULL_SYSTEM
+                : (isSeq ? ADAPTIVE_EXECUTION_PATHS.MULTIPLE_SEQUENTIAL_SKILLS : ADAPTIVE_EXECUTION_PATHS.PARALLEL_SKILL_EXECUTION),
+            useSkills: true,
+            useMemory: useMem,
+            useMultiAgent: false,
+            useHarness: true,
+            rationale: useMem
+                ? 'Complex multi-skill + verified memory task: FULL_SYSTEM (single-agent arbitrated)'
+                : `Multi-skill single-agent path (${isSeq ? 'sequential waves' : 'parallel skills'}) avoids multi-agent latency`
+        };
+    }
+
+    // Single skill matched
+    if (skillCount === 1) {
+        const strongMemBenefit = Boolean(memoryGuidanceAvailable && memoryApplicabilityScore >= 0.52 && (multiHop || depth >= 2 || requiresEvidence || highRisk) && !tightBudget);
+        if (strongMemBenefit) {
+            return {
+                path: ADAPTIVE_EXECUTION_PATHS.FULL_SYSTEM,
+                useSkills: true,
+                useMemory: true,
+                useMultiAgent: false,
+                useHarness: true,
+                rationale: 'High-value Skill + high-applicability verified memory on evidence/multi-hop task'
+            };
+        }
+        return {
+            path: ADAPTIVE_EXECUTION_PATHS.SINGLE_AGENT_WITH_SKILL,
+            useSkills: true,
+            useMemory: false,
+            useMultiAgent: false,
+            useHarness: Boolean(requiresEvidence || depth >= 2),
+            rationale: `Single domain skill (${skillPlan.skills[0].id}, rel=${topSkillRel}) suffices without memory/multi-agent overhead`
+        };
+    }
+
+    // No skill matched, but high-applicability verified memory exists
+    if (memoryGuidanceAvailable && memoryApplicabilityScore >= 0.45 && !tightBudget) {
+        return {
+            path: ADAPTIVE_EXECUTION_PATHS.AGENT_WITH_MEMORY,
+            useSkills: false,
+            useMemory: true,
+            useMultiAgent: false,
+            useHarness: Boolean(requiresEvidence || depth >= 2),
+            rationale: `No skill matched; applying high-applicability verified memory (score=${memoryApplicabilityScore})`
+        };
+    }
+
+    return {
+        path: ADAPTIVE_EXECUTION_PATHS.SINGLE_AGENT,
+        useSkills: false,
+        useMemory: false,
+        useMultiAgent: false,
+        useHarness: Boolean(requiresEvidence),
+        rationale: prompt.length < 80 ? 'Short direct task: lean SINGLE_AGENT path' : 'Default lean SINGLE_AGENT path'
+    };
+}
+
 class SkillComposer {
     /**
      * @param {import('./SkillRegistry').SkillRegistry} registry
@@ -249,4 +374,4 @@ class SkillComposer {
     }
 }
 
-module.exports = { SkillComposer, EXECUTION_TOPOLOGIES };
+module.exports = { SkillComposer, EXECUTION_TOPOLOGIES, ADAPTIVE_EXECUTION_PATHS, selectAdaptiveExecutionPath };

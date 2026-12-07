@@ -18,6 +18,14 @@ const { atomicWriteJson, readJsonSafe } = require('../harness/HarnessLifecycle')
 const { tokenizeNormalized, jaccardAndCosineSimilarity, EPISTEMIC_STATES } = require('./UnifiedMemorySystem');
 
 const PRINCIPLE_STATUS = Object.freeze({
+    // Full 5-stage Principle Lifecycle (CANDIDATE -> VALIDATING -> VERIFIED -> ACTIVE -> DEPRECATED / REJECTED)
+    CANDIDATE: 'CANDIDATE',
+    VALIDATING: 'VALIDATING',
+    VERIFIED: 'VERIFIED',
+    ACTIVE: 'ACTIVE',
+    DEPRECATED: 'DEPRECATED',
+    REJECTED: 'REJECTED',
+    // Backward-compatible aliases
     CANDIDATE_PRINCIPLE: 'CANDIDATE_PRINCIPLE',
     VALIDATED_PRINCIPLE: 'VALIDATED_PRINCIPLE',
     REJECTED_PRINCIPLE: 'REJECTED_PRINCIPLE'
@@ -306,27 +314,34 @@ class MetaLearningEngine {
             : Math.min(0.45, Number(item.evidenceScore || 0.3));
         const principleConfidence = Math.min(1, Math.max(0, Number(item.confidence ?? 0.5)));
 
+        // 7th factor: Freshness (smooth half-life decay over 45 days so stale principles never dominate)
+        const refTs = Date.parse(item.updatedAt || item.createdAt || '');
+        const ageDays = Number.isFinite(refTs) ? Math.max(0, (Date.now() - refTs) / (1000 * 60 * 60 * 24)) : 0;
+        const freshness = Math.round(Math.max(0.25, Math.exp(-ageDays / 45)) * 1000) / 1000;
+
         const knownLimitations = [
             ...(Array.isArray(item.knownLimitations) ? item.knownLimitations : []),
             ...(baseApp.warnings || [])
         ];
+        if (ageDays > 60) knownLimitations.push(`stale_principle_age_days:${Math.round(ageDays)}`);
         if (item.domain && features.domain && item.domain !== features.domain) {
             knownLimitations.push(`cross_domain_transfer:${item.domain}->${features.domain}`);
         }
-        if (item.principleStatus === PRINCIPLE_STATUS.REJECTED_PRINCIPLE || item.quarantined) {
-            knownLimitations.push('principle_rejected_or_quarantined');
+        if ([PRINCIPLE_STATUS.REJECTED, PRINCIPLE_STATUS.REJECTED_PRINCIPLE, PRINCIPLE_STATUS.DEPRECATED].includes(item.principleStatus) || item.quarantined) {
+            knownLimitations.push('principle_rejected_deprecated_or_quarantined');
         }
 
         const applicabilityScore = Math.round((
-            contextCompatibility * 0.40
-            + evidenceReliability * 0.25
-            + principleConfidence * 0.20
-            + taskSimilarity * 0.15
+            contextCompatibility * 0.36
+            + evidenceReliability * 0.24
+            + principleConfidence * 0.18
+            + taskSimilarity * 0.12
+            + freshness * 0.10
         ) * 1000) / 1000;
 
         const applicable = Boolean(
             baseApp.applicable
-            && item.principleStatus !== PRINCIPLE_STATUS.REJECTED_PRINCIPLE
+            && ![PRINCIPLE_STATUS.REJECTED, PRINCIPLE_STATUS.REJECTED_PRINCIPLE, PRINCIPLE_STATUS.DEPRECATED].includes(item.principleStatus)
             && !item.quarantined
             && evidenceReliability >= 0.65
             && contextCompatibility >= 0.20
@@ -338,10 +353,37 @@ class MetaLearningEngine {
             contextCompatibility,
             evidenceReliability,
             principleConfidence,
+            domainApplicability: domainBonus > 0 ? 1 : (schemaBonus > 0 ? 0.75 : 0.3),
+            freshness,
             applicability: applicabilityScore,
             applicable,
             knownLimitations
         };
+    }
+
+    /**
+     * Explicit 5-stage Principle Lifecycle transition:
+     *   CANDIDATE -> VALIDATING -> VERIFIED -> ACTIVE -> DEPRECATED / REJECTED
+     */
+    transitionPrincipleStatus(principleId, nextStatus, { reason = '' } = {}) {
+        const principles = this._readPrinciples();
+        const target = principles.find(p => p.principleId === principleId);
+        if (!target) return null;
+        if (!PRINCIPLE_STATUS[nextStatus]) throw new Error(`Invalid principle status: ${nextStatus}`);
+        if ((nextStatus === PRINCIPLE_STATUS.VERIFIED || nextStatus === PRINCIPLE_STATUS.ACTIVE) && !target.verified) {
+            throw new Error(`Principle [${principleId}] cannot transition to ${nextStatus} without verified evidence`);
+        }
+        target.lifecycleState = nextStatus;
+        target.principleStatus = nextStatus;
+        if (nextStatus === PRINCIPLE_STATUS.REJECTED || nextStatus === PRINCIPLE_STATUS.DEPRECATED) {
+            target.quarantined = true;
+            target.principleValidated = false;
+        }
+        target.version = target.version || '1.0.0';
+        target.updatedAt = new Date().toISOString();
+        target.lifecycleHistory = [...(target.lifecycleHistory || []), { to: nextStatus, reason, at: target.updatedAt }];
+        this._writePrinciples(principles);
+        return target;
     }
 
     /**
@@ -391,7 +433,7 @@ class MetaLearningEngine {
     retrieveTransferablePrinciples(taskText, features = {}, limit = 4, options = {}) {
         const cleanMode = Boolean(options.cleanMode || options.benchmarkCleanMode || this.memory.benchmarkCleanMode);
         const principles = this._readPrinciples().filter(p => {
-            if (p.quarantined || p.principleStatus === PRINCIPLE_STATUS.REJECTED_PRINCIPLE) return false;
+            if (p.quarantined || [PRINCIPLE_STATUS.REJECTED, PRINCIPLE_STATUS.REJECTED_PRINCIPLE, PRINCIPLE_STATUS.DEPRECATED].includes(p.principleStatus)) return false;
             // P0.1 Strict Evidence-Gated Retrieval: only verified principles may transfer as proven methodology
             if (!p.verified || p.principleValidated === false || p.knowledgeTier === 'CANDIDATE_PRINCIPLE') return false;
             if (cleanMode && (p.provenance === 'SEEDED' || p.provenance === 'DEV_PROVIDED' || p.provenance === 'PRIOR_KNOWLEDGE')) return false;
@@ -1181,6 +1223,8 @@ class MetaLearningEngine {
                 failureAvoidance,
                 knowledgeTier: 'VERIFIED_PRINCIPLE',
                 principleStatus: PRINCIPLE_STATUS.VALIDATED_PRINCIPLE,
+                lifecycleState: PRINCIPLE_STATUS.ACTIVE,
+                version: '1.0.0',
                 sourceExperience: taskId || null,
                 evidenceReferences: Array.isArray(verificationReport.evidenceReferences)
                     ? verificationReport.evidenceReferences

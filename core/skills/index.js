@@ -20,10 +20,22 @@ const {
 } = require('./SkillLoader');
 const { SkillRegistry, SKILL_STATUS, ALLOWED_TRANSITIONS } = require('./SkillRegistry');
 const { SkillRouter, SKILL_EXECUTION_MODES, selectSkillExecutionMode, wordBoundaryMatch, classifyTaskIntents } = require('./SkillRouter');
-const { SkillEvaluator, DEFAULT_RELEASE_THRESHOLDS } = require('./SkillEvaluator');
-const { SkillCreator, bumpMinorVersion, isTrustedExternalResearch, extractJsonObject } = require('./SkillCreator');
-const { SkillComposer, EXECUTION_TOPOLOGIES } = require('./SkillComposer');
-const { MultiAgentSkillExecutor, resolveAgentConflicts, SKILL_ROLE_MAP } = require('./MultiAgentSkillExecutor');
+const {
+    SkillEvaluator,
+    verifyTaskEvidenceIndependent,
+    EVIDENCE_VERIFICATION_STATUS,
+    DEFAULT_RELEASE_THRESHOLDS
+} = require('./SkillEvaluator');
+const { SkillCreator, SKILL_FAILURE_CLASSES, classifySkillGenerationFailure, bumpMinorVersion, isTrustedExternalResearch, extractJsonObject } = require('./SkillCreator');
+const { SkillComposer, EXECUTION_TOPOLOGIES, ADAPTIVE_EXECUTION_PATHS, selectAdaptiveExecutionPath } = require('./SkillComposer');
+const {
+    MultiAgentSkillExecutor,
+    resolveAgentConflicts,
+    computeEvidenceReliability,
+    validateHandoffContract,
+    CONFLICT_TYPES,
+    SKILL_ROLE_MAP
+} = require('./MultiAgentSkillExecutor');
 
 /**
  * Create a complete wired Skill Engine instance (Registry + Loader + Router + Evaluator + Creator + Composer).
@@ -77,24 +89,33 @@ function createSkillEngine(baseDir = process.cwd(), options = {}) {
                 taskBudgetMs: Number(execOpts.taskBudgetMs || 120000)
             });
             const output = String(res?.result || res?.output || '').trim();
-            const toolsUsed = Array.isArray(res?.toolCalls)
-                ? res.toolCalls.map(tc => tc?.name || tc?.tool).filter(Boolean)
-                : [];
-            const evidenceScore = Number(res?.verificationReport?.evidenceScore || 0);
-            const evidenceVerified = Boolean(res?.verificationReport?.evidenceVerified || res?.states7?.EVIDENCE_VERIFIED);
+            const rawToolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : [];
+            const toolsUsed = rawToolCalls.map(tc => tc?.name || tc?.tool).filter(Boolean);
+            const rawEvidenceScore = res?.verificationReport?.evidenceScore;
+            const evidenceScore = (typeof rawEvidenceScore === 'number' && Number.isFinite(rawEvidenceScore)) ? rawEvidenceScore : null;
+            const evidenceVerified = Boolean(
+                res?.verificationReport?.evidenceVerified === true
+                && res?.states7?.EVIDENCE_VERIFIED !== false
+            );
             const passed = Boolean(res?.success !== false && output.length > 0 && !res?.infraFailure);
             const procKeywords = Array.isArray(task.requiredProcedureKeywords) ? task.requiredProcedureKeywords : [];
             const combined = `${output} ${JSON.stringify(res?.skillExecution || {})} ${skillPayload.instructions || ''}`.toLowerCase();
             const procHits = procKeywords.filter(k => combined.includes(String(k).toLowerCase())).length;
             const procedureCompliance = procKeywords.length > 0 ? Math.min(1, procHits / procKeywords.length) : (passed ? 0.9 : 0.2);
 
+            // Fail-closed: NEVER fabricate 0.78 or 0.75 default evidence/output scores!
             return {
                 passed,
                 output,
+                outputValidated: Boolean(res?.verificationReport?.outputValidated ?? (passed && output.length > 0)),
                 toolsUsed,
-                evidenceScore: evidenceScore || (passed ? 0.78 : 0.2),
+                toolOutputs: rawToolCalls,
+                evidenceReferences: Array.isArray(res?.evidence) ? res.evidence : [],
+                artifactReferences: Array.isArray(res?.artifactPaths) ? res.artifactPaths : [],
+                executionTrace: res?.skillExecution?.runtimeContext || { toolsUsed },
+                evidenceScore,
                 evidenceVerified,
-                outputQuality: passed ? Math.max(0.75, evidenceScore) : 0.25,
+                outputQuality: (typeof evidenceScore === 'number' && passed) ? evidenceScore : (passed ? 0.50 : 0.0),
                 procedureCompliance,
                 securityViolation: Boolean(res?.securityViolation),
                 tokens: Number(res?.stats?.taskUsage?.totalTokens || res?.stats?.totalTokens || 0),
@@ -196,12 +217,21 @@ module.exports = {
     SkillRegistry,
     SkillRouter,
     SkillEvaluator,
+    verifyTaskEvidenceIndependent,
+    EVIDENCE_VERIFICATION_STATUS,
     SkillCreator,
+    SKILL_FAILURE_CLASSES,
+    classifySkillGenerationFailure,
     SkillComposer,
     MultiAgentSkillExecutor,
     resolveAgentConflicts,
+    computeEvidenceReliability,
+    validateHandoffContract,
+    CONFLICT_TYPES,
     SKILL_ROLE_MAP,
     EXECUTION_TOPOLOGIES,
+    ADAPTIVE_EXECUTION_PATHS,
+    selectAdaptiveExecutionPath,
     SKILL_STATUS,
     ALLOWED_TRANSITIONS,
     SKILL_EXECUTION_MODES,

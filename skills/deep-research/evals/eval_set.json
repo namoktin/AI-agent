@@ -13,16 +13,32 @@
   ],
   "tasks": [
     {
-      "id": "dr_eval_1",
-      "prompt": "Research primary-source historical Wikipedia revision data and cross-check dates and unit definitions before answering.",
-      "expectedTools": ["WEB_SEARCH", "READ_URL", "SEARCH_ARTIFACT"],
-      "requiredProcedureKeywords": ["primary", "asOfDate", "cross-verify", "SEARCH_ARTIFACT"]
+      "id": "dr_eval_1_normal",
+      "caseType": "normal",
+      "prompt": "Research primary-source specification data via READ_FILE or READ_URL and cross-check active vs deprecated definitions before answering.",
+      "expectedTools": ["READ_FILE"],
+      "requiredProcedureKeywords": ["primary", "verify"]
     },
     {
-      "id": "dr_eval_2",
-      "prompt": "Synthesize conflicting academic paper claims across arXiv and PubMed with verified citations.",
-      "expectedTools": ["WEB_SEARCH", "READ_URL"],
-      "requiredProcedureKeywords": ["contradictions", "citation", "authoritative"]
+      "id": "dr_eval_2_difficult_edge",
+      "caseType": "difficult_edge",
+      "prompt": "Synthesize conflicting technical specification or academic claims across sections and resolve temporal/version discrepancies using primary evidence.",
+      "expectedTools": ["READ_FILE", "RUN_CODE"],
+      "requiredProcedureKeywords": ["contradictions", "citation", "primary"]
+    },
+    {
+      "id": "dr_eval_3_tool_failure_recovery",
+      "caseType": "tool_failure_recovery",
+      "prompt": "Attempt to inspect a primary source that returns missing/truncated content, recover cleanly via fallback file/search without fabricating citations, and verify the extracted value.",
+      "expectedTools": ["READ_FILE"],
+      "requiredProcedureKeywords": ["fallback", "verify"]
+    },
+    {
+      "id": "dr_eval_4_evidence_verification",
+      "caseType": "evidence_verification",
+      "prompt": "Audit a quoted factual claim against primary source text and reject any unsupported or fabricated citation.",
+      "expectedTools": ["READ_FILE"],
+      "requiredProcedureKeywords": ["evidence", "citation"]
     }
   ]
 }

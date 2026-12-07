@@ -35,7 +35,7 @@ const { executeAdaptive } = require('../core/orchestrator/AdaptiveLoop');
 const { compactConversationWithScratchpad } = require('../core/orchestrator/ContextCompactor');
 const { HarnessRegistry, HarnessOptimizer, TokenBudgetManager, VERIFICATION_STATES } = require('../core/harness');
 const { createEvolutionEngine } = require('../core/evolution');
-const { createSkillEngine } = require('../core/skills');
+const { createSkillEngine, selectAdaptiveExecutionPath } = require('../core/skills');
 
 let DynamicEnvironmentDiscoveryModule;
 try {
@@ -807,18 +807,30 @@ ${CORE_TIER5_AXIOMS}
             && (!this.fetch || this._isolatedBaseDir || context?.enableEvolutionOnMock === true)
         );
         return this.asyncLocalStorage.run(taskStore, async () => {
+            const overheadTelemetry = {
+                memoryRetrievalMs: 0,
+                skillDiscoveryMs: 0,
+                skillLoadingMs: 0,
+                metaLearningMs: 0,
+                executionMs: 0,
+                verificationMs: 0,
+                adaptiveExecutionDecision: null
+            };
             let evoPrep = null;
             if (allowEvolutionLifecycle) {
+                const tMem = Date.now();
                 try {
                     evoPrep = this.evolutionLoop.prepareTaskExecution({ taskId, userRequest, context });
                     context._evolutionPrep = evoPrep;
                 } catch (_) {}
+                overheadTelemetry.memoryRetrievalMs = Date.now() - tMem;
             }
 
             // Progressive Disclosure Skill Routing & Composition (Level 1 scan -> Level 2/3 load ONLY for selected skills)
             const skillTraceSteps = [];
             let skillPlan = null;
             if (this.skillComposer && context.disableSkills !== true && !context.harnessProbe) {
+                const tSk = Date.now();
                 try {
                     skillTraceSteps.push({ stage: 'TASK_CLASSIFICATION', at: new Date().toISOString(), domain: context.domain || evoPrep?.features?.domain || 'general' });
                     if (context.forceSkillPayload) {
@@ -868,14 +880,49 @@ ${CORE_TIER5_AXIOMS}
                     });
                     context._skillCompositionPlan = skillPlan;
                     context.executionTopology = skillPlan.executionTopology;
+                    overheadTelemetry.skillDiscoveryMs = Number(skillPlan?.disclosureMetrics?.l1LoadMs || 0);
+                    overheadTelemetry.skillLoadingMs = Date.now() - tSk;
                 } catch (_) {}
             }
 
-            // Context Arbitration: compact both Skill & Memory blocks when simultaneously active to prevent prompt dilution
+            // Adaptive Execution Policy: choose leanest path whose verified quality benefit justifies its cost/latency
             const allowCleanGuidance = !context.benchmark || context.cleanSelfLearning === true || context.allowCleanSelfLearnedGuidance === true;
             const hasActiveSkills = Boolean(skillPlan && Array.isArray(skillPlan.skills) && skillPlan.skills.length > 0);
-            const willInjectMemory = Boolean(allowEvolutionLifecycle && evoPrep && allowCleanGuidance && !context.harnessProbe);
-            const dualGuidanceActive = hasActiveSkills && willInjectMemory;
+            const topPrincipleScore = Number(evoPrep?.strategyPlan?.transferPrinciples?.[0]?.applicabilityAssessment?.applicability || (evoPrep?.strategyPlan?.transferPrinciples?.length > 0 ? 0.65 : 0));
+            const rawMemoryAvailable = Boolean(allowEvolutionLifecycle && evoPrep && allowCleanGuidance && !context.harnessProbe && (
+                (evoPrep?.strategyPlan?.transferPrinciples?.length || 0) > 0
+                || (evoPrep?.strategyPlan?.applicableEpisodes?.length || 0) > 0
+            ));
+
+            let adaptiveDecision = null;
+            if (context.adaptiveExecutionPolicy === true) {
+                const feat = evoPrep?.features || (this.metaLearning ? this.metaLearning.extractTaskFeatures(userRequest, context) : {});
+                adaptiveDecision = selectAdaptiveExecutionPath({
+                    taskText: userRequest,
+                    features: feat,
+                    skillPlan,
+                    memoryGuidanceAvailable: rawMemoryAvailable,
+                    memoryApplicabilityScore: topPrincipleScore,
+                    tokenBudget: context.tokenBudget || 90000,
+                    deadlineMs: context.taskBudgetMs || 120000,
+                    riskLevel: context.riskLevel || 'normal',
+                    forceMultiAgent: Boolean(context.forceMultiAgent)
+                });
+                overheadTelemetry.adaptiveExecutionDecision = adaptiveDecision;
+                if (!adaptiveDecision.useMultiAgent && skillPlan) {
+                    skillPlan.multiAgentRequired = false;
+                }
+            }
+
+            const willInjectMemory = Boolean(
+                allowEvolutionLifecycle
+                && evoPrep
+                && allowCleanGuidance
+                && !context.harnessProbe
+                && (!adaptiveDecision || adaptiveDecision.useMemory)
+            );
+            const effectiveUseSkills = Boolean(hasActiveSkills && (!adaptiveDecision || adaptiveDecision.useSkills));
+            const dualGuidanceActive = effectiveUseSkills && willInjectMemory;
 
             if (willInjectMemory && !context._evolutionPromptGuidance) {
                 try {
@@ -884,7 +931,7 @@ ${CORE_TIER5_AXIOMS}
                 } catch (_) {}
             }
 
-            if (hasActiveSkills) {
+            if (effectiveUseSkills) {
                 context.activeSkill = skillPlan.skills[0];
                 context._skillPromptBlock = this.skillComposer.formatSkillPromptBlock(skillPlan, { compact: dualGuidanceActive });
                 skillTraceSteps.push({
@@ -900,7 +947,7 @@ ${CORE_TIER5_AXIOMS}
                     skillChars: context._skillPromptBlock.length,
                     memoryChars: (context._evolutionPromptGuidance || '').length
                 };
-                this.log(`🧩 [SkillEngine] Selected ${skillPlan.skills.length} skill(s) [${skillPlan.skills.map(s => `${s.id}@${s.version}:${s.executionMode || 'TOOL_ASSISTED'}`).join(', ')}] | Topology=${skillPlan.executionTopology} | L1=${skillPlan.totalLevel1Tokens}tok -> Loaded=${skillPlan.totalLoadedTokens}tok | Arbitration=${dualGuidanceActive ? 'DUAL_COMPACT' : 'SINGLE'}`);
+                this.log(`🧩 [SkillEngine] Selected ${skillPlan.skills.length} skill(s) [${skillPlan.skills.map(s => `${s.id}@${s.version}:${s.executionMode || 'TOOL_ASSISTED'}`).join(', ')}] | Topology=${skillPlan.executionTopology} | L1=${skillPlan.totalLevel1Tokens}tok -> Loaded=${skillPlan.totalLoadedTokens}tok | Arbitration=${dualGuidanceActive ? 'DUAL_COMPACT' : 'SINGLE'}${adaptiveDecision ? ` | Policy=${adaptiveDecision.path}` : ''}`);
             }
 
             const deadlineMs = taskStore.taskDeadlineMs;
@@ -1010,7 +1057,10 @@ ${CORE_TIER5_AXIOMS}
                 result = await execPromise;
             }
             const dtMs = Date.now() - execStartMs;
+            overheadTelemetry.executionMs = dtMs;
             if (result && typeof result === 'object') {
+                result.overheadTelemetry = overheadTelemetry;
+                result.adaptiveExecutionDecision = overheadTelemetry.adaptiveExecutionDecision;
                 if (taskStore.budgetExceeded && (!result.result || !String(result.result).trim() || result.success === false)) {
                     result.success = false;
                     result.status = result.status && result.status !== 'COMPLETED' ? result.status : taskStore.budgetExceeded;
@@ -3631,7 +3681,7 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                     // mà nhiệm vụ yêu cầu tra cứu dữ liệu, tính toán mã nguồn, kiểm tra file, hoặc truy vấn thông tin:
                     const hasAttachmentFile = Boolean(attPath || payload?.context?.attachment || this.currentContext?.attachment);
                     const requiresAction = hasAttachmentFile || /\b(browse_web|write_file|download_video|read_file|run_cmd|run_code|inspect_media|search_artifact|cào|scrape|tải|lưu file|ghi file|https?:\/\/|calculate|solve|probability|game show|coins|math|statistic|record|who|what|which|when|where|how many|how long|paper|journal|author|wikipedia|table|excel|spreadsheet|pdf|video|audio|chess)\b/i.test(reqText);
-                    if (toolIterationCount === 0 && agent.enableTools && requiresAction && requestBody.tools) {
+                    if (toolIterationCount === 0 && agent.enableTools && requiresAction && requestBody.tools && !payload?.context?.disableTools && !payload?.context?.disableAntiLaziness) {
                         this.log(`⚠️ [Anti-Laziness Interceptor] ${agentRole} chưa gọi công cụ nào mà đã vội vàng sinh văn bản. Ép buộc gọi công cụ thực tế.`);
                         conversationContents.push({ role: 'model', parts: currentParts });
                         conversationContents.push({

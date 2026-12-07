@@ -2,27 +2,43 @@
   "skillId": "data-analysis",
   "version": "1.0.0",
   "positiveTriggers": [
-    "Run data analysis on metrics.csv using pandas to compute group by quarter total revenue and mean.",
-    "Parse this Excel xlsx spreadsheet and calculate sample standard deviation and percentile ratios.",
-    "Analyze this structured CSV dataset and compute correlation and exact filtered aggregation."
+    "Analyze sales.csv using pandas to compute mean, median, and group by region.",
+    "Run data analysis on target_telemetry.json and compute sample standard deviation and percentiles.",
+    "Inspect this Excel spreadsheet dataset and calculate correlation and aggregate metrics."
   ],
   "negativeTriggers": [
-    "Conduct a GitHub repository audit of authentication middleware.",
-    "Search Wikipedia historical revisions for a 1998 historical event.",
-    "Write a greeting card message for a birthday."
+    "Audit this GitHub repository for SSRF vulnerabilities.",
+    "Write a short story about space travel.",
+    "Check the weather forecast for tomorrow."
   ],
   "tasks": [
     {
-      "id": "da_eval_1",
-      "prompt": "Parse a CSV dataset via Python RUN_CODE and compute exact grouped totals without adding unrequested filters.",
-      "expectedTools": ["RUN_CODE", "READ_FILE"],
-      "requiredProcedureKeywords": ["COMPLETE", "schema", "filter", "Python"]
+      "id": "da_eval_1_normal",
+      "caseType": "normal",
+      "prompt": "Parse a CSV or JSON dataset via Python RUN_CODE and compute exact filtered sums and means.",
+      "expectedTools": ["RUN_CODE"],
+      "requiredProcedureKeywords": ["RUN_CODE", "verify"]
     },
     {
-      "id": "da_eval_2",
-      "prompt": "Compute sample vs population standard deviation on an Excel spreadsheet with exact decimal rounding.",
+      "id": "da_eval_2_difficult_edge",
+      "caseType": "difficult_edge",
+      "prompt": "Compute sample standard deviation (ddof=1) and handle mixed status filters without accidentally carrying over filters between metrics.",
       "expectedTools": ["RUN_CODE"],
-      "requiredProcedureKeywords": ["ddof", "openpyxl", "rounding", "stdout"]
+      "requiredProcedureKeywords": ["ddof", "filter"]
+    },
+    {
+      "id": "da_eval_3_tool_failure_recovery",
+      "caseType": "tool_failure_recovery",
+      "prompt": "Handle malformed or null entries in structured data cleanly via Python exception/null handling rather than crashing.",
+      "expectedTools": ["RUN_CODE"],
+      "requiredProcedureKeywords": ["null", "RUN_CODE"]
+    },
+    {
+      "id": "da_eval_4_evidence_verification",
+      "caseType": "evidence_verification",
+      "prompt": "Verify every reported numeric metric against actual Python RUN_CODE stdout and cross-check row counts.",
+      "expectedTools": ["RUN_CODE"],
+      "requiredProcedureKeywords": ["stdout", "count"]
     }
   ]
 }

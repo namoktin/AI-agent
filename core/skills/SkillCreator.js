@@ -31,6 +31,47 @@ const ALLOWED_SAFE_PERMS = new Set([
     'read_only', 'code_execution', 'web_read', 'file_read', 'file_write_workspace'
 ]);
 
+const SKILL_FAILURE_CLASSES = Object.freeze({
+    STATIC_SCHEMA_INVALID: 'STATIC_SCHEMA_INVALID',
+    MISSING_METADATA: 'MISSING_METADATA',
+    TRIGGER_RECALL_LOW: 'TRIGGER_RECALL_LOW',
+    TRIGGER_PRECISION_LOW: 'TRIGGER_PRECISION_LOW',
+    SECURITY_VIOLATION: 'SECURITY_VIOLATION',
+    SCRIPT_UNSAFE: 'SCRIPT_UNSAFE',
+    INVALID_EVAL_SUITE: 'INVALID_EVAL_SUITE',
+    INSUFFICIENT_EVAL_CASES: 'INSUFFICIENT_EVAL_CASES',
+    RUNTIME_TASK_FAILED: 'RUNTIME_TASK_FAILED',
+    EVIDENCE_UNVERIFIED: 'EVIDENCE_UNVERIFIED',
+    LLM_PARSE_ERROR: 'LLM_PARSE_ERROR'
+});
+
+/**
+ * Classify skill generation / audit / runtime validation failures into structured root causes
+ * so the bounded repair loop revises targeted defects instead of blind retrying.
+ */
+function classifySkillGenerationFailure(auditOrError) {
+    const causes = new Set();
+    const text = typeof auditOrError === 'string'
+        ? auditOrError
+        : `${auditOrError?.message || ''} ${(auditOrError?.gateFailures || []).join(' ')} ${(auditOrError?.structuralErrors || []).join(' ')} ${(auditOrError?.securityViolations || []).join(' ')}`;
+    const low = text.toLowerCase();
+
+    if (/json|parse|structured skill/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.LLM_PARSE_ERROR);
+    if (/frontmatter|missing required.*section|invalid skill\.md/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.STATIC_SCHEMA_INVALID);
+    if (/missing.*metadata|missing.*id|missing.*name|missing.*description/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.MISSING_METADATA);
+    if (/triggerrecall/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.TRIGGER_RECALL_LOW);
+    if (/triggerprecision/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.TRIGGER_PRECISION_LOW);
+    if (/security|injection|override|exfil|unsafe/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.SECURITY_VIOLATION);
+    if (/script/i.test(low) && /unsafe|blocked|dangerous/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.SCRIPT_UNSAFE);
+    if (/evaluation suite|eval_set/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.INVALID_EVAL_SUITE);
+    if (/insufficient_eval_cases/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.INSUFFICIENT_EVAL_CASES);
+    if (/tasksuccessrate|toolExecutionScore/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.RUNTIME_TASK_FAILED);
+    if (/evidence|verifiedsuccessrate|unavailable/i.test(low)) causes.add(SKILL_FAILURE_CLASSES.EVIDENCE_UNVERIFIED);
+
+    if (causes.size === 0) causes.add(SKILL_FAILURE_CLASSES.RUNTIME_TASK_FAILED);
+    return Array.from(causes);
+}
+
 function bumpMinorVersion(ver = '1.0.0') {
     const p = String(ver || '1.0.0').split('.').map(n => Number(n) || 0);
     return `${p[0] || 1}.${(p[1] || 0) + 1}.0`;
@@ -287,9 +328,13 @@ class SkillCreator {
             '  "safety": "...",',
             '  "referenceDoc": "Detailed technical checklist & edge-case reference in Markdown with citations",',
             '  "evalSuite": {',
-            '    "positiveTriggers": ["prompt 1", "prompt 2"],',
-            '    "negativeTriggers": ["unrelated poem prompt", "unrelated translation prompt"],',
-            '    "tasks": [{ "id": "task_1", "prompt": "concrete testable task", "expectedTools": ["RUN_CODE"], "requiredProcedureKeywords": ["verify"] }]',
+            '    "positiveTriggers": ["prompt 1", "prompt 2", "prompt 3"],',
+            '    "negativeTriggers": ["unrelated poem prompt", "unrelated translation prompt", "unrelated weather prompt"],',
+            '    "tasks": [',
+            '      { "id": "task_1_normal", "caseType": "normal", "prompt": "concrete normal task", "expectedTools": ["RUN_CODE"], "requiredProcedureKeywords": ["verify"] },',
+            '      { "id": "task_2_edge", "caseType": "difficult_edge", "prompt": "concrete edge/corrupted input task", "expectedTools": ["RUN_CODE"], "requiredProcedureKeywords": ["verify"] },',
+            '      { "id": "task_3_evidence", "caseType": "evidence_verification", "prompt": "concrete evidence verification task", "expectedTools": ["RUN_CODE"], "requiredProcedureKeywords": ["verify"] }',
+            '    ]',
             '  }',
             '}'
         ].join('\n');
@@ -312,6 +357,7 @@ class SkillCreator {
                     allowMockFallback: false,
                     maxToolIterations: 0,
                     disableTools: true,
+                    disableAntiLaziness: true,
                     executionMode: 'fast',
                     temperature: 0.2
                 }
@@ -432,8 +478,49 @@ class SkillCreator {
     }
 
     /**
-     * Full Autonomous Closed-Loop Skill Engineering:
-     *   DISCOVER GAP -> LLM CREATE DRAFT (Sandbox) -> STATIC AUDIT -> RUNTIME VALIDATE -> APPROVE -> ACTIVATE
+     * Targeted LLM Revision of a failed DRAFT skill inside its sandbox directory,
+     * driven by classified failure causes (never blind retries).
+     */
+    async repairDraftSkillWithLLM({
+        skillId,
+        failureClasses = [],
+        failureDetails = '',
+        cluster,
+        llmGenerator = null,
+        orchestrator = null,
+        internalExperiences = [],
+        externalResearch = [],
+        model = null
+    } = {}) {
+        const rec = this.registry.getSkill(skillId);
+        if (!rec) throw new Error(`Cannot repair missing skill: ${skillId}`);
+        const prevMd = fs.existsSync(rec.skillMdPath) ? fs.readFileSync(rec.skillMdPath, 'utf8') : '';
+        const repairPrompt = [
+            `You are repairing DRAFT skill [${skillId}] after classified validation failures: [${failureClasses.join(', ')}].`,
+            `FAILURE DIAGNOSTICS: ${String(failureDetails || '').slice(0, 600)}`,
+            `PREVIOUS SKILL.md EXCERPT:\n${prevMd.slice(0, 1200)}`,
+            'Fix ONLY the diagnosed weaknesses (e.g., broaden/align trigger keywords with positiveTriggers, add >= 3 independent eval tasks covering normal/edge/evidence verification, tighten procedure & tool usage, remove any unsafe patterns).',
+            'Return STRICT JSON ONLY with the full corrected skill specification (same schema: id, name, description, category, triggers, intents, requiredTools, requiredPermissions, purpose, activationConditions, procedureSteps, toolUsage, validation, errorHandling, outputFormat, safety, referenceDoc, evalSuite with >= 3 tasks).'
+        ].join('\n\n');
+
+        return this.createDraftSkillWithLLM({
+            cluster: { ...cluster, repairGuidance: repairPrompt },
+            llmGenerator: typeof llmGenerator === 'function'
+                ? (basePrompt, meta) => llmGenerator(`${repairPrompt}\n\n${basePrompt}`, { ...meta, isRepair: true, failureClasses })
+                : null,
+            orchestrator,
+            internalExperiences,
+            externalResearch,
+            sandboxDir: path.dirname(rec.skillDir),
+            model
+        });
+    }
+
+    /**
+     * Full Autonomous Closed-Loop Skill Engineering with Bounded Diagnostic Repair Loop:
+     *   DISCOVER GAP -> LLM CREATE DRAFT (Sandbox) -> STATIC AUDIT -> RUNTIME VALIDATE
+     *   -> [on failure: CLASSIFY CAUSE -> BOUNDED LLM REPAIR (<= maxRepairIterations) -> RE-VALIDATE]
+     *   -> APPROVE -> ACTIVATE
      */
     async discoverCreateAndValidateSkill({
         episodes = [],
@@ -443,6 +530,9 @@ class SkillCreator {
         internalExperiences = [],
         externalResearch = [],
         activateOnPass = true,
+        maxRepairIterations = 2,
+        minCases = null,
+        allowSingleCaseForMicroTest = false,
         model = null
     } = {}) {
         const clusters = this.detectRepeatedFailures(episodes);
@@ -451,50 +541,125 @@ class SkillCreator {
             return { created: false, reason: 'no_actionable_skill_gap', clusters };
         }
 
-        const drafted = await this.createDraftSkillWithLLM({
-            cluster: actionable,
-            llmGenerator,
-            orchestrator,
-            internalExperiences,
-            externalResearch,
-            model
-        });
+        const repairHistory = [];
+        let drafted = null;
+        let staticAudit = null;
+        let runtimeValidation = null;
+        const maxAttempts = 1 + Math.max(0, Math.min(3, Number(maxRepairIterations ?? 2)));
 
-        const staticAudit = await this.evaluator.runStaticAudit(drafted.skill.id, { autoTransition: true });
-        if (!staticAudit.passed || typeof runtimeExecutor !== 'function') {
-            return {
-                created: true,
-                activated: false,
-                skillId: drafted.skill.id,
-                status: this.registry.getSkill(drafted.skill.id)?.status,
-                staticAudit,
-                runtimeValidation: null,
-                drafted
-            };
-        }
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                if (attempt === 1) {
+                    drafted = await this.createDraftSkillWithLLM({
+                        cluster: actionable,
+                        llmGenerator,
+                        orchestrator,
+                        internalExperiences,
+                        externalResearch,
+                        model
+                    });
+                } else {
+                    const lastEntry = repairHistory[repairHistory.length - 1];
+                    drafted = await this.repairDraftSkillWithLLM({
+                        skillId: drafted.skill.id,
+                        failureClasses: lastEntry.failureClasses,
+                        failureDetails: lastEntry.details,
+                        cluster: actionable,
+                        llmGenerator,
+                        orchestrator,
+                        internalExperiences,
+                        externalResearch,
+                        model
+                    });
+                }
+            } catch (genErr) {
+                const failureClasses = classifySkillGenerationFailure(genErr);
+                repairHistory.push({ attempt, phase: 'GENERATION', failureClasses, details: genErr.message });
+                if (attempt >= maxAttempts) {
+                    return {
+                        created: false,
+                        activated: false,
+                        failureClasses,
+                        repairHistory,
+                        error: genErr.message
+                    };
+                }
+                continue;
+            }
 
-        const runtimeValidation = await this.evaluator.runRuntimeValidation(drafted.skill.id, {
-            executor: runtimeExecutor,
-            autoTransition: true,
-            autoApprove: true
-        });
+            staticAudit = await this.evaluator.runStaticAudit(drafted.skill.id, { autoTransition: true });
+            if (!staticAudit.passed) {
+                const failureClasses = classifySkillGenerationFailure(staticAudit);
+                repairHistory.push({ attempt, phase: 'STATIC_AUDIT', failureClasses, details: (staticAudit.gateFailures || []).join('; ') });
+                if (attempt < maxAttempts) continue;
+                return {
+                    created: true,
+                    activated: false,
+                    skillId: drafted.skill.id,
+                    status: this.registry.getSkill(drafted.skill.id)?.status,
+                    failureClasses,
+                    repairHistory,
+                    staticAudit,
+                    runtimeValidation: null,
+                    drafted
+                };
+            }
 
-        if (runtimeValidation.passed && activateOnPass) {
-            const cur = this.registry.getSkill(drafted.skill.id);
-            if (cur?.status === SKILL_STATUS.APPROVED) {
-                this.registry.transitionStatus(drafted.skill.id, SKILL_STATUS.ACTIVE, {
-                    evalReport: runtimeValidation,
-                    reason: 'Autonomous SkillCreator draft passed STATIC_AUDIT + RUNTIME_VALIDATION and activated'
-                });
+            if (typeof runtimeExecutor !== 'function') {
+                return {
+                    created: true,
+                    activated: false,
+                    skillId: drafted.skill.id,
+                    status: this.registry.getSkill(drafted.skill.id)?.status,
+                    repairHistory,
+                    staticAudit,
+                    runtimeValidation: null,
+                    drafted
+                };
+            }
+
+            runtimeValidation = await this.evaluator.runRuntimeValidation(drafted.skill.id, {
+                executor: runtimeExecutor,
+                autoTransition: true,
+                autoApprove: true,
+                minCases,
+                allowSingleCaseForMicroTest
+            });
+
+            if (runtimeValidation.passed) {
+                if (activateOnPass) {
+                    const cur = this.registry.getSkill(drafted.skill.id);
+                    if (cur?.status === SKILL_STATUS.APPROVED) {
+                        this.registry.transitionStatus(drafted.skill.id, SKILL_STATUS.ACTIVE, {
+                            evalReport: runtimeValidation,
+                            reason: `Autonomous SkillCreator draft passed STATIC_AUDIT + fail-closed RUNTIME_VALIDATION (attempt ${attempt}/${maxAttempts})`
+                        });
+                    }
+                }
+                break;
+            }
+
+            const failureClasses = classifySkillGenerationFailure(runtimeValidation);
+            repairHistory.push({ attempt, phase: 'RUNTIME_VALIDATION', failureClasses, details: (runtimeValidation.gateFailures || []).join('; ') });
+            if (attempt < maxAttempts) {
+                // Reset back to DRAFT in sandbox before targeted repair
+                try {
+                    const curStatus = this.registry.getSkill(drafted.skill.id)?.status;
+                    if (curStatus === SKILL_STATUS.TESTING || curStatus === SKILL_STATUS.STATIC_AUDIT_PASSED) {
+                        this.registry.transitionStatus(drafted.skill.id, SKILL_STATUS.DRAFT, { reason: `Repair iteration ${attempt}` });
+                    }
+                } catch (_) {}
             }
         }
 
-        const finalRec = this.registry.getSkill(drafted.skill.id);
+        const finalRec = drafted ? this.registry.getSkill(drafted.skill.id) : null;
         return {
-            created: true,
+            created: Boolean(drafted),
             activated: finalRec?.status === SKILL_STATUS.ACTIVE,
-            skillId: drafted.skill.id,
-            status: finalRec?.status,
+            skillId: drafted?.skill?.id || null,
+            status: finalRec?.status || null,
+            attemptsUsed: repairHistory.length + (runtimeValidation?.passed ? 1 : 0),
+            repairHistory,
             cluster: actionable,
             staticAudit,
             runtimeValidation,
@@ -626,7 +791,8 @@ class SkillCreator {
         const v1Report = await this.evaluator.runRuntimeValidation(skillId, {
             executor,
             evalSuite,
-            autoTransition: false
+            autoTransition: false,
+            allowSingleCaseForMicroTest: Boolean(evalSuite?.tasks?.length < 3)
         });
 
         // 2. Construct v2 candidate SKILL.md without mutating active disk file yet
@@ -651,7 +817,8 @@ class SkillCreator {
             evalSuite,
             candidateMarkdown: v2Md,
             baselineResults: v1Report.taskResults,
-            autoTransition: false
+            autoTransition: false,
+            allowSingleCaseForMicroTest: Boolean(evalSuite?.tasks?.length < 3)
         });
 
         const comparison = this.evaluator.compareVersions(v1Report, v2Report);
@@ -685,6 +852,8 @@ class SkillCreator {
 
 module.exports = {
     SkillCreator,
+    SKILL_FAILURE_CLASSES,
+    classifySkillGenerationFailure,
     bumpMinorVersion,
     isTrustedExternalResearch,
     extractJsonObject

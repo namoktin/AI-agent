@@ -65,11 +65,13 @@ async function run() {
             }
             assert.throws(() => engine.registry.transitionStatus('coding-debugging', SKILL_STATUS.ACTIVE), /Forbidden|RUNTIME_VALIDATION/i);
 
-            // Runtime-validated bootstrap with real executor activates all 5 skills -> ACTIVE
+            // Runtime-validated bootstrap with real tool-evidenced executor activates all 5 skills -> ACTIVE
             const unitRuntimeExecutor = async (task) => ({
                 passed: true,
                 output: `Verified output for ${task.id} with deterministic tool execution.`,
                 toolsUsed: task.expectedTools || ['RUN_CODE'],
+                toolOutputs: (task.expectedTools || ['RUN_CODE']).map(t => ({ tool: t, success: true, output: `Verified stdout for ${task.id}` })),
+                evidenceReferences: [`tool_trace:${task.id}`],
                 evidenceScore: 0.88,
                 evidenceVerified: true,
                 outputQuality: 0.88,
@@ -100,6 +102,8 @@ async function run() {
             const engine = createSkillEngine(ROOT_DIR, { skillsRootDir: path.join(ROOT_DIR, 'skills'), registryDir: tmpReg });
             const unitRtExec = async (task) => ({
                 passed: true, output: `Verified ${task.id}`, toolsUsed: task.expectedTools || ['RUN_CODE'],
+                toolOutputs: (task.expectedTools || ['RUN_CODE']).map(t => ({ tool: t, success: true, output: `OK ${task.id}` })),
+                evidenceReferences: [`trace:${task.id}`],
                 evidenceScore: 0.86, evidenceVerified: true, outputQuality: 0.86, procedureCompliance: 0.9, tokens: 200, latencyMs: 25
             });
             await engine.bootstrapVerifiedSkills({ executor: unitRtExec });
@@ -135,6 +139,8 @@ async function run() {
             const engine = createSkillEngine(ROOT_DIR, { skillsRootDir: path.join(ROOT_DIR, 'skills'), registryDir: tmpReg });
             const unitRtExec = async (task) => ({
                 passed: true, output: `Verified ${task.id}`, toolsUsed: task.expectedTools || ['RUN_CODE'],
+                toolOutputs: (task.expectedTools || ['RUN_CODE']).map(t => ({ tool: t, success: true, output: `OK ${task.id}` })),
+                evidenceReferences: [`trace:${task.id}`],
                 evidenceScore: 0.86, evidenceVerified: true, outputQuality: 0.86, procedureCompliance: 0.9, tokens: 200, latencyMs: 25
             });
             await engine.bootstrapVerifiedSkills({ executor: unitRtExec });
@@ -172,6 +178,8 @@ async function run() {
             const engine = createSkillEngine(ROOT_DIR, { skillsRootDir: path.join(ROOT_DIR, 'skills'), registryDir: tmpReg });
             const unitRtExec = async (task) => ({
                 passed: true, output: `Verified ${task.id}`, toolsUsed: task.expectedTools || ['RUN_CODE'],
+                toolOutputs: (task.expectedTools || ['RUN_CODE']).map(t => ({ tool: t, success: true, output: `OK ${task.id}` })),
+                evidenceReferences: [`trace:${task.id}`],
                 evidenceScore: 0.86, evidenceVerified: true, outputQuality: 0.86, procedureCompliance: 0.9, tokens: 200, latencyMs: 25
             });
             await engine.bootstrapVerifiedSkills({ executor: unitRtExec });
@@ -226,8 +234,9 @@ async function run() {
                     positiveTriggers: ['Extract PDF table rows from report.pdf', 'Parse multi-page PDF balance sheet table'],
                     negativeTriggers: ['Tell me a bedtime story about stars.'],
                     tasks: [
-                        { id: 'pdf_t1', prompt: 'Extract PDF table cleanly', expectedTools: ['INSPECT_DOCUMENT', 'RUN_CODE'] },
-                        { id: 'pdf_t2', prompt: 'Verify PDF column alignment', expectedTools: ['INSPECT_DOCUMENT', 'RUN_CODE'] }
+                        { id: 'pdf_t1', caseType: 'normal', prompt: 'Extract PDF table cleanly', expectedTools: ['INSPECT_DOCUMENT', 'RUN_CODE'] },
+                        { id: 'pdf_t2', caseType: 'difficult_edge', prompt: 'Verify PDF column alignment', expectedTools: ['INSPECT_DOCUMENT', 'RUN_CODE'] },
+                        { id: 'pdf_t3', caseType: 'evidence_verification', prompt: 'Cross-check extracted PDF table totals via RUN_CODE', expectedTools: ['INSPECT_DOCUMENT', 'RUN_CODE'] }
                     ]
                 }
             });
@@ -243,20 +252,37 @@ async function run() {
                 const pass = task.id === 'pdf_t1' ? true : hasFix;
                 return {
                     passed: pass,
+                    output: pass ? `Extracted verified PDF table for ${task.id}` : '',
                     procedureCompliance: pass ? 0.95 : 0.65,
-                    evidenceScore: pass ? 0.92 : 0.65,
-                    outputQuality: pass ? 0.90 : 0.65,
+                    evidenceScore: pass ? 0.92 : 0.45,
+                    evidenceVerified: pass,
+                    outputQuality: pass ? 0.90 : 0.45,
                     toolsUsed: ['INSPECT_DOCUMENT', 'RUN_CODE'],
+                    toolOutputs: [{ tool: 'RUN_CODE', success: pass, output: pass ? `Table verified ${task.id}` : 'Error' }],
+                    evidenceReferences: pass ? [`pdf_check:${task.id}`] : [],
                     tokens: 350,
                     latencyMs: 120
                 };
             };
 
-            // Approve v1 under runtime validation first, then evolve v1 -> v2 under strict default threshold
+            // Approve v1 under fail-closed runtime validation first, then evolve v1 -> v2
             const v1Eval = await engine.evaluator.runRuntimeValidation(drafted.id, {
-                executor: async () => ({ passed: true, output: 'Verified v1 PDF table extraction', procedureCompliance: 0.78, evidenceScore: 0.75, evidenceVerified: true, outputQuality: 0.76, toolsUsed: ['INSPECT_DOCUMENT', 'RUN_CODE'], tokens: 400, latencyMs: 150 }),
+                executor: async (task) => ({
+                    passed: true,
+                    output: `Verified v1 PDF table extraction ${task.id}`,
+                    procedureCompliance: 0.78,
+                    evidenceScore: 0.75,
+                    evidenceVerified: true,
+                    outputQuality: 0.76,
+                    toolsUsed: ['INSPECT_DOCUMENT', 'RUN_CODE'],
+                    toolOutputs: [{ tool: 'RUN_CODE', success: true, output: `Verified ${task.id}` }],
+                    evidenceReferences: [`v1:${task.id}`],
+                    tokens: 400,
+                    latencyMs: 150
+                }),
                 autoTransition: true,
-                autoApprove: true
+                autoApprove: true,
+                allowSingleCaseForMicroTest: true
             });
             assert.strictEqual(v1Eval.passed, true);
             engine.registry.transitionStatus(drafted.id, SKILL_STATUS.ACTIVE, { evalReport: v1Eval });
@@ -346,6 +372,8 @@ async function run() {
             await orch.skillEngine.bootstrapVerifiedSkills({
                 executor: async (task) => ({
                     passed: true, output: `Verified ${task.id}`, toolsUsed: task.expectedTools || ['RUN_CODE'],
+                    toolOutputs: (task.expectedTools || ['RUN_CODE']).map(t => ({ tool: t, success: true, output: `OK ${task.id}` })),
+                    evidenceReferences: [`trace:${task.id}`],
                     evidenceScore: 0.86, evidenceVerified: true, outputQuality: 0.86, procedureCompliance: 0.9, tokens: 200, latencyMs: 20
                 })
             });
