@@ -33,9 +33,14 @@ const { SMART_MODEL, SMART_FALLBACKS, pickAvailableKeyForModel } = require('../s
 const { runFinalSynthesis } = require('../core/orchestrator/FinalSynthesis');
 const { executeAdaptive } = require('../core/orchestrator/AdaptiveLoop');
 const { compactConversationWithScratchpad } = require('../core/orchestrator/ContextCompactor');
-const { HarnessRegistry, HarnessOptimizer, TokenBudgetManager, VERIFICATION_STATES } = require('../core/harness');
+const { HarnessRegistry, HarnessOptimizer, RecursiveHarnessOptimizer, TokenBudgetManager, VERIFICATION_STATES } = require('../core/harness');
 const { createEvolutionEngine } = require('../core/evolution');
 const { createSkillEngine, selectAdaptiveExecutionPath } = require('../core/skills');
+const { DurableTaskRuntime } = require('../core/runtime/DurableTaskRuntime');
+const { AgentObservabilityPlatform } = require('../core/observability/AgentObservabilityPlatform');
+const { AutonomousDeveloperAgent } = require('../core/developer/AutonomousDeveloperAgent');
+const { AgentInteropLayer } = require('../core/interop/AgentInteropLayer');
+const { EnterpriseGovernance } = require('../core/enterprise/EnterpriseGovernance');
 
 let DynamicEnvironmentDiscoveryModule;
 try {
@@ -235,6 +240,48 @@ class AgentOrchestrator {
         this.skillCreator = this.skillEngine.creator;
         this.skillComposer = this.skillEngine.composer;
         this.multiAgentSkillExecutor = this.skillEngine.multiAgentExecutor;
+
+        // Level 7+ Commercial Platform Layers (Recursive Harness², Durable Runtime, Observability, Autonomous Dev, Interop, Enterprise Governance)
+        this.observability = options.observability || new AgentObservabilityPlatform(this.baseDir);
+        this.enterpriseGovernance = options.enterpriseGovernance || new EnterpriseGovernance(this.baseDir);
+        this.durableRuntime = options.durableRuntime || new DurableTaskRuntime(this.baseDir, {
+            executor: async (job, helpers) => {
+                helpers.checkpoint('DISPATCHED_TO_ORCHESTRATOR', { taskId: job.jobId });
+                return this.execute(job.task, {
+                    ...(job.context || {}),
+                    taskId: job.jobId,
+                    tenantId: job.tenantId || 'default',
+                    signal: helpers.signal
+                });
+            }
+        });
+        this.recursiveOptimizer = options.recursiveOptimizer || new RecursiveHarnessOptimizer({
+            baseDir: this.baseDir,
+            harnessOptimizer: this.harnessOptimizer,
+            registry: this.harnessRegistry
+        });
+        this.developerAgent = options.developerAgent || new AutonomousDeveloperAgent({
+            baseDir: this.baseDir
+        });
+        this.interopLayer = options.interopLayer || new AgentInteropLayer({
+            executor: async (canonicalTask) => {
+                const res = await this.execute(canonicalTask.taskInput, {
+                    ...(canonicalTask.context || {}),
+                    taskId: canonicalTask.taskId,
+                    tenantId: canonicalTask.identity?.tenantId || 'default'
+                });
+                return {
+                    success: Boolean(res?.success),
+                    status: res?.success ? 'COMPLETED' : 'FAILED',
+                    result: res?.result ?? res?.output ?? '',
+                    evidence: res?.evidence || [],
+                    evidenceVerified: Boolean(res?.verificationReport?.evidenceVerified),
+                    evidenceScore: res?.verificationReport?.evidenceScore ?? res?.evidenceScore ?? null,
+                    traceId: res?.traceId || null,
+                    error: res?.error || null
+                };
+            }
+        });
 
         // Khởi tạo công cụ thực thi song song (chia sẻ instance nếu được truyền từ bên ngoài)
         this.toolExecutor = options.toolExecutor || new ToolExecutor(this.config.serverUrl);
@@ -1293,6 +1340,40 @@ ${CORE_TIER5_AXIOMS}
                         autoOptimize: true,
                         model: result?.modelUsed || this.defaultModel
                     });
+                } catch (_) {}
+            }
+
+            // Level 7+ Observability Platform: automatic hierarchical execution tracing (only persists in live/isolated mode)
+            const allowObservabilityPersist = Boolean(
+                this.observability
+                && !context?.harnessProbe
+                && (!this.fetch || this._isolatedBaseDir || context?.enableObservability === true)
+                && result && typeof result === 'object'
+            );
+            if (allowObservabilityPersist) {
+                try {
+                    const obsRecord = this.observability.recordExecutionTrace({
+                        taskId,
+                        tenantId: context?.tenantId || 'default',
+                        userRequest,
+                        result,
+                        model: result?.modelUsed || this.defaultModel,
+                        provider: result?.provider || (this.useCustomAiForRun ? 'custom_ai' : 'gemini'),
+                        latencyMs: dtMs,
+                        tokenUsage: result?.stats?.taskUsage || { totalTokens: result?.stats?.totalTokens || 0 },
+                        skillsUsed: (result?.skillExecution?.selectedSkills || []).map(s => s.id),
+                        toolCalls: result?.toolCalls || taskStore.toolCalls || [],
+                        verificationReport
+                    });
+                    if (obsRecord?.traceId) {
+                        result.traceId = obsRecord.traceId;
+                        result.observabilitySummary = {
+                            traceId: obsRecord.traceId,
+                            rootRunId: obsRecord.rootRun?.runId || null,
+                            spanCount: (obsRecord.childRuns?.length || 0) + 1,
+                            estimatedCostUsd: obsRecord.rootRun?.estimatedCostUsd || 0
+                        };
+                    }
                 } catch (_) {}
             }
 

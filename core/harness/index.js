@@ -31,6 +31,11 @@ const {
 const { HarnessProbeRunner } = require('./HarnessProbeRunner');
 const { HarnessComposer, computeObjectiveVector, dominates } = require('./HarnessComposer');
 const { HarnessAdoptionManager, DEFAULT_ADOPTION_POLICY } = require('./HarnessAdoptionManager');
+const {
+    RecursiveHarnessOptimizer,
+    computeBehavioralContrast,
+    EXPLORATION_MODES
+} = require('./RecursiveHarnessOptimizer');
 const { HarnessOptimizer } = require('./HarnessOptimizer');
 const {
     QuotaStateSnapshot,
@@ -85,6 +90,9 @@ module.exports = {
     HarnessComposer,
     HarnessAdoptionManager,
     HarnessOptimizer,
+    RecursiveHarnessOptimizer,
+    computeBehavioralContrast,
+    EXPLORATION_MODES,
     ExperimentResourceController,
     QuotaStateSnapshot,
     ProviderHealthMonitor,
