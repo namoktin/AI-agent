@@ -49,9 +49,20 @@ class SelfEvolutionLoop {
     prepareTaskExecution({ taskId, userRequest, context = {} } = {}) {
         const id = String(taskId || `evo_${Date.now()}`);
         const features = this.metaLearning.extractTaskFeatures(userRequest, context);
+        const memoryMode = String(context.memoryMode || '').toUpperCase();
+        const isCleanBenchmark = Boolean(
+            context.cleanSelfLearning
+            || context.benchmarkCleanMode
+            || context.excludeSeededMemory
+            || context.benchmark
+        );
         const retrieved = this.memory.retrieveContextForTask(userRequest, {
             domain: features.domain,
-            limit: Number(context.memoryRetrievalLimit || 5)
+            structuralSchema: features.structuralSchema,
+            limit: Number(context.memoryRetrievalLimit || 5),
+            cleanSlate: memoryMode === 'NO_MEMORY',
+            benchmarkCleanMode: memoryMode === 'PRE_SEEDED_CONTROL' ? false : isCleanBenchmark,
+            trackRetrieval: true
         });
         const strategyPlan = this.metaLearning.selectStrategy(userRequest, context, retrieved);
         const prediction = this.cognition.predictOutcome({
@@ -94,37 +105,69 @@ class SelfEvolutionLoop {
 
     /**
      * Format clean, injection-free memory & meta-learning guidance for agent prompt augmentation.
+     * Supports `options.compactWithActiveSkill` so verified memory complements an active Skill
+     * without duplicating procedures or overflowing lightweight model context budgets.
      */
-    buildPromptGuidance(prepResult = {}) {
+    buildPromptGuidance(prepResult = {}, options = {}) {
         if (!prepResult || !prepResult.strategyPlan) return '';
+        const compact = Boolean(options.compactWithActiveSkill);
         const sections = [];
         const { strategyPlan, retrievedContext = {} } = prepResult;
 
         if (strategyPlan.transferPrinciples?.length > 0) {
-            sections.push('[META-LEARNING TRANSFER PRINCIPLES]:\n' +
-                strategyPlan.transferPrinciples.map(p =>
-                    `- [${p.modality}|conf=${p.confidence}] ${p.actionPrinciple} (Avoid: ${p.failureAvoidance})`
-                ).join('\n'));
+            const maxPrinciples = compact ? 2 : 4;
+            sections.push('[META-LEARNING TRANSFER PRINCIPLES & PROTOCOLS]:\n' +
+                strategyPlan.transferPrinciples.slice(0, maxPrinciples).map(p => {
+                    const wf = Array.isArray(p.workflowSteps) && p.workflowSteps.length > 0
+                        ? ` | Workflow: [${p.workflowSteps.slice(0, compact ? 3 : 4).join(' -> ')}]`
+                        : '';
+                    const principleText = compact ? String(p.actionPrinciple || '').slice(0, 150) : p.actionPrinciple;
+                    const avoidText = compact ? String(p.failureAvoidance || '').slice(0, 90) : p.failureAvoidance;
+                    return `- [${p.structuralSchema || p.modality}|conf=${p.confidence}] ${principleText}${wf} (Avoid: ${avoidText})`;
+                }).join('\n'));
         }
 
-        const verifiedSem = (retrievedContext.semanticKnowledge || []).filter(s => s.verified).slice(0, 3);
-        if (verifiedSem.length > 0) {
-            sections.push('[VERIFIED SEMANTIC KNOWLEDGE]:\n' +
-                verifiedSem.map(s => `- ${s.statement}`).join('\n'));
+        if (!compact) {
+            const verifiedProc = (retrievedContext.proceduralStrategies || []).filter(p => p.verified && Array.isArray(p.steps) && p.steps.length > 0).slice(0, 2);
+            if (verifiedProc.length > 0) {
+                sections.push('[LEARNED PROCEDURAL WORKFLOWS]:\n' +
+                    verifiedProc.map(p => `- Strategy=${p.name} (${p.domain}): ${p.steps.slice(0, 4).join(' -> ')}`).join('\n'));
+            }
+
+            const verifiedSem = (retrievedContext.semanticKnowledge || []).filter(s => s.verified).slice(0, 3);
+            if (verifiedSem.length > 0) {
+                sections.push('[VERIFIED SEMANTIC KNOWLEDGE]:\n' +
+                    verifiedSem.map(s => `- ${s.statement}`).join('\n'));
+            }
         }
 
-        const goodEpisodes = (strategyPlan.applicableEpisodes || []).filter(e => e.lesson && e.verified).slice(0, 3);
+        const goodEpisodes = (strategyPlan.applicableEpisodes || []).filter(e => e.lesson && e.verified).slice(0, compact ? 1 : 3);
         if (goodEpisodes.length > 0) {
             sections.push('[RELEVANT VERIFIED EPISODES]:\n' +
-                goodEpisodes.map(e => `- Task: ${e.goal.slice(0, 90)} -> Lesson: ${e.lesson.slice(0, 180)}`).join('\n'));
+                goodEpisodes.map(e => `- [${e.structuralSchema || e.domain}] Task: ${e.goal.slice(0, compact ? 65 : 90)} -> Lesson: ${String(e.abstractRule || e.lesson).slice(0, compact ? 120 : 180)}`).join('\n'));
         }
 
-        if (strategyPlan.rejectedStaleOrMismatched?.length > 0) {
+        if (!compact && strategyPlan.rejectedStaleOrMismatched?.length > 0) {
             sections.push('[NEGATIVE APPLICABILITY CAVEAT]: Skip previously mismatched shortcuts (' +
                 strategyPlan.rejectedStaleOrMismatched.map(c => c.warnings.join(',')).slice(0, 2).join('; ') + ').');
         }
 
-        return sections.join('\n\n');
+        if (sections.length > 0) {
+            sections.push(
+                compact
+                    ? '[GUIDANCE CONSTRAINT]: Apply ONLY high-level methodology & verification habits; NEVER copy past task filters/formulas; execute every explicitly requested tool step.'
+                    : '[GUIDANCE APPLICATION CONSTRAINT]:\n' +
+                      '- Apply ONLY high-level methodology, planning structure, and verification habits from retrieved experience.\n' +
+                      '- NEVER copy task-specific row filters (such as status=="OK"), column assumptions, hardcoded formulas, or cutoff rules from past tasks unless explicitly stated in the CURRENT prompt.\n' +
+                      '- If the current prompt explicitly names a tool sequence to attempt (e.g., "Try READ_FILE on ..."), invoke every explicitly named tool step rather than shortcutting around it.'
+            );
+        }
+
+        const joined = sections.join('\n\n');
+        if (compact && joined.length > 950) {
+            return `${joined.slice(0, 950)}\n[...memory guidance compacted]`;
+        }
+        return joined;
     }
 
     /**
@@ -296,15 +339,52 @@ class SelfEvolutionLoop {
             if (this.governance) {
                 this.governance.authorizeEvolutionAction({ tier: MUTATION_TIERS.TIER_1_KNOWLEDGE });
             }
+            const pipelineProof = typeof this.memory.issuePipelineProof === 'function'
+                ? this.memory.issuePipelineProof(id)
+                : null;
+            const strategyUsed = prepResult?.strategyPlan?.selectedStrategy || result?.mode || 'adaptive';
+
+            // Tier 2 Evolution first so distilled structural protocol & abstract rule flow into Episode storage
+            if (this.governance) {
+                this.governance.authorizeEvolutionAction({ tier: MUTATION_TIERS.TIER_2_STRATEGY });
+            }
+            const metaUpdate = this.metaLearning.abstractAndLearnPrinciple({
+                taskId: id,
+                goal: userRequest,
+                features,
+                strategyUsed,
+                toolsUsed: verificationReport.toolsUsed,
+                errors: errList,
+                recoveryActions,
+                verificationReport,
+                pipelineProof,
+                outcome: {
+                    taskCompleted: verificationReport.taskCompleted,
+                    toolCalls: result?.toolCalls || [],
+                    latencyMs: Number(result?.executionTimeMs || 0),
+                    totalTokens: Number(result?.stats?.taskUsage?.totalTokens || 0)
+                }
+            });
+
+            // Tier 1 Evolution: Cognitive Adaptation across Episodic + Semantic + Contradiction & Consolidation
+            if (this.governance) {
+                this.governance.authorizeEvolutionAction({ tier: MUTATION_TIERS.TIER_1_KNOWLEDGE });
+            }
             const cognitiveUpdate = this.cognition.adaptAfterExecution({
                 taskId: id,
                 goal: userRequest,
                 features,
+                selectedPlan: prepResult?.strategyPlan || null,
                 prediction: prepResult?.prediction || null,
                 verificationReport,
+                pipelineProof,
+                learnedInRunId: context?.learnedInRunId || context?.benchmarkRunId || null,
+                abstractRule: metaUpdate?.distilled?.actionPrinciple || null,
+                workflowSteps: metaUpdate?.distilled?.workflowSteps || [],
                 outcome: {
                     taskCompleted: verificationReport.taskCompleted,
-                    strategyUsed: prepResult?.strategyPlan?.selectedStrategy || result?.mode || 'adaptive',
+                    strategyUsed,
+                    modelUsed: result?.modelUsed || result?.stats?.model || context?.model || null,
                     toolsUsed: verificationReport.toolsUsed,
                     toolCalls: result?.toolCalls || [],
                     errors: errList,
@@ -321,24 +401,37 @@ class SelfEvolutionLoop {
                 extractedLesson
             });
 
-            // Tier 2 Evolution: Meta-Learning Strategy & Transfer Principle Distillation
-            if (this.governance) {
-                this.governance.authorizeEvolutionAction({ tier: MUTATION_TIERS.TIER_2_STRATEGY });
-            }
-            const metaUpdate = this.metaLearning.abstractAndLearnPrinciple({
-                goal: userRequest,
-                features,
-                strategyUsed: prepResult?.strategyPlan?.selectedStrategy || result?.mode || 'adaptive',
-                toolsUsed: verificationReport.toolsUsed,
-                errors: errList,
-                recoveryActions,
-                verificationReport,
-                outcome: {
-                    taskCompleted: verificationReport.taskCompleted,
-                    latencyMs: Number(result?.executionTimeMs || 0),
-                    totalTokens: Number(result?.stats?.taskUsage?.totalTokens || 0)
-                }
-            });
+            // Assemble strict 7-state verification & learning truth table (P0.1)
+            const experienceValidated = Boolean(cognitiveUpdate?.episode?.verified && verificationReport.evidenceVerified);
+            const principleValidated = Boolean(metaUpdate?.principleValidated && metaUpdate?.learned && experienceValidated);
+            const skillValidated = Boolean(
+                result?.skillExecution?.skillValidated
+                ?? (context?.activeSkill?.status === 'ACTIVE' && verificationReport.evidenceVerified)
+            );
+            verificationReport.experienceValidated = experienceValidated;
+            verificationReport.principleValidated = principleValidated;
+            verificationReport.skillValidated = skillValidated;
+            verificationReport.states7 = {
+                TASK_COMPLETED: Boolean(verificationReport.taskCompleted),
+                OUTPUT_VALIDATED: Boolean(verificationReport.outputValidated),
+                EVIDENCE_VERIFIED: Boolean(verificationReport.evidenceVerified),
+                EXPERIENCE_VALIDATED: experienceValidated,
+                PRINCIPLE_VALIDATED: principleValidated,
+                SKILL_VALIDATED: skillValidated,
+                USER_APPROVED: verificationReport.userApproved
+            };
+
+            const learningPipelineStages = {
+                OBSERVE: { status: 'done', taskId: id, domain: features.domain },
+                EXECUTE: { status: verificationReport.taskCompleted ? 'done' : 'failed', steps: verificationReport.stepsExecuted },
+                COLLECT_EVIDENCE: { status: verificationReport.evidenceSources.length > 0 || verificationReport.toolsUsed.length > 0 ? 'done' : 'empty', sourcesCount: verificationReport.evidenceSources.length },
+                VERIFY_RESULT: { status: verificationReport.verificationStatus, evidenceVerified: verificationReport.evidenceVerified, score: verificationReport.evidenceScore },
+                REFLECT: { status: 'done', failureRootCauses: cognitiveUpdate?.episodeReflection?.failureRootCauses || [] },
+                EXTRACT_EXPERIENCE: { status: 'done', experienceId: cognitiveUpdate?.episode?.episodeId || null, knowledgeTier: cognitiveUpdate?.episode?.knowledgeTier || 'UNVERIFIED_EXPERIENCE' },
+                VALIDATE_EXPERIENCE: { status: experienceValidated ? 'validated' : 'unverified_quarantined', experienceValidated },
+                UPDATE_MEMORY: { status: 'done', provenance: cognitiveUpdate?.episode?.provenance || 'UNVERIFIED_INFERENCE' },
+                GENERALIZE: { status: principleValidated ? 'verified_principle_promoted' : 'candidate_only_not_promoted', principleValidated, knowledgeTier: metaUpdate?.knowledgeTier || 'CANDIDATE_PRINCIPLE' }
+            };
 
             // Close WorkManager tracking
             this.workManager.completeWork(id, {
@@ -351,6 +444,8 @@ class SelfEvolutionLoop {
             return {
                 taskId: id,
                 verificationReport,
+                states7: verificationReport.states7,
+                learningPipelineStages,
                 cognitiveUpdate,
                 metaUpdate,
                 extractedLesson

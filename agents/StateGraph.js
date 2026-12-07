@@ -620,12 +620,26 @@ class StateGraph extends EventEmitter {
                     continue;
                 }
 
+                // Enforce overall graph deadline before launching next wave
+                if (options?.deadlineMs && Date.now() >= options.deadlineMs) {
+                    this.status = 'FAILED';
+                    this.executionLog.push(`⏱️ [StateGraph] Exceeded graph deadlineMs (${options.deadlineMs}). Halting cleanly without fake completion.`);
+                    this.emit('GRAPH_FAILED', { graphId: this.graphId, reason: 'TIME_BUDGET_EXCEEDED' });
+                    break;
+                }
+
                 // Execute ready nodes concurrently up to maxParallelNodes
                 const batch = readyNodes.slice(0, this.maxParallelNodes);
                 this.stepCounter += batch.length;
 
-                const batchPromises = batch.map(node => this._executeNodeWithGuard(node, actualExecutor));
-                await Promise.all(batchPromises);
+                const batchPromises = batch.map(node => this._executeNodeWithGuard(node, actualExecutor, options));
+                const batchResults = await Promise.all(batchPromises);
+
+                if (typeof options?.onWaveComplete === 'function') {
+                    try {
+                        await options.onWaveComplete(batch, batchResults, this);
+                    } catch (_) {}
+                }
 
                 // Save checkpoint after each parallel wave
                 if (this.checkpointManager && typeof this.checkpointManager.saveCheckpoint === 'function') {
@@ -673,7 +687,7 @@ class StateGraph extends EventEmitter {
         }
     }
 
-    async _executeNodeWithGuard(node, executorFn) {
+    async _executeNodeWithGuard(node, executorFn, graphContext = {}) {
         // Idempotency check: If already executed successfully and idempotent, skip
         if (node.idempotent && node.executedSuccessfully && this.completedNodes.has(node.id)) {
             this.emit('NODE_SKIPPED_IDEMPOTENT', { nodeId: node.id });
@@ -932,6 +946,24 @@ class StateGraph extends EventEmitter {
                     maxRetries: node.maxRetries,
                     error: err.message
                 });
+
+                if (typeof graphContext?.onNodeFailure === 'function') {
+                    try {
+                        const takeover = await graphContext.onNodeFailure(node, err, attempt, this);
+                        if (takeover && takeover.cancelNode) {
+                            node.status = 'SKIPPED';
+                            this.skippedNodes.add(node.id);
+                            return null;
+                        }
+                        if (takeover && takeover.nextAgentRole) {
+                            node.assignedTo = takeover.nextAgentRole;
+                            this.executionLog.push(`🔄 [Manager Takeover] Reassigned node [${node.id}] to [${takeover.nextAgentRole}] (${takeover.reason || err.message})`);
+                            if (isTimeout && attempt <= node.maxRetries && (!graphContext.deadlineMs || Date.now() < graphContext.deadlineMs - 5000)) {
+                                continue;
+                            }
+                        }
+                    } catch (_) {}
+                }
 
                 if (isTimeout) {
                     // Fail-Fast on Timeout: do not repeat an action that already exhausted its full timeout budget

@@ -11,8 +11,37 @@
 
 'use strict';
 
-const { EPISTEMIC_STATES } = require('./UnifiedMemorySystem');
+const { EPISTEMIC_STATES, MEMORY_PROVENANCE, tokenizeNormalized, jaccardAndCosineSimilarity } = require('./UnifiedMemorySystem');
 const { detectInterSourceContradictions } = require('../harness/EvidenceQualityAssessor');
+
+function inferFailureRootCauses({ errors = [], toolCalls = [], verificationReport = {}, outcome = {} } = {}) {
+    const causes = new Set();
+    const errStr = errors.map(e => String(e || '')).join(' | ');
+    const failedCalls = (Array.isArray(toolCalls) ? toolCalls : []).filter(t => t && t.success === false);
+
+    if (outcome.infraFailure || /\b(?:429|503|timeout|aborted|quota|rate.?limit)\b/i.test(errStr)) {
+        causes.add('TRANSIENT_INFRA_TIMEOUT');
+    }
+    if (failedCalls.some(t => /^(?:RUN_CODE|PYTHON|CODE_INTERPRETER)$/i.test(t.name || t.tool || '')) || /SyntaxError|NameError|TypeError|KeyError|IndexError|Traceback/i.test(errStr)) {
+        causes.add('CODE_RUNTIME_OR_SYNTAX_ERROR');
+    }
+    if (failedCalls.some(t => /^(?:READ_FILE|SEARCH_ARTIFACT|READ_URL|WEB_SEARCH)$/i.test(t.name || t.tool || '')) || /ENOENT|not found|404|403/i.test(errStr)) {
+        causes.add('MISSING_OR_BLOCKED_SOURCE');
+    }
+    if (verificationReport.requiresEvidence && (!toolCalls || toolCalls.length === 0)) {
+        causes.add('MISSING_TOOL_VERIFICATION');
+    }
+    if (outcome.taskCompleted && !verificationReport.evidenceVerified && verificationReport.requiresEvidence) {
+        causes.add('FALSE_SUCCESS_UNGROUNDED');
+    }
+    if (Array.isArray(outcome.recoveryActions) && outcome.recoveryActions.length > 0 && verificationReport.evidenceVerified) {
+        causes.add('RECOVERED_VIA_FALLBACK');
+    }
+    if (causes.size === 0 && (errors.length > 0 || !verificationReport.evidenceVerified)) {
+        causes.add('INSUFFICIENT_VERIFICATION_EVIDENCE');
+    }
+    return Array.from(causes);
+}
 
 class CognitiveAdapter {
     /**
@@ -91,6 +120,68 @@ class CognitiveAdapter {
     }
 
     /**
+     * Phase 2A: Build full structured Episodic Reflection capturing plan, steps, tools, failures, causes & verified strategy.
+     */
+    buildEpisodicReflection({
+        goal = '',
+        features = {},
+        selectedPlan = null,
+        verificationReport = {},
+        outcome = {},
+        extractedLesson = ''
+    } = {}) {
+        const evidenceVerified = Boolean(verificationReport.evidenceVerified);
+        const taskCompleted = Boolean(verificationReport.taskCompleted ?? outcome.taskCompleted);
+        const toolCalls = Array.isArray(outcome.toolCalls) ? outcome.toolCalls : [];
+        const errors = Array.isArray(outcome.errors) ? outcome.errors : [];
+        const failureRootCauses = inferFailureRootCauses({ errors, toolCalls, verificationReport, outcome });
+
+        const executedSteps = toolCalls.slice(0, 15).map((tc, idx) => ({
+            step: idx + 1,
+            tool: tc.name || tc.tool || 'UNKNOWN',
+            success: tc.success !== false,
+            error: tc.error ? String(tc.error).slice(0, 160) : null,
+            latencyMs: Number(tc.latencyMs || 0)
+        }));
+
+        const failures = [
+            ...errors.map(e => ({ source: 'execution', detail: String(e).slice(0, 180) })),
+            ...executedSteps.filter(s => !s.success).map(s => ({ source: s.tool, detail: s.error || 'tool_failed' }))
+        ];
+
+        const verifiedSuccess = Boolean(evidenceVerified && taskCompleted && !outcome.falseSuccessDetected && errors.length === 0);
+        const successfulStrategy = verifiedSuccess
+            ? {
+                strategyName: outcome.strategyUsed || selectedPlan?.selectedStrategy || 'adaptive_verified',
+                toolsSequence: executedSteps.filter(s => s.success).map(s => s.tool),
+                evidenceScore: Number(verificationReport.evidenceScore || 0)
+            }
+            : null;
+
+        return {
+            initialGoal: String(goal || '').slice(0, 400),
+            selectedPlan: selectedPlan || {
+                strategy: outcome.strategyUsed || 'adaptive',
+                recommendedTools: features.suggestedTools || [],
+                structuralSchema: features.structuralSchema || features.modality || 'general'
+            },
+            executedSteps,
+            toolsUsed: Array.from(new Set(toolCalls.map(t => t.name || t.tool).filter(Boolean))),
+            failures,
+            failureRootCauses,
+            successfulStrategy,
+            verifiedOutcome: {
+                taskCompleted,
+                outputValidated: Boolean(verificationReport.outputValidated),
+                evidenceVerified,
+                evidenceScore: Number(verificationReport.evidenceScore || 0),
+                verificationStatus: verificationReport.verificationStatus || (evidenceVerified ? 'VERIFIED' : 'UNVERIFIED')
+            },
+            reusableLesson: String(extractedLesson || '').slice(0, 600)
+        };
+    }
+
+    /**
      * Adapt memory weights, epistemic states, and contradictions after a task execution cycle.
      * NEVER allows unverified inferences or infra errors to become VERIFIED semantic truths.
      */
@@ -98,15 +189,28 @@ class CognitiveAdapter {
         taskId,
         goal,
         features = {},
+        selectedPlan = null,
         prediction = null,
         verificationReport = {},
         outcome = {},
         extractedClaim = null,
-        extractedLesson = ''
+        extractedLesson = '',
+        abstractRule = null,
+        workflowSteps = [],
+        pipelineProof = null,
+        learnedInRunId = null
     } = {}) {
         const surprise = this.evaluateSurprise({ prediction, verificationReport, outcome });
         const evidenceVerified = Boolean(verificationReport.evidenceVerified);
         const taskCompleted = Boolean(verificationReport.taskCompleted ?? outcome.taskCompleted);
+        const episodeReflection = this.buildEpisodicReflection({
+            goal,
+            features,
+            selectedPlan,
+            verificationReport,
+            outcome: { ...outcome, falseSuccessDetected: surprise.falseSuccessDetected },
+            extractedLesson
+        });
 
         // Determine honest epistemic tier (C requirement: distinguish Observed / Inferred / Hypothesis / Verified)
         let epistemicState = EPISTEMIC_STATES.HYPOTHESIS;
@@ -156,32 +260,56 @@ class CognitiveAdapter {
         }
         if (episodes.length > 0) this.memory._writeEpisodes(episodes);
 
-        // 2. Record new Episode with honest epistemic tag & prediction error
+        // 2. Record new Episode with honest epistemic tag, provenance, reflection & prediction error
+        // STRICT RULE: Never mark a failing or false-success execution as verified positive knowledge!
+        const finalVerified = Boolean(epistemicState === EPISTEMIC_STATES.VERIFIED && !surprise.falseSuccessDetected && episodeReflection.failures.length === 0);
         const recordedEpisode = this.memory.recordEpisode({
             taskId,
             goal,
             domain: features.domain || 'general',
             modality: features.modality || 'general',
+            structuralSchema: features.structuralSchema || features.modality || 'general',
             features,
+            provenance: finalVerified ? MEMORY_PROVENANCE.SELF_LEARNED : MEMORY_PROVENANCE.UNVERIFIED_INFERENCE,
+            pipelineProof: pipelineProof || this.memory.issuePipelineProof?.(taskId) || null,
+            learnedInRunId: learnedInRunId || null,
             strategyUsed: outcome.strategyUsed || 'adaptive',
-            actions: outcome.actions || [],
-            toolsUsed: outcome.toolsUsed || [],
+            modelUsed: outcome.modelUsed || null,
+            executionTrace: episodeReflection.executedSteps,
+            actions: episodeReflection.executedSteps,
+            toolsUsed: outcome.toolsUsed || episodeReflection.toolsUsed || [],
+            predictions: prediction || null,
+            actualResults: {
+                taskCompleted,
+                outputValidated: Boolean(verificationReport.outputValidated),
+                evidenceVerified: finalVerified,
+                evidenceScore: Number(verificationReport.evidenceScore || 0)
+            },
+            evidenceReferences: Array.isArray(verificationReport.evidenceSources) ? verificationReport.evidenceSources : [],
+            verificationStatus: verificationReport.verificationStatus || (finalVerified ? 'VERIFIED' : 'UNVERIFIED'),
+            falseSuccessDetected: Boolean(surprise.falseSuccessDetected),
             errors: outcome.errors || [],
+            failureRootCauses: episodeReflection.failureRootCauses,
             recoveryActions: outcome.recoveryActions || [],
+            episodeReflection,
+            workflowSteps: Array.isArray(workflowSteps) ? workflowSteps : [],
+            abstractRule: finalVerified ? (abstractRule || null) : null,
             outcome: {
                 taskCompleted,
                 outputValidated: Boolean(verificationReport.outputValidated),
-                evidenceVerified,
-                success: Boolean(taskCompleted && evidenceVerified),
+                evidenceVerified: finalVerified,
+                falseSuccessDetected: Boolean(surprise.falseSuccessDetected),
+                success: Boolean(taskCompleted && finalVerified),
                 evidenceScore: Number(verificationReport.evidenceScore || 0),
                 latencyMs: Number(outcome.latencyMs || 0),
-                totalTokens: Number(outcome.totalTokens || 0)
+                totalTokens: Number(outcome.totalTokens || 0),
+                modelUsed: outcome.modelUsed || null
             },
             lesson: extractedLesson,
-            epistemicState,
+            epistemicState: finalVerified ? EPISTEMIC_STATES.VERIFIED : epistemicState,
             predictionError: surprise.predictionError,
             importanceScore: surprise.importanceScore,
-            confidence: evidenceVerified ? Math.max(0.75, verificationReport.evidenceScore || 0.8) : 0.35
+            confidence: finalVerified ? Math.max(0.74, Number(verificationReport.evidenceScore || 0.8)) : 0.30
         });
 
         // 3. Semantic Knowledge Adaptation & Contradiction Reconciliation
@@ -192,6 +320,9 @@ class CognitiveAdapter {
                 statement: extractedClaim.statement,
                 domain: features.domain || 'general',
                 epistemicState: evidenceVerified ? EPISTEMIC_STATES.VERIFIED : epistemicState,
+                provenance: evidenceVerified ? 'SELF_LEARNED' : 'UNVERIFIED_INFERENCE',
+                pipelineProof: pipelineProof || this.memory.issuePipelineProof?.(taskId) || null,
+                taskId,
                 confidence: evidenceVerified ? Number(verificationReport.evidenceScore || 0.85) : 0.35,
                 sources: extractedClaim.sources || verificationReport.evidenceSources || [],
                 origin: `episode:${recordedEpisode.episodeId}`
@@ -203,31 +334,43 @@ class CognitiveAdapter {
 
         return {
             surprise,
-            epistemicState,
+            epistemicState: finalVerified ? EPISTEMIC_STATES.VERIFIED : epistemicState,
             learningRate: Math.round(learningRate * 1000) / 1000,
             reinforcedCount,
             decayedCount,
             episodeId: recordedEpisode.episodeId,
+            episode: recordedEpisode,
+            episodeReflection,
             semanticUpdate,
             consolidation
         };
     }
 
     /**
-     * Periodic / Post-cycle consolidation: detects inter-memory contradictions, decays obsolete claims,
+     * Periodic / Post-cycle consolidation across BOTH Semantic and Episodic memory:
+     * detects contradictions, consolidates repeated verified patterns, decays obsolete claims,
      * and quarantines repeatedly contradicted or failed records.
      */
     consolidateMemories() {
         const entries = this.memory._readSemantic();
-        if (entries.length === 0) return { scanned: 0, flaggedContradictions: 0, decayed: 0 };
+        const episodes = this.memory._readEpisodes();
+        if (entries.length === 0 && episodes.length === 0) {
+            return { scanned: 0, flaggedContradictions: 0, decayed: 0, consolidatedEpisodes: 0, quarantinedEpisodes: 0 };
+        }
 
         let flaggedContradictions = 0;
         let decayed = 0;
+        let consolidatedEpisodes = 0;
+        let quarantinedEpisodes = 0;
         const now = Date.now();
 
         for (let i = 0; i < entries.length; i++) {
             const a = entries[i];
             if (a.quarantined) continue;
+
+            // Calibrate trustScore separately from retrievalCount
+            const baseConf = Number(a.confidence || 0.5);
+            a.calibratedTrust = Math.round((baseConf * (a.decayWeight ?? 1.0) * (a.verified ? 1.0 : 0.6)) * 1000) / 1000;
 
             // TTL decay check
             const updatedAt = a.updatedAt ? Date.parse(a.updatedAt) : now;
@@ -260,11 +403,62 @@ class CognitiveAdapter {
             }
         }
 
-        if (flaggedContradictions > 0 || decayed > 0) {
-            this.memory._writeSemantic(entries);
+        // Episodic Consolidation, Reuse Quarantine & Duplicate Merging
+        for (let i = 0; i < episodes.length; i++) {
+            const ep = episodes[i];
+            if (ep.quarantined) continue;
+            if ((ep.reuseCount || 0) >= 2 && (ep.reuseSuccesses / Math.max(1, ep.reuseCount)) < 0.35) {
+                ep.quarantined = true;
+                ep.decayWeight = Math.min(ep.decayWeight || 1, 0.25);
+                quarantinedEpisodes++;
+                continue;
+            }
+            // Calibrate Laplace confidence over verified reuse outcomes (NOT retrievalCount!)
+            if (ep.reuseCount > 0) {
+                const bayes = ((ep.reuseSuccesses || 0) + (ep.verified ? 1.5 : 0.5)) / (ep.reuseCount + 2);
+                ep.calibratedTrust = Math.round(bayes * (ep.decayWeight ?? 1) * 1000) / 1000;
+            } else {
+                ep.calibratedTrust = Math.round((ep.confidence || 0.4) * (ep.decayWeight ?? 1) * 1000) / 1000;
+            }
         }
 
-        return { scanned: entries.length, flaggedContradictions, decayed };
+        // Merge highly similar verified episodes in same domain/schema when count > 6 to prevent bloat
+        const verifiedEps = episodes.filter(e => e.verified && !e.quarantined && !e.consolidatedInto);
+        if (verifiedEps.length > 4) {
+            for (let i = 0; i < verifiedEps.length - 1; i++) {
+                const keep = verifiedEps[i];
+                for (let j = i + 1; j < verifiedEps.length; j++) {
+                    const dup = verifiedEps[j];
+                    if (dup.consolidatedInto || dup.domain !== keep.domain) continue;
+                    const sim = jaccardAndCosineSimilarity(
+                        keep.tokens || tokenizeNormalized(keep.goal),
+                        dup.tokens || tokenizeNormalized(dup.goal)
+                    );
+                    if (sim >= 0.85 && keep.strategyUsed === dup.strategyUsed) {
+                        dup.consolidatedInto = keep.episodeId;
+                        dup.decayWeight = Math.min(dup.decayWeight || 1, 0.45);
+                        keep.importanceScore = Math.min(1.0, Math.round(((keep.importanceScore || 0.7) + 0.08) * 1000) / 1000);
+                        keep.confidence = Math.min(0.99, Math.round(((keep.confidence || 0.8) + 0.03) * 1000) / 1000);
+                        consolidatedEpisodes++;
+                    }
+                }
+            }
+        }
+
+        if (flaggedContradictions > 0 || decayed > 0 || entries.length > 0) {
+            this.memory._writeSemantic(entries);
+        }
+        if (episodes.length > 0 && (consolidatedEpisodes > 0 || quarantinedEpisodes > 0 || episodes.some(e => e.calibratedTrust !== undefined))) {
+            this.memory._writeEpisodes(episodes);
+        }
+
+        return {
+            scanned: entries.length + episodes.length,
+            flaggedContradictions,
+            decayed,
+            consolidatedEpisodes,
+            quarantinedEpisodes
+        };
     }
 }
 

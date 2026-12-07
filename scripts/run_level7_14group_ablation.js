@@ -601,7 +601,8 @@ async function trainEvolutionOnDataset(orch, trainTasks, workspaceDir, harnessOv
                 importanceScore: 0.94
             });
         }
-        if (t.seedCrossDomainPrinciple) {
+        // P0.1 Anti-Contamination: seedCrossDomainPrinciple is strictly disabled by default and only permitted in explicit --preseeded-control benchmark mode
+        if (t.seedCrossDomainPrinciple && process.argv.includes('--preseeded-control')) {
             const feat = metaLearning.extractTaskFeatures(
                 'Lookup primary web table, convert unit delta ratios, and compute weighted statistical mean via Python RUN_CODE',
                 { domain: t.seedCrossDomainPrinciple.domain }
@@ -612,7 +613,7 @@ async function trainEvolutionOnDataset(orch, trainTasks, workspaceDir, harnessOv
                 strategyUsed: 'adaptive_verified',
                 toolsUsed: t.seedCrossDomainPrinciple.toolsUsed,
                 recoveryActions: t.learnedRecovery || [],
-                verificationReport: { taskCompleted: true, evidenceVerified: true }
+                verificationReport: { taskCompleted: true, outputValidated: true, evidenceVerified: true }
             });
         }
     }
@@ -988,9 +989,13 @@ async function main() {
     const afterExpHash = sha256File(expPath);
     const report = {
         generatedAt: new Date().toISOString(),
+        benchmarkMode: 'MOCK_MODE',
+        eligibleForRealEvaluation: false,
         methodology: {
-            harnessType: 'Controlled fault-injected local HTTP tool + native Gemini functionCall endpoint exercising real AgentOrchestrator, ToolExecutor, SelfEvolutionLoop, 6-Layer Memory, NCL, MetaLearningEngine, ToolRecoveryRouter, HarnessRegistry/Evaluator/AdoptionManager, and 7-axis EvidenceQualityAssessor',
-            zeroStageCheating: 'LLM endpoint inspects only transmitted systemInstruction/tools/contents/functionResponse envelopes without stage identifiers',
+            benchmarkMode: 'MOCK_MODE',
+            eligibleForRealEvaluation: false,
+            harnessType: '[MOCK_MODE Synthetic Policy Simulator] Controlled fault-injected local HTTP tool + createRealisticPolicyFetch responder exercising architecture wiring only (NOT REAL_LLM)',
+            zeroStageCheating: 'Synthetic policy responder only; excluded from REAL_LLM empirical claims',
             trainTasksCount: datasets.TRAIN.length,
             validationTasksCount: datasets.VALIDATION.length,
             holdoutTasksCount: datasets.HOLDOUT.length,

@@ -1,0 +1,106 @@
+{
+  "benchmarkId": "level7_competitive_live_1796650050146",
+  "mode": "REAL_LLM",
+  "mockMode": false,
+  "ttsProvider": "google",
+  "model": "gemini-3.5-flash-lite",
+  "startedAt": "2026-12-07T13:26:51.881Z",
+  "finishedAt": "2026-12-07T13:27:30.146Z",
+  "summary": {
+    "totalLiveCalls": 7,
+    "totalLiveTokens": 16332,
+    "estimatedTotalCostUsd": 0.00196,
+    "track1RecursivePassed": true,
+    "track2AutonomousDevPassed": true,
+    "track3DurableObsInteropPassed": true
+  },
+  "track1_recursive_harness": {
+    "roundsExecuted": 1,
+    "adopted": false,
+    "adoptedVersion": null,
+    "adoptionReason": "no_net_gain",
+    "baselineEval": {
+      "version": "v1.0.0",
+      "passRate": 1,
+      "verifiedRate": 1,
+      "avgEvidence": 0.94,
+      "avgTokens": 2382,
+      "compositeScore": 0.985
+    },
+    "finalEval": {
+      "passRate": 1,
+      "verifiedRate": 1,
+      "avgEvidence": 0.94,
+      "avgTokens": 2382,
+      "compositeScore": 0.985
+    },
+    "netCompositeGain": 0,
+    "netVerifiedGain": 0,
+    "crossDomainCheck": {
+      "checked": false,
+      "passed": true,
+      "regressions": 0
+    },
+    "budgetTelemetry": {
+      "apiCallsUsed": 4,
+      "maxApiCalls": 10,
+      "tokensUsed": 10080,
+      "maxTokens": 350000,
+      "estimatedCostUsd": 0.0012,
+      "maxCostUsd": 0.25,
+      "elapsedMs": 24729,
+      "maxLatencyMs": 240000
+    },
+    "candidates": [
+      {
+        "round": 1,
+        "candidateId": "cand_inv_rigor",
+        "parentVersion": "v1.0.0",
+        "modifiedComponents": [
+          "guardrails"
+        ],
+        "hypothesis": "Baseline general verification hardening across general tasks",
+        "verifiedDelta": 0,
+        "compositeDelta": 0,
+        "verifiedGainPerDollar": 0,
+        "regressions": 0,
+        "behavioralDelta": 0
+      }
+    ]
+  },
+  "track2_autonomous_developer": {
+    "deliveryStatus": "WAITING_FOR_APPROVAL",
+    "isolationMode": "ISOLATED_TEMP_GIT_SANDBOX",
+    "dockerAvailable": false,
+    "sourceRepoUntouched": true,
+    "secretsIsolatedInSandbox": true,
+    "baselineTestPassed": false,
+    "finalTestPassed": true,
+    "regressionPassed": true,
+    "iterationsUsed": 1,
+    "changedFiles": [
+      " M pricing.js"
+    ],
+    "unifiedDiffPreview": "diff --git a/pricing.js b/pricing.js\nindex 6912544..feb9d66 100644\n--- a/pricing.js\n+++ b/pricing.js\n@@ -1,12 +1,13 @@\n function parseUsd(raw) {\n-    // BUG 1: fails to strip commas from \"$1,250.50\"\n-    return Number(String(raw).replace(\"$\", \"\").trim());\n+    // Strip $, commas, and trim whitespace\n+    return Number(String(raw).replace(/[$]/g, '').replace(/,/g, '').trim());\n }\n \n function computeOrderTotal(items, taxRate) {\n     const subtotal = items.reduce((s, it) => s + parseUsd(it.price) * it.qty, 0);\n-    // BUG 2: subtracts tax instead of adding tax, and does not round to 2 decimals\n-    return subtotal * (1 - taxRate);\n+    // Add tax and round accurately to 2 decimal places\n+    const total = subtotal * (1 + taxRate);\n+    return Number(total.toFixed(2));\n }\n \n-module.exports = { parseUsd, computeOrderTotal };\n\\ No newline at end of file\n+module.exports = { parseUsd, computeOrderTotal };\n"
+  },
+  "track3_durable_obs_interop_enterprise": {
+    "durableJobId": "job_1796650042623_25234e",
+    "durableJobStatus": "COMPLETED",
+    "stateTransitions": [
+      "START->QUEUED",
+      "QUEUED->RUNNING",
+      "RUNNING->COMPLETED"
+    ],
+    "traceId": "tr_1796650046481_d78dc7",
+    "traceTotalSpans": 3,
+    "crossTenantTraceBlocked": true,
+    "crossTenantMemoryLeaks": 0,
+    "orgBillingSummary": {
+      "requests": 1,
+      "totalTokens": 1725,
+      "estimatedCostUsd": 0.000207
+    },
+    "a2aWireState": "completed",
+    "a2aEvidenceVerified": true
+  }
+}

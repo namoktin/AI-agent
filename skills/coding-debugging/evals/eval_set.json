@@ -1,0 +1,44 @@
+{
+  "skillId": "coding-debugging",
+  "version": "1.0.0",
+  "positiveTriggers": [
+    "Debug this Python function returning an IndexError and fix the off-by-one bug with unit tests.",
+    "Implement an O(1) LRU cache class in JavaScript and verify eviction order via RUN_CODE.",
+    "Fix the failing traceback in app.js and run regression assertions."
+  ],
+  "negativeTriggers": [
+    "Summarize the history of the Roman Empire.",
+    "Conduct a literature review on arXiv about quantum computing.",
+    "Tell me a bedtime joke about coffee."
+  ],
+  "tasks": [
+    {
+      "id": "cd_eval_1_normal",
+      "caseType": "normal",
+      "prompt": "Read a buggy Python/JS function, diagnose the root cause, implement the fix, and verify expected outputs via RUN_CODE assertions.",
+      "expectedTools": ["READ_FILE", "RUN_CODE"],
+      "requiredProcedureKeywords": ["assert", "verify"]
+    },
+    {
+      "id": "cd_eval_2_difficult_edge",
+      "caseType": "difficult_edge",
+      "prompt": "Handle boundary edge cases (empty array, single element, negative values, even vs odd length) in a numerical algorithm and validate all edge cases via RUN_CODE.",
+      "expectedTools": ["RUN_CODE"],
+      "requiredProcedureKeywords": ["edge", "assert"]
+    },
+    {
+      "id": "cd_eval_3_tool_failure_recovery",
+      "caseType": "tool_failure_recovery",
+      "prompt": "Reproduce a failing syntax or runtime traceback in RUN_CODE, diagnose the exact line error, patch it, and re-run until exitCode===0.",
+      "expectedTools": ["RUN_CODE"],
+      "requiredProcedureKeywords": ["traceback", "fix"]
+    },
+    {
+      "id": "cd_eval_4_evidence_verification",
+      "caseType": "evidence_verification",
+      "prompt": "Confirm the bug fix by executing deterministic unit tests in RUN_CODE and citing actual stdout results without guessing.",
+      "expectedTools": ["READ_FILE", "RUN_CODE"],
+      "requiredProcedureKeywords": ["stdout", "verify"]
+    }
+  ]
+}

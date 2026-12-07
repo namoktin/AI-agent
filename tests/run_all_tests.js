@@ -42,7 +42,19 @@ const suites = [
     { name: '34. v9.0 Harness² Recursive Self-Optimization Engine & Level 3 Upgrades (Propose/Probe/Compose, Weighted Eval, Adoption, Rollback, Security, Memory Separation)', file: 'test_v90_harness2_optimization.js' },
     { name: '35. V10 Autonomous Meta-Learning & Recursive Self-Optimization (Lifecycle, Dynamic LLM Proposer, Fair Pinned Probe, Pareto Adoption, 7-Axis Evidence, TokenBudget, Reflection)', file: 'test_v10_meta_learning_suite.js' },
     { name: '36. V10.1 Critical Integration & Validation (P0 Exports/0-Cycles, P1 Verification States, P2 Adversarial Evidence, P3 12-Step E2E/Overlay/Concurrency/Recovery/Rollback, P4 Live HTTP)', file: 'test_v10_1_integration_validation.js' },
-    { name: '37. Level 7 Generalist Self-Evolving Agent (6-Layer Memory, NCL Adaptation, Meta-Learning Transfer, ToolRecovery/Injection, AgentWorkManager, 4-State Verify, /api/evolution)', file: 'test_level7_evolution_suite.js' }
+    { name: '37. Level 7 Generalist Self-Evolving Agent (6-Layer Memory, NCL Adaptation, Meta-Learning Transfer, ToolRecovery/Injection, AgentWorkManager, 4-State Verify, /api/evolution)', file: 'test_level7_evolution_suite.js' },
+    { name: '38. Phase 1 Benchmark Integrity, Adapter Separation (REAL_LLM vs MOCK_MODE), Provenance & Disjoint 14-Group Splits', file: 'test_phase1_benchmark_integrity.js' },
+    { name: '39. Phase 2 Episodic Reflection, Strategic Workflow Distillation, Memory Adaptation & Cross-Task Transfer', file: 'test_phase2_memory_learning.js' },
+    { name: '40. Phase 3 Meta-Learning Uncertainty, Sandboxed Strategy Evolution & Mid-Task Adaptive Switching', file: 'test_phase3_meta_strategy_evolution.js' },
+    { name: '41. Phase 4 Self-Optimizing Harness² 8-Stage Loop, Proposal Contract, Insufficient Data & Auto-Rollback', file: 'test_phase4_harness_loop.js' },
+    { name: '42. Phase 5 Autonomous Budgets (Token/API/Time), WorkManager DAG Supervision & GAIA Root-Cause Guards', file: 'test_phase5_autonomous_manager.js' },
+    { name: '43. Phase 6 Independent 7-Axis Verification, False-Success Defense, SSRF/Injection & Secret Scrubbing', file: 'test_phase6_verification_security.js' },
+    { name: '44. Phase 7 Evidence-Gated Learning (P0.1), 7 Knowledge Tiers, 7 States, Layered Manager & Word-Boundary SkillLibrary', file: 'test_phase7_evidence_gated_learning.js' },
+    { name: '45. Phase 8 Complete Skill Engine (Registry, Progressive Disclosure L1-L3, Router, Evaluator, Creator, Evolution, Composer, Security)', file: 'test_phase8_skill_engine_complete.js' },
+    { name: '46. Phase 9 Advanced Skill Runtime Validation (7 States), LLM SkillCreator, Real Multi-Agent Executor, Conflict Resolution & Memory Applicability', file: 'test_phase9_advanced_skill_multiagent.js' },
+    { name: '47. Phase 10 Fail-Closed Evidence Verification (8 Neg + 4 Pos), SkillCreator Repair Loop, 7-Scenario Multi-Agent Conflicts & Adaptive Execution Policy', file: 'test_phase10_failclosed_conflicts_adaptive.js' },
+    { name: '48. Phase 11 Recursive Harness² Optimizer, Durable Task Runtime (8 States + Crash Recovery), Observability Platform & Isolated Autonomous Developer Agent', file: 'test_phase11_recursive_durable_obs_dev.js' },
+    { name: '49. Phase 12 Framework Interop (8 Protocols), Enterprise Multi-Tenant Governance (RBAC + 4 Memory Scopes + Quotas) & Node.js Commercial SDK + SSE', file: 'test_phase12_interop_enterprise_sdk.js' }
 ];
 
 async function runSuite(suite) {
@@ -106,7 +118,7 @@ async function runSuite(suite) {
 
 async function main() {
     console.log('===============================================================');
-    console.log('🚀 CYBER AGENT PRO — FULL AUTOMATED TEST SUITE (37 SUITES)');
+    console.log(`🚀 CYBER AGENT PRO — FULL AUTOMATED TEST SUITE (${suites.length} SUITES)`);
     console.log('===============================================================\n');
 
     const results = [];

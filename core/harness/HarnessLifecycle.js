@@ -480,6 +480,8 @@ class HarnessExecutionAdapter {
                 infraFailure: Boolean(res.infraFailure || res.quotaDeferred || res.status === 'QUOTA_WAITING' || res.status === 'INFRA_QUOTA_ERROR'),
                 infraFailureReason: res.infraFailureReason || (res.quotaDeferred ? 'QUOTA_429' : null),
                 httpStatus: Number(res.httpStatus || (res.quotaDeferred ? 429 : 200)),
+                llmCallEvidence: Array.isArray(res.llmCallEvidence) ? res.llmCallEvidence : [],
+                modelConfig: res.modelConfig || null,
                 errors
             };
         };

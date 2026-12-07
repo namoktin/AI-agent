@@ -11,6 +11,16 @@
 const { HARNESS_COMPONENT_NAMES } = require('./HarnessRegistry');
 const { TokenBudgetManager } = require('./TokenBudgetManager');
 
+const HARNESS_OPTIMIZATION_DOMAINS = Object.freeze([
+    'skill_optimization',
+    'skill_router_optimization',
+    'memory_retrieval_optimization',
+    'multi_agent_strategy_optimization',
+    'dynamic_dag_optimization',
+    'context_budget_optimization',
+    'model_routing_optimization'
+]);
+
 const ANSWER_STRIP_KEYS = new Set([
     'expected', 'expectedanswer', 'expected_answer', 'ground_truth', 'groundtruth',
     'final_answer', 'grader', 'graderverdict', 'rubric', 'answer_key', 'score_key'
@@ -100,6 +110,31 @@ function assessOptimizationComplexity(cleanContext = {}, signatures = []) {
         return { score: 2, level: 'medium', role: 'developer', mode: 'standard' };
     }
     return { score: 1, level: 'low', role: 'proposer_light', mode: 'fast' };
+}
+
+/**
+ * Enforce Section 5B formal proposal contract: cause, goal, method, estimatedCost, risk, acceptanceCriteria.
+ */
+function validateProposalContract(proposal = {}) {
+    const missing = [];
+    const cause = String(proposal.cause || proposal.rootCauseAnalysis || '').trim();
+    const goal = String(proposal.goal || proposal.optimizationGoal || proposal.rationale || '').trim();
+    const method = proposal.method || proposal.edits;
+    const estimatedCost = proposal.estimatedCost || proposal.expectedCost || proposal.expectedMetrics;
+    const risk = String(proposal.risk || proposal.regressionRisk || '').trim();
+    const acceptanceCriteria = proposal.acceptanceCriteria || proposal.verificationCriteria;
+
+    if (!cause) missing.push('cause');
+    if (!goal) missing.push('goal');
+    if (!method || (typeof method === 'object' && Object.keys(method).length === 0)) missing.push('method');
+    if (!estimatedCost || (typeof estimatedCost === 'string' && !estimatedCost.trim())) missing.push('estimatedCost');
+    if (!risk) missing.push('risk');
+    if (!Array.isArray(acceptanceCriteria) || acceptanceCriteria.length === 0) missing.push('acceptanceCriteria');
+
+    return {
+        valid: missing.length === 0,
+        missingFields: missing
+    };
 }
 
 /**
@@ -501,11 +536,62 @@ class HarnessProposer {
 
         // Validate every proposal strictly through HarnessRegistry BEFORE entering Probe
         const baselineAlwaysOn = this.registry.measureAlwaysOnChars(baseComponents);
+        if (allSignatures.includes('high_token_cost') || allSignatures.includes('high_latency')) {
+            rawProposals.push({
+                id: 'cand_context_skill_router_pareto',
+                source: 'heuristic_trace',
+                scope: 'general',
+                dim: 'INV',
+                domain: 'general',
+                optimizationDomain: 'context_budget_optimization',
+                rootCauseAnalysis: `Observed token/latency overhead [${allSignatures.join(', ')}] from over-injected memory or excessive multi-skill/agent fan-out.`,
+                rationale: 'Tighten Context Arbitration memory cap, selective Skill Router threshold, and prefer single-agent + skill over unnecessary multi-agent fan-out.',
+                expectedMetrics: { outputQuality: '>= 0.00 (no accuracy sacrifice)', tokenImpact: '-12% to -25%', latencyImpact: '-10% to -20%' },
+                regressionRisk: 'low',
+                verificationCriteria: [
+                    'Preserve or improve Verified Success Rate (never sacrifice correctness for token savings)',
+                    'Reduce average tokens per verified success by >= 5% with zero security violations'
+                ],
+                edits: {
+                    memoryPolicies: {
+                        maxInjectedExperiences: 3,
+                        maxExperienceChars: 950
+                    },
+                    pluginMcpConfigs: {
+                        skillSelectionPolicy: {
+                            requireActiveStatus: true,
+                            minRelevanceThreshold: 0.38,
+                            maxActiveSkillsPerTask: 2,
+                            preferSingleAgentWhenSufficient: true
+                        }
+                    }
+                }
+            });
+        }
+
         const validated = [];
         const rejected = [];
 
         for (const prop of rawProposals) {
             if (validated.length >= maxCandidates) break;
+            const enrichedProp = {
+                ...prop,
+                cause: prop.rootCauseAnalysis,
+                goal: prop.optimizationGoal || prop.rationale,
+                method: prop.method || `Targeted safe configuration patch on [${Object.keys(prop.edits || {}).join(', ')}]`,
+                estimatedCost: prop.expectedCost || prop.expectedMetrics?.tokenImpact || 'bounded (<= 1.35x baseline tokens)',
+                risk: prop.regressionRisk,
+                acceptanceCriteria: prop.verificationCriteria
+            };
+            const contract = validateProposalContract(enrichedProp);
+            if (!contract.valid) {
+                rejected.push({
+                    id: prop.id,
+                    rationale: prop.rationale,
+                    errors: [`Proposal rejected by contract gate: missing [${contract.missingFields.join(', ')}]`]
+                });
+                continue;
+            }
             const materialized = this.registry.materializeCandidate(baseComponents, prop.edits);
 
             // Extra Guard: forbid dropping existing security guardrails rules via replacement!
@@ -537,6 +623,12 @@ class HarnessProposer {
                 scope: prop.scope,
                 dim: prop.dim,
                 domain: prop.domain,
+                cause: enrichedProp.cause,
+                goal: enrichedProp.goal,
+                method: enrichedProp.method,
+                estimatedCost: enrichedProp.estimatedCost,
+                risk: enrichedProp.risk,
+                acceptanceCriteria: enrichedProp.acceptanceCriteria,
                 rootCauseAnalysis: prop.rootCauseAnalysis,
                 rationale: prop.rationale,
                 expectedMetrics: prop.expectedMetrics,
@@ -566,9 +658,11 @@ class HarnessProposer {
 
 module.exports = {
     HarnessProposer,
+    HARNESS_OPTIMIZATION_DOMAINS,
     createDynamicLlmProposer,
     assessOptimizationComplexity,
     parseLlmProposalJson,
     stripAnswerLeakage,
-    classifyFailureSignatures
+    classifyFailureSignatures,
+    validateProposalContract
 };

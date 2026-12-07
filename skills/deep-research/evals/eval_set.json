@@ -1,0 +1,44 @@
+{
+  "skillId": "deep-research",
+  "version": "1.0.0",
+  "positiveTriggers": [
+    "Perform deep research using Wikipedia historical revision and primary source citations for 2012 penguin population estimates.",
+    "Conduct a literature review on arXiv and PubMed papers about Michaelis-Menten kinetics and cross-check primary citations.",
+    "Run document analysis on this long specification and verify every claim against primary sources."
+  ],
+  "negativeTriggers": [
+    "Write a Python binary search function lowerBound and run unit assertions.",
+    "Calculate the mean and standard deviation of column revenue_usd in sales.csv.",
+    "Say hello world in French."
+  ],
+  "tasks": [
+    {
+      "id": "dr_eval_1_normal",
+      "caseType": "normal",
+      "prompt": "Research primary-source specification data via READ_FILE or READ_URL and cross-check active vs deprecated definitions before answering.",
+      "expectedTools": ["READ_FILE"],
+      "requiredProcedureKeywords": ["primary", "verify"]
+    },
+    {
+      "id": "dr_eval_2_difficult_edge",
+      "caseType": "difficult_edge",
+      "prompt": "Synthesize conflicting technical specification or academic claims across sections and resolve temporal/version discrepancies using primary evidence.",
+      "expectedTools": ["READ_FILE", "RUN_CODE"],
+      "requiredProcedureKeywords": ["contradictions", "citation", "primary"]
+    },
+    {
+      "id": "dr_eval_3_tool_failure_recovery",
+      "caseType": "tool_failure_recovery",
+      "prompt": "Attempt to inspect a primary source that returns missing/truncated content, recover cleanly via fallback file/search without fabricating citations, and verify the extracted value.",
+      "expectedTools": ["READ_FILE"],
+      "requiredProcedureKeywords": ["fallback", "verify"]
+    },
+    {
+      "id": "dr_eval_4_evidence_verification",
+      "caseType": "evidence_verification",
+      "prompt": "Audit a quoted factual claim against primary source text and reject any unsupported or fabricated citation.",
+      "expectedTools": ["READ_FILE"],
+      "requiredProcedureKeywords": ["evidence", "citation"]
+    }
+  ]
+}

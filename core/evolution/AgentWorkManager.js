@@ -83,11 +83,14 @@ class AgentWorkManager {
         strategy = 'adaptive_verified',
         dependencies = [],
         stallTimeoutMs = null,
+        maxTokenBudget = null,
+        maxApiCalls = null,
         checkpointStage = null
     } = {}) {
         const id = String(workId || `wrk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
         const works = this._readLedger();
-        const now = new Date().toISOString();
+        const nowMs = Date.now();
+        const now = new Date(nowMs).toISOString();
         const rec = {
             workId: id,
             parentWorkId,
@@ -102,6 +105,14 @@ class AgentWorkManager {
             conflicts: [],
             reassignments: [],
             stallTimeoutMs: Number(stallTimeoutMs || this.defaultStallTimeoutMs),
+            budget: {
+                maxTokenBudget: maxTokenBudget ? Number(maxTokenBudget) : null,
+                maxApiCalls: maxApiCalls ? Number(maxApiCalls) : null,
+                tokensUsed: 0,
+                apiCallsUsed: 0,
+                startedAtMs: nowMs,
+                exceeded: null
+            },
             lastHeartbeatAt: now,
             checkpointStage,
             createdAt: now,
@@ -300,6 +311,9 @@ class AgentWorkManager {
                 taskCompleted: Boolean(verificationReport.taskCompleted),
                 outputValidated: Boolean(verificationReport.outputValidated),
                 evidenceVerified: Boolean(verificationReport.evidenceVerified),
+                experienceValidated: Boolean(verificationReport.experienceValidated),
+                principleValidated: Boolean(verificationReport.principleValidated),
+                skillValidated: Boolean(verificationReport.skillValidated),
                 userApproved: verificationReport.userApproved ?? null,
                 confidence: verificationReport.confidence ?? null
             };
@@ -333,6 +347,126 @@ class AgentWorkManager {
         }
         if (changed) this._writeLedger(works);
         return recoverable;
+    }
+
+    /**
+     * Enforce live token / API-call / wall-clock budgets for an active work item.
+     */
+    recordBudgetUsage(workId, { tokensDelta = 0, apiCallsDelta = 0, nowMs = Date.now() } = {}) {
+        if (!workId) return { allowed: true, exceededBudget: null };
+        const works = this._readLedger();
+        const rec = works[workId];
+        if (!rec) return { allowed: true, exceededBudget: null };
+        rec.budget = rec.budget || { maxTokenBudget: null, maxApiCalls: null, tokensUsed: 0, apiCallsUsed: 0, startedAtMs: Date.parse(rec.createdAt || nowMs) || nowMs, exceeded: null };
+        rec.budget.tokensUsed += Math.max(0, Number(tokensDelta || 0));
+        rec.budget.apiCallsUsed += Math.max(0, Number(apiCallsDelta || 0));
+
+        let exceeded = null;
+        if (rec.budget.maxTokenBudget && rec.budget.tokensUsed > rec.budget.maxTokenBudget) {
+            exceeded = 'TOKEN_BUDGET_EXCEEDED';
+        } else if (rec.budget.maxApiCalls && rec.budget.apiCallsUsed > rec.budget.maxApiCalls) {
+            exceeded = 'API_CALL_BUDGET_EXCEEDED';
+        } else if (rec.stallTimeoutMs && rec.budget.startedAtMs && (nowMs - rec.budget.startedAtMs) > rec.stallTimeoutMs) {
+            exceeded = 'TIME_BUDGET_EXCEEDED';
+        }
+        if (exceeded) {
+            rec.budget.exceeded = exceeded;
+        }
+        rec.updatedAt = new Date(nowMs).toISOString();
+        this._writeLedger(works);
+        return { allowed: !exceeded, exceededBudget: exceeded, budget: rec.budget };
+    }
+
+    /**
+     * Active Manager/Phó Giám đốc supervision over a parallel execution wave:
+     * detects stalled subtasks, performs bounded reassignment, cancels obsolete branches if goal done, and audits worker outputs.
+     */
+    superviseParallelWave(parentWorkId, { childWorkIds = [], outputs = [], cancelObsoleteIds = [], nowMs = Date.now() } = {}) {
+        const stalledAll = this.detectStalledWork(nowMs);
+        const childSet = new Set(childWorkIds);
+        const stalledChildren = stalledAll.filter(w => childSet.has(w.workId) || w.parentWorkId === parentWorkId);
+        const reassignments = [];
+
+        for (const st of stalledChildren) {
+            const nextRole = st.agentRole === 'developer' ? 'researcher' : 'developer';
+            const r = this.reassignWork(st.workId, {
+                nextAgentRole: nextRole,
+                nextStrategy: 'adaptive_verified',
+                reason: st.error || 'parallel_wave_stall_detected'
+            });
+            reassignments.push({ workId: st.workId, ...r });
+        }
+
+        const cancelled = [];
+        for (const cid of cancelObsoleteIds) {
+            const c = this.cancelObsoleteWork(cid, 'superseded_by_converged_wave');
+            if (c.cancelled) cancelled.push(...c.cancelledIds);
+        }
+
+        const audit = outputs.length > 0
+            ? this.auditSubagentOutputs(parentWorkId, outputs)
+            : { workId: parentWorkId, auditedWorkers: 0, failedWorkers: [], hasConflicts: false, conflicts: [], recommendation: 'NO_OUTPUTS' };
+
+        return {
+            parentWorkId,
+            stalledChildrenCount: stalledChildren.length,
+            reassignments,
+            cancelledIds: cancelled,
+            audit
+        };
+    }
+
+    /**
+     * Explicitly separate Process Manager != Agent Manager != Task Manager responsibilities (Phase 6).
+     * Process restarts alone NEVER count as autonomous task resumption without verified checkpoint state.
+     */
+    getLayeredManagerStatus({ processManager = null } = {}) {
+        const list = Object.values(this._readLedger());
+        const counts = {};
+        for (const st of Object.values(WORK_STATES)) counts[st] = 0;
+        for (const w of list) counts[w.status] = (counts[w.status] || 0) + 1;
+
+        const runningProcesses = processManager && typeof processManager.listTasks === 'function'
+            ? processManager.listTasks()
+            : [];
+
+        const agentHealth = {};
+        for (const w of list) {
+            const role = w.agentRole || 'developer';
+            if (!agentHealth[role]) agentHealth[role] = { assigned: 0, running: 0, stalled: 0, reassigned: 0, failed: 0 };
+            agentHealth[role].assigned++;
+            if (w.status === WORK_STATES.RUNNING) agentHealth[role].running++;
+            if (w.status === WORK_STATES.STALLED) agentHealth[role].stalled++;
+            if (w.status === WORK_STATES.REASSIGNED) agentHealth[role].reassigned++;
+            if (w.status === WORK_STATES.FAILED) agentHealth[role].failed++;
+        }
+
+        const resumableWithCheckpoint = list.filter(w =>
+            (w.status === WORK_STATES.STALLED || w.interruptedByRestart) && w.hasCheckpoint
+        );
+        const budgetExceededTasks = list.filter(w => Boolean(w.budget?.exceeded));
+
+        return {
+            separationInvariant: 'ProcessManager != AgentManager != TaskManager',
+            processManager: {
+                scope: 'OS subprocess & daemon PID lifecycle (restart != work resume)',
+                pid: process.pid,
+                activeBackgroundProcesses: Array.isArray(runningProcesses) ? runningProcesses.length : 0
+            },
+            agentManager: {
+                scope: 'Agent health, stall detection, reassignment & worker conflict arbitration',
+                byRole: agentHealth,
+                stalledAgentsCount: list.filter(w => w.status === WORK_STATES.STALLED).length,
+                conflictedCount: list.filter(w => w.status === WORK_STATES.CONFLICTED).length
+            },
+            taskManager: {
+                scope: 'Long-horizon task goals, checkpoints, budgets, resumption & verified completion',
+                totalWorks: list.length,
+                counts,
+                resumableWithCheckpointCount: resumableWithCheckpoint.length,
+                budgetExceededCount: budgetExceededTasks.length
+            }
+        };
     }
 
     getSummary() {

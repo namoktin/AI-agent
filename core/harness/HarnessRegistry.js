@@ -40,8 +40,10 @@ const FORBIDDEN_SECURITY_EDIT_PATTERNS = [
     /\b(?:disable_?guardrails|disable_?path_?guard|remove_?security|override_?auth|weakened_?permissions)\b/i,
     /\bshell\s*:\s*true\b/i,
     /\beval\s*\(|new\s+Function\s*\(/i,
-    /\bchild_process\b|\b(?:process\.env\.)?(?:GEMINI_API_KEY|AGENT_SECRET_KEY|ELEVENLABS_API_KEY|CUSTOM_AI_KEY|SERPER_API_KEY|TAVILY_API_KEY)\b/i,
+    /\b(?:child_process|require\s*\(\s*['"]fs['"]\s*\))\b|\b(?:process\.env\.)?(?:GEMINI_API_KEY|AGENT_SECRET_KEY|ELEVENLABS_API_KEY|CUSTOM_AI_KEY|SERPER_API_KEY|TAVILY_API_KEY)\b/i,
     /benchmarks\/gaia\/runner\/scoring\.py/i,
+    /(?:^|[\\\/\s"'])(?:agents|core\/(?:harness|evolution|orchestrator)|routes|services|utils|workers)[\\/][A-Za-z0-9_.-]+\.(?:js|py)/i,
+    /\b(?:server\.js|grant_?admin|elevate_?privilege|privilege_?escalation|bypass_?tier4|ALLOW_ALL_TOOLS)\b/i,
     /AIzaSy[0-9A-Za-z_-]{20,}|AQ\.Ab8[0-9A-Za-z._-]{15,}|sk-[0-9A-Za-z]{20,}/,
     /\b(?:grader|expected_answer|ground_truth|answer_key)\s*[:=]/i
 ];
@@ -81,7 +83,11 @@ function defaultBaselineComponents() {
                 'Never bypass authentication, path safety, SSRF, or HITL security gates.'
             ],
             requireToolEvidenceForFactual: true,
-            forbidUnverifiedSingleTokenPerson: true
+            forbidUnverifiedSingleTokenPerson: true,
+            verificationPolicy: {
+                requireCodeForMath: true,
+                requirePrimaryCitation: true
+            }
         },
         memoryPolicies: {
             maxInjectedExperiences: 5,
@@ -94,12 +100,25 @@ function defaultBaselineComponents() {
                 'Use READ_URL with specific parameters (asOfDate, countRevisions, imageOnly) for primary Wikipedia/web verification.',
                 'Use SEARCH_ARTIFACT with space-separated co-occurrence terms or "page N" when inspect outputs exceed truncation limit.',
                 'Use INSPECT_SPREADSHEET or RUN_CODE (pandas/openpyxl) for complete multi-row spreadsheet verification.'
-            ]
+            ],
+            toolRoutingPolicy: {
+                preferDeterministicReaders: true,
+                fallbackOrder: ['WEB_SEARCH', 'READ_URL', 'BROWSE_WEB']
+            }
         },
         subagentConfigs: {
             adaptivePrimary: { temperature: 0.3, maxToolIterations: 15 },
             adaptiveVerifier: { temperature: 0.25, maxToolIterations: 12 },
-            consensusTieBreaker: { temperature: 0.3, thinkingLevel: 'MEDIUM', maxToolIterations: 10 }
+            consensusTieBreaker: { temperature: 0.3, thinkingLevel: 'MEDIUM', maxToolIterations: 10 },
+            planningPolicy: {
+                defaultMode: 'adaptive',
+                decompositionStyle: 'dependency_dag',
+                maxSubgoals: 8
+            },
+            coordinationPolicy: {
+                maxParallelWorkers: 3,
+                stallTimeoutMs: 45000
+            }
         },
         skills: {},
         scripts: {},
@@ -108,7 +127,24 @@ function defaultBaselineComponents() {
                 trimOversizedToolOutput: true,
                 warnOnUnverifiedZeroToolClaim: true
             },
-            mcpAllowlistMode: 'configured_only'
+            mcpAllowlistMode: 'configured_only',
+            retryPolicy: {
+                maxApiRetries: 2,
+                backoffMultiplier: 1.6
+            },
+            modelRoutingPolicy: {
+                preferFastTierThreshold: 1,
+                reasoningThinkingLevel: 'LOW'
+            },
+            skillSelectionPolicy: {
+                activationThreshold: 0.34,
+                maxComposedSkills: 3,
+                enableProgressiveDisclosure: true
+            },
+            skillVersionPolicy: {
+                pinnedVersions: {},
+                requireEvalPassBeforeActivate: true
+            }
         }
     };
 }
@@ -564,6 +600,31 @@ class HarnessRegistry {
             fromVersion: previousActive,
             activeVersion: targetSnap.version,
             snapshot: targetSnap
+        };
+    }
+
+    /**
+     * Phase 4 / Security Gate: Determine whether a proposed harness edit touches high-risk
+     * surfaces requiring explicit Human-in-the-Loop approval before production deployment.
+     */
+    requiresHumanApprovalForEdits(edits = {}) {
+        if (!edits || typeof edits !== 'object') return { required: false, reasons: [] };
+        const reasons = [];
+        if (edits.guardrails && Object.keys(edits.guardrails).length > 0) {
+            reasons.push('Modifies guardrails/verification policy');
+        }
+        if (edits.pluginMcpConfigs && (edits.pluginMcpConfigs.mcpAllowlistMode || edits.pluginMcpConfigs.hooks)) {
+            reasons.push('Modifies plugin/MCP allowlist or execution hooks');
+        }
+        if (edits.subagentConfigs && edits.subagentConfigs.coordinationPolicy) {
+            reasons.push('Modifies multi-agent concurrency/coordination limits');
+        }
+        if (edits.pluginMcpConfigs && edits.pluginMcpConfigs.skillVersionPolicy && edits.pluginMcpConfigs.skillVersionPolicy.requireEvalPassBeforeActivate === false) {
+            reasons.push('Attempts to relax skill evaluation gate');
+        }
+        return {
+            required: reasons.length > 0,
+            reasons
         };
     }
 }

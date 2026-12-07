@@ -20,15 +20,22 @@ const {
 const { HarnessReflection, sanitizeDomainSlug, assertNoAnswerOrGraderLeak } = require('./HarnessReflection');
 const {
     HarnessProposer,
+    HARNESS_OPTIMIZATION_DOMAINS,
     createDynamicLlmProposer,
     assessOptimizationComplexity,
     parseLlmProposalJson,
     stripAnswerLeakage,
-    classifyFailureSignatures
+    classifyFailureSignatures,
+    validateProposalContract
 } = require('./HarnessProposer');
 const { HarnessProbeRunner } = require('./HarnessProbeRunner');
 const { HarnessComposer, computeObjectiveVector, dominates } = require('./HarnessComposer');
 const { HarnessAdoptionManager, DEFAULT_ADOPTION_POLICY } = require('./HarnessAdoptionManager');
+const {
+    RecursiveHarnessOptimizer,
+    computeBehavioralContrast,
+    EXPLORATION_MODES
+} = require('./RecursiveHarnessOptimizer');
 const { HarnessOptimizer } = require('./HarnessOptimizer');
 const {
     QuotaStateSnapshot,
@@ -47,6 +54,18 @@ const {
     detectInterSourceContradictions
 } = require('./EvidenceQualityAssessor');
 const { TokenBudgetManager, TOKEN_CATEGORIES, DEFAULT_MODEL_RATES_PER_1M } = require('./TokenBudgetManager');
+const {
+    BENCHMARK_MODES,
+    OUTCOME_CLASS,
+    BenchmarkIntegrityError,
+    sanitizeProviderEvidence,
+    evaluateBenchmarkTrial,
+    RealLlmBenchmarkAdapter,
+    MockBenchmarkAdapter,
+    createBenchmarkAdapter,
+    assertRealBenchmarkReport,
+    verifyDisjointTaskSplits
+} = require('./BenchmarkIntegrity');
 const {
     ExecutionTraceCollector,
     HarnessTriggerPolicy,
@@ -71,6 +90,9 @@ module.exports = {
     HarnessComposer,
     HarnessAdoptionManager,
     HarnessOptimizer,
+    RecursiveHarnessOptimizer,
+    computeBehavioralContrast,
+    EXPLORATION_MODES,
     ExperimentResourceController,
     QuotaStateSnapshot,
     ProviderHealthMonitor,
@@ -84,6 +106,7 @@ module.exports = {
     HarnessOptimizationStateManager,
     BackgroundOptimizationScheduler,
     HARNESS_COMPONENT_NAMES,
+    HARNESS_OPTIMIZATION_DOMAINS,
     ALWAYS_ON_COMPONENTS,
     FORBIDDEN_SECURITY_EDIT_PATTERNS,
     SECURITY_RUNTIME_VIOLATION_PATTERNS,
@@ -101,6 +124,7 @@ module.exports = {
     assertNoAnswerOrGraderLeak,
     stripAnswerLeakage,
     classifyFailureSignatures,
+    validateProposalContract,
     createDynamicLlmProposer,
     assessOptimizationComplexity,
     parseLlmProposalJson,
@@ -115,5 +139,15 @@ module.exports = {
     readJsonSafe,
     resolveTraceVerification,
     stableHash,
-    createSeededRng
+    createSeededRng,
+    BENCHMARK_MODES,
+    OUTCOME_CLASS,
+    BenchmarkIntegrityError,
+    sanitizeProviderEvidence,
+    evaluateBenchmarkTrial,
+    RealLlmBenchmarkAdapter,
+    MockBenchmarkAdapter,
+    createBenchmarkAdapter,
+    assertRealBenchmarkReport,
+    verifyDisjointTaskSplits
 };

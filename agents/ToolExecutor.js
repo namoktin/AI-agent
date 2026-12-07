@@ -499,8 +499,8 @@ class ToolExecutor {
             const envelope = this.wrapToolEnvelope(name, args, rawResult, context);
             const toolLatencyMs = Date.now() - toolStartMs;
 
-            // 🛡️ Untrusted External Content & Prompt Injection Defense
-            const isExternalUntrusted = /^(?:READ_URL|FETCH_WEBPAGE|BROWSE_WEB|WEB_SEARCH|SEARCH|ACADEMIC_SEARCH|READ_FILE|SCRAPE_SOCIAL_MEDIA|SCRAPE_URL)$/i.test(name) || name.startsWith('mcp__');
+            // 🛡️ Untrusted External Content, Prompt Injection & Secret Redaction Defense
+            const isExternalUntrusted = /^(?:READ_URL|FETCH_WEBPAGE|BROWSE_WEB|WEB_SEARCH|SEARCH|ACADEMIC_SEARCH|READ_FILE|SEARCH_ARTIFACT|INSPECT_DOCUMENT|SCRAPE_SOCIAL_MEDIA|SCRAPE_URL)$/i.test(name) || name.startsWith('mcp__');
             if (isExternalUntrusted && envelope.status === 'ok' && this.recoveryRouter && envelope.data) {
                 const rawStr = typeof envelope.data === 'string' ? envelope.data : JSON.stringify(envelope.data);
                 const san = this.recoveryRouter.sanitizeUntrustedExternalContent(rawStr, { sourceTool: name, sourceUrl: args?.url || args?.filePath || '' });
@@ -512,6 +512,17 @@ class ToolExecutor {
                         this.governance.logAudit('EXTERNAL_PROMPT_INJECTION_SANITIZED', { toolName: name, patternsCount: san.blockedPatterns.length });
                     }
                 }
+            }
+            if (this.governance && typeof require('../core/evolution/SecurityGovernance').redactSecrets === 'function') {
+                const { redactSecrets } = require('../core/evolution/SecurityGovernance');
+                if (typeof envelope.data === 'string' || (envelope.data && typeof envelope.data === 'object')) {
+                    envelope.data = redactSecrets(envelope.data);
+                }
+                if (typeof envelope.result === 'string' || (envelope.result && typeof envelope.result === 'object')) {
+                    envelope.result = redactSecrets(envelope.result);
+                }
+                if (envelope.summary) envelope.summary = redactSecrets(envelope.summary);
+                if (envelope.error) envelope.error = redactSecrets(envelope.error);
             }
 
             // Record live Tool Memory outcome & attach structured recovery guidance when tool fails
@@ -640,9 +651,18 @@ class ToolExecutor {
                 : context.signal)
             : AbortSignal.timeout(90000);
 
-        const requestBodyPayload = (context?.attachment && args && typeof args === 'object' && !Array.isArray(args))
-            ? { ...args, __attachment: context.attachment }
-            : args;
+        let requestBodyPayload = args;
+        if (args && typeof args === 'object' && !Array.isArray(args)) {
+            const extra = {};
+            if (context?.attachment) extra.__attachment = context.attachment;
+            if (cleanName === 'ANALYZE_IMAGE' || cleanName === 'INSPECT_IMAGE') {
+                if (context?.model) extra.__preferredModel = context.model;
+                if (context?.strictPinnedModel) extra.__strictPinnedModel = true;
+            }
+            if (Object.keys(extra).length > 0) {
+                requestBodyPayload = { ...args, ...extra };
+            }
+        }
 
         const response = await fetch(`${this.serverUrl}${endpoint}`, {
             method: 'POST',

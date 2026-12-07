@@ -207,12 +207,18 @@ function registerAgentRoutes(app, ctx) {
                 } catch (_) {}
             }
 
+            const { sanitizeProviderEvidence } = require('../core/harness/BenchmarkIntegrity');
             res.json({
                 success: result.success,
                 mode: result.mode || 'adaptive_standard',
                 sessionId: effectiveSessionId,
                 sessionArtifacts: sessionSnapshot ? sessionSnapshot.artifacts : undefined,
                 result: result.result,
+                modelUsed: result.modelUsed || null,
+                infraFailure: Boolean(result.infraFailure || result.quotaDeferred),
+                httpStatus: Number(result.httpStatus || (result.quotaDeferred ? 429 : (result.infraFailure ? 503 : 200))),
+                llmCallEvidence: sanitizeProviderEvidence(result.llmCallEvidence || []),
+                toolCalls: Array.isArray(result.toolCalls) ? result.toolCalls.map(t => ({ name: t.name, success: t.success })) : [],
                 qualityScore: result.qualityScore,
                 critique: result.critique,
                 verificationReport: result.verificationReport || null,
@@ -618,6 +624,330 @@ function registerAgentRoutes(app, ctx) {
             const { globalOrchestrator } = getOrchestrator();
             const limit = Number(req.query.limit || 50);
             res.json({ success: true, logs: globalOrchestrator.governance.readAuditLogs(limit) });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    // =========================================================================
+    // LEVEL 7 SKILL ENGINE ROUTES (/api/skills/*)
+    // =========================================================================
+    app.get('/api/skills', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const includeAll = req.query.all === 'true';
+            const skills = globalOrchestrator.skillRegistry.listSkills({ includeAllStatuses: includeAll });
+            res.json({ success: true, count: skills.length, skills });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/route', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const taskText = String(req.body?.task || '').trim();
+            if (!taskText) return res.status(400).json({ success: false, error: 'Missing task field' });
+            const plan = await globalOrchestrator.skillComposer.compose(taskText, req.body?.context || {});
+            res.json({
+                success: true,
+                executionTopology: plan.executionTopology,
+                selectedSkills: plan.skills.map(s => ({ id: s.id, name: s.name, version: s.version, relevance: s.relevance })),
+                waves: plan.waves.map(w => ({ waveIndex: w.waveIndex, parallelSafe: w.parallelSafe, skillIds: w.skillIds })),
+                totalLevel1Tokens: plan.totalLevel1Tokens,
+                totalLoadedTokens: plan.totalLoadedTokens,
+                rejectedSkills: plan.routing?.rejectedSkills || []
+            });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/bootstrap', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const runRuntime = req.body?.runRuntimeValidation === true;
+            const executor = runRuntime
+                ? globalOrchestrator.skillEngine.createOrchestratorSkillRuntimeExecutor(globalOrchestrator, {
+                    model: req.body?.model,
+                    maxToolIterations: req.body?.maxToolIterations || 6
+                })
+                : null;
+            const results = await globalOrchestrator.skillEngine.bootstrapVerifiedSkills({ executor });
+            res.json({
+                success: true,
+                validationScope: runRuntime ? 'RUNTIME_VALIDATION' : 'STATIC_AUDIT_ONLY',
+                results
+            });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/:skillId/audit', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const report = await globalOrchestrator.skillEvaluator.runStaticAudit(req.params.skillId, {
+                autoTransition: req.body?.autoTransition !== false
+            });
+            res.json({ success: true, report, status: globalOrchestrator.skillRegistry.getSkill(req.params.skillId)?.status });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/:skillId/validate-runtime', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const executor = globalOrchestrator.skillEngine.createOrchestratorSkillRuntimeExecutor(globalOrchestrator, {
+                model: req.body?.model,
+                maxToolIterations: req.body?.maxToolIterations || 6
+            });
+            const report = await globalOrchestrator.skillEvaluator.runRuntimeValidation(req.params.skillId, {
+                executor,
+                autoTransition: true,
+                autoApprove: req.body?.autoApprove !== false
+            });
+            if (report.passed && req.body?.activate === true) {
+                const cur = globalOrchestrator.skillRegistry.getSkill(req.params.skillId);
+                if (cur?.status === 'APPROVED') {
+                    globalOrchestrator.skillRegistry.transitionStatus(req.params.skillId, 'ACTIVE', {
+                        evalReport: report,
+                        reason: 'Activated via /api/skills/:skillId/validate-runtime'
+                    });
+                }
+            }
+            res.json({ success: true, report, status: globalOrchestrator.skillRegistry.getSkill(req.params.skillId)?.status });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/skills/:skillId/rollback', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const rolled = globalOrchestrator.skillRegistry.rollbackSkill(
+                req.params.skillId,
+                req.body?.targetVersion || null,
+                req.body?.reason || 'Manual API rollback'
+            );
+            res.json({ success: true, skill: { id: rolled.id, version: rolled.version, status: rolled.status } });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    // =========================================================================
+    // LEVEL 7+ COMMERCIAL PLATFORM ROUTES: DURABLE JOBS, SSE, WEBHOOKS, INTEROP, OBSERVABILITY
+    // =========================================================================
+    app.post('/api/v2/jobs', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const task = String(req.body?.task || '').trim();
+            if (!task) return res.status(400).json({ success: false, error: 'task is required' });
+            const tenantId = String(req.body?.tenantId || req.headers['x-tenant-id'] || 'default');
+            const job = globalOrchestrator.durableRuntime.submitJob({
+                task,
+                tenantId,
+                context: req.body?.context || {},
+                maxRetries: req.body?.maxRetries,
+                timeoutMs: req.body?.timeoutMs,
+                requiresApproval: Boolean(req.body?.requiresApproval),
+                metadata: req.body?.metadata || {},
+                autoStart: req.body?.autoStart !== false
+            });
+            res.status(202).json({ success: true, job });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/v2/jobs', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const jobs = globalOrchestrator.durableRuntime.listJobs({
+                tenantId: req.query.tenantId || req.headers['x-tenant-id'] || null,
+                status: req.query.status || null,
+                limit: Number(req.query.limit || 50)
+            });
+            res.json({ success: true, count: jobs.length, jobs });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/v2/jobs/:jobId', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const job = globalOrchestrator.durableRuntime.getJob(req.params.jobId);
+            if (!job) return res.status(404).json({ success: false, error: 'Job not found' });
+            res.json({ success: true, job });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/v2/jobs/:jobId/stream', (req, res) => {
+        const { globalOrchestrator } = getOrchestrator();
+        const jobId = req.params.jobId;
+        const job = globalOrchestrator.durableRuntime.getJob(jobId);
+        if (!job) return res.status(404).json({ success: false, error: 'Job not found' });
+
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+
+        const sendEvt = (evt) => {
+            if (!res.writableEnded) {
+                res.write(`data: ${JSON.stringify(evt)}\n\n`);
+            }
+        };
+        sendEvt({ jobId, eventType: 'SNAPSHOT', status: job.status, at: new Date().toISOString() });
+
+        if (['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(job.status)) {
+            return res.end();
+        }
+
+        const listener = (evt) => {
+            sendEvt(evt);
+            if (['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(evt.status || evt.state || evt.to)) {
+                globalOrchestrator.durableRuntime.off(`job:${jobId}`, listener);
+                if (!res.writableEnded) res.end();
+            }
+        };
+        globalOrchestrator.durableRuntime.on(`job:${jobId}`, listener);
+        req.on('close', () => {
+            globalOrchestrator.durableRuntime.off(`job:${jobId}`, listener);
+        });
+    });
+
+    app.post('/api/v2/jobs/:jobId/approve', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const job = await globalOrchestrator.durableRuntime.approveJob(req.params.jobId, {
+                approver: req.body?.approver || 'human_operator',
+                note: req.body?.note || 'Approved via API',
+                autoStart: req.body?.autoStart !== false
+            });
+            res.json({ success: true, job });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/v2/jobs/:jobId/reject', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const job = globalOrchestrator.durableRuntime.rejectJob(req.params.jobId, {
+                approver: req.body?.approver || 'human_operator',
+                reason: req.body?.reason || 'Rejected via API'
+            });
+            res.json({ success: true, job });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/v2/jobs/:jobId/cancel', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const job = globalOrchestrator.durableRuntime.cancelJob(req.params.jobId, req.body?.reason || 'Cancelled via API');
+            res.json({ success: true, job });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/v2/webhooks/:hookId', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const sig = req.headers['x-cyber-signature'] || null;
+            const job = globalOrchestrator.durableRuntime.triggerWebhook(req.params.hookId, {
+                payload: req.body || {},
+                signature: sig,
+                autoStart: true
+            });
+            res.status(202).json({ success: true, job });
+        } catch (err) {
+            res.status(401).json({ success: false, error: err.message });
+        }
+    });
+
+    // Interoperability & Agent Card
+    app.get('/api/v2/interop/agent-card', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            res.json(globalOrchestrator.interopLayer.getAgentCard({ baseUrl: `http://127.0.0.1:${PORT || 3000}` }));
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/v2/interop/adapters', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            res.json({ success: true, adapters: globalOrchestrator.interopLayer.listAdapters() });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/v2/interop/:protocol', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const out = await globalOrchestrator.interopLayer.handleInbound(req.params.protocol, req.body || {});
+            res.json({ success: true, ...out });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    // Agent Observability & Evaluation Platform
+    app.get('/api/observability/traces', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const traces = globalOrchestrator.observability.listTraces({
+                tenantId: req.query.tenantId || null,
+                limit: Number(req.query.limit || 50)
+            });
+            res.json({ success: true, count: traces.length, traces });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/observability/traces/:traceId', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const tree = globalOrchestrator.observability.getTraceTree(req.params.traceId, {
+                tenantId: req.query.tenantId || null
+            });
+            if (!tree) return res.status(404).json({ success: false, error: 'Trace not found' });
+            res.json({ success: true, trace: tree });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/observability/feedback', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const entry = globalOrchestrator.observability.recordUserFeedback(req.body || {});
+            res.json({ success: true, feedback: entry });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/observability/failure-clusters', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const clusters = globalOrchestrator.observability.clusterTraceFailures({
+                tenantId: req.query.tenantId || null,
+                limit: Number(req.query.limit || 200)
+            });
+            res.json({ success: true, ...clusters });
         } catch (err) {
             res.status(500).json({ success: false, error: err.message });
         }

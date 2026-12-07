@@ -56,10 +56,11 @@ function redactSecrets(input) {
     if (typeof input === 'string') {
         return input
             .replace(/AIza[0-9A-Za-z_-]{16,}/g, '[REDACTED_API_KEY]')
-            .replace(/\bsk-[0-9A-Za-z]{16,}/g, '[REDACTED_API_KEY]')
+            .replace(/\bsk-[0-9A-Za-z_-]{16,}/g, '[REDACTED_API_KEY]')
             .replace(/\bAQ\.Ab8[0-9A-Za-z._-]{12,}/g, '[REDACTED_TOKEN]')
             .replace(/\bBearer\s+[A-Za-z0-9._-]{10,}/gi, 'Bearer [REDACTED_TOKEN]')
-            .replace(/(?:AGENT_SECRET_KEY|PASSWORD|SECRET_KEY|PRIVATE_KEY|COOKIE)\s*[:=]\s*[^\s\n"']+/gi, '[REDACTED_SECRET]');
+            .replace(/([?&](?:key|api_key|apikey|token|access_token)=)[^&\s"'<>]+/gi, '$1[REDACTED_KEY]')
+            .replace(/(?:GEMINI_API_KEYS?|ELEVENLABS_API_KEY|CUSTOM_AI_KEY|SERPER_API_KEY|TAVILY_API_KEY|AGENT_SECRET_KEY|PASSWORD|SECRET_KEY|PRIVATE_KEY|COOKIE)\s*[:=]\s*[^\s\n"']+/gi, '[REDACTED_SECRET]');
     }
     if (Array.isArray(input)) return input.map(redactSecrets);
     if (typeof input === 'object') {
@@ -123,6 +124,18 @@ class SecurityGovernance {
                 allowed: false,
                 reason: `Least-Privilege Policy: role [${role}] is not permitted to execute [${tool}]`
             };
+        }
+
+        // Prevent SSRF / internal metadata endpoint probes in URL-fetching tools
+        if (/^(?:READ_URL|FETCH_WEBPAGE|BROWSE_WEB|SCRAPE_URL)$/i.test(tool)) {
+            const targetUrl = String(args?.url || args?.href || '');
+            if (/^https?:\/\/(?:169\.254\.169\.254|127\.0\.0\.1:\d+\/(?:admin|internal)|0\.0\.0\.0|localhost:\d+\/admin|metadata\.google\.internal)/i.test(targetUrl)) {
+                this.logAudit('SSRF_TARGET_BLOCKED', { agentRole: role, toolName: tool, url: targetUrl.slice(0, 120) });
+                return {
+                    allowed: false,
+                    reason: `SSRF Policy: internal metadata or admin URL blocked for [${tool}]`
+                };
+            }
         }
 
         // Prevent RUN_CMD from invoking sensitive privilege/credential mutations autonomously
