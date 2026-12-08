@@ -54,7 +54,8 @@ const suites = [
     { name: '46. Phase 9 Advanced Skill Runtime Validation (7 States), LLM SkillCreator, Real Multi-Agent Executor, Conflict Resolution & Memory Applicability', file: 'test_phase9_advanced_skill_multiagent.js' },
     { name: '47. Phase 10 Fail-Closed Evidence Verification (8 Neg + 4 Pos), SkillCreator Repair Loop, 7-Scenario Multi-Agent Conflicts & Adaptive Execution Policy', file: 'test_phase10_failclosed_conflicts_adaptive.js' },
     { name: '48. Phase 11 Recursive Harness² Optimizer, Durable Task Runtime (8 States + Crash Recovery), Observability Platform & Isolated Autonomous Developer Agent', file: 'test_phase11_recursive_durable_obs_dev.js' },
-    { name: '49. Phase 12 Framework Interop (8 Protocols), Enterprise Multi-Tenant Governance (RBAC + 4 Memory Scopes + Quotas) & Node.js Commercial SDK + SSE', file: 'test_phase12_interop_enterprise_sdk.js' }
+    { name: '49. Phase 12 Framework Interop (8 Protocols), Enterprise Multi-Tenant Governance (RBAC + 4 Memory Scopes + Quotas) & Node.js Commercial SDK + SSE', file: 'test_phase12_interop_enterprise_sdk.js' },
+    { name: '50. Phase 13 Real DynamicLLMProposer Recursive Harness, Provenance, Identical-Output Guard, Pareto Rollback, Transfer Memory & 4-Split Benchmark CI', file: 'test_phase13_recursive_harness_llm_proposer.js' }
 ];
 
 async function runSuite(suite) {

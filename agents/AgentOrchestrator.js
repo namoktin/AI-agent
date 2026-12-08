@@ -258,8 +258,14 @@ class AgentOrchestrator {
         this.recursiveOptimizer = options.recursiveOptimizer || new RecursiveHarnessOptimizer({
             baseDir: this.baseDir,
             harnessOptimizer: this.harnessOptimizer,
-            registry: this.harnessRegistry
+            registry: this.harnessRegistry,
+            modelRouter: this.modelRouter,
+            tokenBudgetManager: this.harnessOptimizer?.tokenBudgetManager || null,
+            poolKeys: this.apiKeys || []
         });
+        if (typeof this.recursiveOptimizer.bindOrchestrator === 'function') {
+            this.recursiveOptimizer.bindOrchestrator(this);
+        }
         this.developerAgent = options.developerAgent || new AutonomousDeveloperAgent({
             baseDir: this.baseDir
         });

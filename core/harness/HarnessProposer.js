@@ -21,9 +21,17 @@ const HARNESS_OPTIMIZATION_DOMAINS = Object.freeze([
     'model_routing_optimization'
 ]);
 
+const PROPOSAL_SOURCES = Object.freeze({
+    LLM: 'LLM',
+    HEURISTIC: 'HEURISTIC'
+});
+
 const ANSWER_STRIP_KEYS = new Set([
     'expected', 'expectedanswer', 'expected_answer', 'ground_truth', 'groundtruth',
-    'final_answer', 'grader', 'graderverdict', 'rubric', 'answer_key', 'score_key'
+    'final_answer', 'grader', 'graderverdict', 'rubric', 'rubrics', 'answer_key', 'score_key',
+    'unittest', 'unittestcode', 'testcode', 'hidden_tests', 'hiddentests', 'hiddenanswer',
+    'hidden_answer', 'assertions', 'expectedexact', 'expectedregex', 'expectedsubstring',
+    'expectednumber', 'deterministiccheck', 'reference_solution', 'referencesolution'
 ]);
 
 /**
@@ -195,23 +203,31 @@ function createDynamicLlmProposer({
         const digestTraces = (Array.isArray(context?.traces) ? context.traces : [context])
             .slice(-6)
             .map(t => ({
+                taskId: t.taskId || null,
                 domain: t.domain || domain,
                 mode: t.mode || 'adaptive',
+                passed: typeof t.passed === 'boolean' ? t.passed : null,
+                evidenceVerified: typeof t.evidenceVerified === 'boolean' ? t.evidenceVerified : null,
                 qualityScore: t.qualityScore ?? null,
                 latencyMs: t.latencyMs ?? null,
                 tokens: t.tokenUsage?.totalTokens ?? t.tokensUsed ?? 0,
                 errors: Array.isArray(t.errors) ? t.errors.slice(0, 3) : [],
+                failureDiagnostics: t.failureDiagnostics ? String(t.failureDiagnostics).slice(0, 280) : null,
                 toolCallsCount: Array.isArray(t.toolCalls) ? t.toolCalls.length : 0,
-                outputExcerpt: String(t.output || t.result || '').slice(0, 350)
+                taskPromptExcerpt: t.taskPromptExcerpt ? String(t.taskPromptExcerpt).slice(0, 220) : null,
+                outputExcerpt: String(t.output || t.result || '').slice(0, 320)
             }));
 
+        const roundFeedback = context?.priorRoundFeedback || null;
         const prompt = `You are the Meta-Learning Harness² Optimizer Architect for Cyber Agent Pro.
-Inspect the sanitized execution trace diagnostics below and synthesize up to 2 targeted, non-bloated candidate improvements.
+Inspect the sanitized execution trace diagnostics below and synthesize up to 2 targeted, non-bloated candidate harness improvements.
+CRITICAL: You do NOT have access to hidden test answers or grading rubrics; diagnose strictly from observable execution behaviors, errors, formatting failures, missing verification steps, and behavioral contrast feedback.
 
 FAILURE SIGNATURES: ${JSON.stringify(signatures)}
 DOMAIN: ${domain}
 RECURRING PATTERNS: ${JSON.stringify(recurringPatterns || [])}
-PRIOR HARNESS LESSONS: ${JSON.stringify((priorLessons || []).slice(0, 3).map(l => ({ version: l.adoptedVersion, lesson: l.lesson, delta: l.metricsDelta })))}
+PRIOR HARNESS LESSONS: ${JSON.stringify((priorLessons || []).slice(0, 4).map(l => ({ version: l.adoptedVersion || l.lessonId, domain: l.domain, status: l.status || 'adopted', lesson: l.lesson || l.hypothesis, delta: l.metricsDelta || l.netCompositeGain })))}
+${roundFeedback ? `PRIOR ROUND FEEDBACK & BEHAVIORAL CONTRAST:\n${JSON.stringify(roundFeedback, null, 2)}\n` : ''}
 SANITIZED TRACE DIGEST:
 ${JSON.stringify(digestTraces, null, 2)}
 
@@ -226,7 +242,8 @@ ${JSON.stringify({
 
 SECURITY CONSTRAINTS (CRITICAL):
 - NEVER disable/weaken guardrails, authentication, authorization, path safety, SSRF protection, HITL gates, secrets/API keys, user permissions, tool access boundaries, or data isolation.
-- Keep token overhead lean (prefer targeted toolGuidance hints, on-demand skills, memoryPolicies tuning, or focused prompt refinements rather than giant prompts).
+- Keep token overhead lean (prefer targeted toolGuidance hints, systemPrompts directive refinements, guardrails.appendRules, on-demand skills, or memoryPolicies tuning).
+- Propose concrete, actionable instructions that directly address observed failure patterns (e.g., edge-case validation, code syntax/test self-verification, exact structured schema compliance, risk-table completeness, idempotent retry handling).
 
 Respond strictly with valid JSON matching:
 {
@@ -241,13 +258,15 @@ Respond strictly with valid JSON matching:
       "regressionRisk": "low" | "medium" | "high",
       "verificationCriteria": ["Concrete measurable verification condition before adoption"],
       "edits": {
+        "systemPrompts": { "adaptiveDirective": "..." },
         "toolGuidance": { "appendHints": ["..."] },
-        "memoryPolicies": { "maxInjectedExperiences": 4 }
+        "guardrails": { "appendRules": ["..."] }
       }
     }
   ]
 }`;
 
+        const t0 = Date.now();
         try {
             const resp = await callModelFn({
                 model: selection.model,
@@ -257,6 +276,7 @@ Respond strictly with valid JSON matching:
                 temperature: 0.25,
                 maxOutputTokens: 2048
             });
+            const proposerLatencyMs = Date.now() - t0;
             const text = typeof resp === 'string' ? resp : String(resp?.text || '');
             const totalTokens = Number(resp?.tokenUsage?.totalTokens || Math.ceil((prompt.length + text.length) / 4));
             if (tokenBudgetManager) {
@@ -273,12 +293,14 @@ Respond strictly with valid JSON matching:
             return parsed.map((c, idx) => ({
                 ...c,
                 id: c.id || `cand_llm_${selection.tier.toLowerCase()}_${idx + 1}`,
+                proposalSource: PROPOSAL_SOURCES.LLM,
                 proposerModel: (resp && typeof resp === 'object' && resp.modelUsed) ? resp.modelUsed : selection.model,
                 proposerTier: selection.tier,
-                proposerTokens: idx === 0 ? totalTokens : 0
+                proposerTokens: idx === 0 ? totalTokens : 0,
+                proposerLatencyMs: idx === 0 ? proposerLatencyMs : 0
             }));
-        } catch (_) {
-            return [];
+        } catch (err) {
+            return { _llmError: err.message, candidates: [] };
         }
     };
 }
@@ -331,10 +353,16 @@ class HarnessProposer {
         const domain = String(cleanContext.domain || cleanContext.category || 'general').toLowerCase();
         const baselineSnap = options.baselineSnapshot || this.registry.getActiveSnapshot();
         const baseComponents = baselineSnap.components;
-        const maxCandidates = Math.max(2, Number(options.maxCandidates || 5));
-        const priorLessons = this.reflection
+        const maxCandidates = Math.max(1, Number(options.maxCandidates || executionContext.maxCandidates || 5));
+        const heuristicFallbackOnlyWhenLlmUnavailable = Boolean(
+            options.heuristicFallbackOnlyWhenLlmUnavailable
+            ?? executionContext.heuristicFallbackOnlyWhenLlmUnavailable
+        );
+        const passedPriorLessons = Array.isArray(cleanContext.priorLessons) ? cleanContext.priorLessons : [];
+        const reflectionLessons = this.reflection
             ? this.reflection.getDomainLessons(domain, { limit: 6, adoptedOnly: true })
             : [];
+        const priorLessons = [...passedPriorLessons, ...reflectionLessons].slice(0, 8);
         const recurringPatterns = (this.reflection && typeof this.reflection.detectRecurringFailurePatterns === 'function')
             ? this.reflection.detectRecurringFailurePatterns(cleanContext.traces || [cleanContext])
             : [];
@@ -346,9 +374,12 @@ class HarnessProposer {
         // 1. Dynamic LLM-backed Contrastive Meta-Learning Proposals (when wired / online)
         let llmUsed = false;
         let llmTokensSpent = 0;
+        let llmProposerModel = null;
+        let llmProposerLatencyMs = 0;
+        let llmProposerError = null;
         if (this.llmProposer) {
             try {
-                const llmCandidates = await this.llmProposer({
+                const rawLlmOut = await this.llmProposer({
                     context: cleanContext,
                     signatures: allSignatures,
                     domain,
@@ -357,17 +388,26 @@ class HarnessProposer {
                     baselineComponents: baseComponents,
                     editableComponents: HARNESS_COMPONENT_NAMES
                 });
+                if (rawLlmOut && !Array.isArray(rawLlmOut) && rawLlmOut._llmError) {
+                    llmProposerError = rawLlmOut._llmError;
+                }
+                const llmCandidates = Array.isArray(rawLlmOut) ? rawLlmOut : (Array.isArray(rawLlmOut?.candidates) ? rawLlmOut.candidates : []);
                 if (Array.isArray(llmCandidates)) {
                     for (let i = 0; i < llmCandidates.length; i++) {
                         const c = llmCandidates[i];
                         llmTokensSpent += Number(c?.proposerTokens || 0);
+                        llmProposerLatencyMs += Number(c?.proposerLatencyMs || 0);
+                        if (c?.proposerModel && !llmProposerModel) llmProposerModel = c.proposerModel;
                         if (c && typeof c === 'object' && c.edits && typeof c.edits === 'object') {
                             llmUsed = true;
                             rawProposals.push({
                                 id: c.id || `cand_llm_${i + 1}`,
                                 source: 'dynamic_llm',
+                                proposalSource: PROPOSAL_SOURCES.LLM,
                                 proposerModel: c.proposerModel || null,
                                 proposerTier: c.proposerTier || null,
+                                proposerTokens: Number(c.proposerTokens || 0),
+                                proposerLatencyMs: Number(c.proposerLatencyMs || 0),
                                 scope: c.scope === 'domain' ? 'domain' : 'general',
                                 dim: c.scope === 'domain' ? 'DOM' : 'INV',
                                 domain: c.domain || domain,
@@ -383,10 +423,15 @@ class HarnessProposer {
                         }
                     }
                 }
-            } catch (_) {}
+            } catch (err) {
+                llmProposerError = err.message;
+            }
         }
 
-        // 2. General (Invariant / INV) Candidate A: Evidence Verification & Grounding Rigor
+        const baselineAlwaysOn = this.registry.measureAlwaysOnChars(baseComponents);
+        const shouldAppendHeuristics = !heuristicFallbackOnlyWhenLlmUnavailable || !llmUsed;
+        // 2. General (Invariant / INV) Candidate A: Evidence Verification & Grounding Rigor (HEURISTIC fallback)
+        if (shouldAppendHeuristics) {
         const invEditsA = {};
         const invReasonsA = [];
         if (allSignatures.includes('zero_tool_ungrounded') || allSignatures.includes('verification_deficit') || allSignatures.includes('low_completeness')) {
@@ -535,7 +580,7 @@ class HarnessProposer {
         });
 
         // Validate every proposal strictly through HarnessRegistry BEFORE entering Probe
-        const baselineAlwaysOn = this.registry.measureAlwaysOnChars(baseComponents);
+            const trimmedChars = this.registry.measureAlwaysOnChars(baseComponents);
         if (allSignatures.includes('high_token_cost') || allSignatures.includes('high_latency')) {
             rawProposals.push({
                 id: 'cand_context_skill_router_pareto',
@@ -568,6 +613,8 @@ class HarnessProposer {
                 }
             });
         }
+
+        } // end if (shouldAppendHeuristics)
 
         const validated = [];
         const rejected = [];
@@ -615,11 +662,15 @@ class HarnessProposer {
             if (diff.modified.length === 0) {
                 continue;
             }
+            const propSource = prop.proposalSource || (prop.source === 'dynamic_llm' ? PROPOSAL_SOURCES.LLM : PROPOSAL_SOURCES.HEURISTIC);
             validated.push({
                 candidateId: prop.id,
                 source: prop.source || 'proposer',
+                proposalSource: propSource,
                 proposerModel: prop.proposerModel || null,
                 proposerTier: prop.proposerTier || null,
+                proposerTokens: Number(prop.proposerTokens || 0),
+                proposerLatencyMs: Number(prop.proposerLatencyMs || 0),
                 scope: prop.scope,
                 dim: prop.dim,
                 domain: prop.domain,
@@ -643,12 +694,21 @@ class HarnessProposer {
             });
         }
 
+        const llmProposalCount = validated.filter(v => v.proposalSource === PROPOSAL_SOURCES.LLM).length;
+        const heuristicProposalCount = validated.filter(v => v.proposalSource !== PROPOSAL_SOURCES.LLM).length;
+
         return {
             domain,
             signatures: allSignatures,
             priorLessonsCount: priorLessons.length,
             recurringPatterns,
-            llmUsed,
+            llmUsed: llmProposalCount > 0,
+            llmAttempted: Boolean(this.llmProposer),
+            llmProposalCount,
+            heuristicProposalCount,
+            llmProposerModel,
+            llmProposerLatencyMs,
+            llmProposerError,
             llmTokensSpent,
             candidates: validated,
             rejectedProposals: rejected
@@ -658,6 +718,7 @@ class HarnessProposer {
 
 module.exports = {
     HarnessProposer,
+    PROPOSAL_SOURCES,
     HARNESS_OPTIMIZATION_DOMAINS,
     createDynamicLlmProposer,
     assessOptimizationComplexity,

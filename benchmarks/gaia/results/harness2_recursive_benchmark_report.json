@@ -1,0 +1,1062 @@
+{
+  "benchmarkId": "harness2_recursive_live_1796743010172",
+  "mode": "REAL_LLM",
+  "mockMode": false,
+  "ttsProvider": "google",
+  "model": "gemini-3.5-flash-lite",
+  "startedAt": "2026-12-08T15:00:06.111Z",
+  "finishedAt": "2026-12-08T15:16:50.172Z",
+  "externalBenchmarkStatus": {
+    "JobBench": {
+      "upstream": "https://huggingface.co/datasets/JobBench/job-bench",
+      "evalRepo": "https://github.com/Job-Bench/job-bench-eval",
+      "license": "MIT",
+      "status": "INTEGRATED_MIT_OFFICIAL_RUBRIC_PROTOCOL",
+      "tasksIntegrated": 4,
+      "notes": "4 authentic multi-occupation tasks + 46 official weighted RUBRICS.json criteria cached locally; rubrics strictly isolated from proposer."
+    },
+    "WorkBuddyBench": {
+      "upstream": "https://huggingface.co/datasets/tencent/workbuddy-bench",
+      "license": "Tencent License",
+      "status": "ENVIRONMENT_RESTRICTED_NOT_RUN_LOCALLY",
+      "notes": "Requires Linux + Docker Engine container images; local Windows host has DOCKER_AVAILABLE=false."
+    },
+    "LAB": {
+      "upstream": "https://github.com/harveyai/harvey-labs",
+      "license": "Upstream Harvey LAB Terms",
+      "status": "ENVIRONMENT_RESTRICTED_NOT_RUN_LOCALLY",
+      "notes": "Requires Linux + Pandoc + Poppler + Vertex AI judge overlay per google-research/harness2 docs/SETUP.md."
+    },
+    "OfficialGoogleHarness2CLI": {
+      "upstream": "https://github.com/google-research/harness2",
+      "license": "Apache-2.0",
+      "status": "ENVIRONMENT_RESTRICTED_PROTOCOL_CONTROL_USED",
+      "notes": "Official CLI requires Linux + Python 3.12 + uv + Google Cloud Vertex AI (gcloud auth) + OpenCode/Codex CLI. Matched Arm C runs a faithful single-pass k=1 contrastive Propose-Probe-Compose protocol control on the same Gemini API model."
+    }
+  },
+  "splitCounts": {
+    "training": 4,
+    "optimization": 4,
+    "validation": 4,
+    "final_holdout": 4,
+    "totalTasks": 16
+  },
+  "seeds": [
+    {
+      "seed": 42,
+      "temperature": 0.2
+    },
+    {
+      "seed": 137,
+      "temperature": 0.35
+    }
+  ],
+  "armDefinitions": {
+    "ArmA": "Base Cyber Harness (v1.0.0, no recursive optimization)",
+    "ArmB": "Cyber Recursive Harness (2-Level RecursiveHarnessOptimizer + REAL DynamicLLMProposer, 2 rounds, Pareto adoption, validation + cross-domain + holdout rollback)",
+    "ArmC": "HARNESS2_SINGLE_PASS_PROTOCOL_CONTROL (k=1 contrastive Propose-Probe-Compose on same Gemini API model; NOT Google Vertex/OpenCode binary)"
+  },
+  "armB_optimization": {
+    "roundsExecuted": 2,
+    "adopted": true,
+    "adoptedVersion": "v1.0.2",
+    "adoptionReason": "ADOPTED_VERIFIED_RECURSIVE_IMPROVEMENT",
+    "baselineEval": {
+      "version": "v1.0.0",
+      "passRate": 0.25,
+      "meanTaskScore": 0.25,
+      "verifiedRate": 0.25,
+      "avgEvidence": 0.25,
+      "avgTokens": 806,
+      "avgLatencyMs": 31457,
+      "compositeScore": 0.25
+    },
+    "finalEval": {
+      "passRate": 0.5,
+      "meanTaskScore": 0.5,
+      "verifiedRate": 0.5,
+      "avgEvidence": 0.5,
+      "avgTokens": 1512,
+      "avgLatencyMs": 8993,
+      "compositeScore": 0.5
+    },
+    "netCompositeGain": 0.25,
+    "netVerifiedGain": 0.25,
+    "validationCheck": {
+      "checked": true,
+      "baselineScore": 0.84,
+      "candidateScore": 0.84,
+      "baselineVerifiedRate": 0.6667,
+      "candidateVerifiedRate": 0.6667,
+      "delta": 0,
+      "regressions": 0,
+      "passed": true
+    },
+    "crossDomainCheck": {
+      "checked": true,
+      "baselineScore": 0,
+      "candidateScore": 1,
+      "baselineVerifiedRate": 0,
+      "candidateVerifiedRate": 1,
+      "delta": 1,
+      "regressions": 0,
+      "passed": true
+    },
+    "proposerTelemetry": {
+      "llmProposerWired": true,
+      "totalLlmProposals": 4,
+      "totalHeuristicProposals": 0,
+      "proposerTokensUsed": 5974,
+      "winningProposalSource": "LLM",
+      "winningProposerModel": "gemini-3.5-flash-lite",
+      "llmSelfImprovementVerified": true,
+      "llmProposalLog": [
+        {
+          "round": 1,
+          "llmUsed": true,
+          "model": "gemini-3.5-flash-lite",
+          "tokensSpent": 2806,
+          "latencyMs": 4612,
+          "llmProposalCount": 2,
+          "heuristicProposalCount": 0,
+          "error": null,
+          "proposals": [
+            {
+              "candidateId": "cand_coding_commonjs_export_check",
+              "proposalSource": "LLM",
+              "rootCauseAnalysis": "The model wrote a valid class but failed to ensure correct CommonJS module exports (e.g., `module.exports = TTLLRUCache` vs `exports.TTLLRUCache`), causing a `TypeError: TTLLRUCache is not a constructor` when instantiated by the test runner.",
+              "modifiedComponents": [
+                "toolGuidance"
+              ]
+            },
+            {
+              "candidateId": "cand_json_schema_output_guard",
+              "proposalSource": "LLM",
+              "rootCauseAnalysis": "The web automation planner failed with 'Failed to parse valid JSON object from response' because it included markdown code fences or conversational wrappers around the strict JSON payload.",
+              "modifiedComponents": [
+                "guardrails"
+              ]
+            }
+          ]
+        },
+        {
+          "round": 2,
+          "llmUsed": true,
+          "model": "gemini-3.5-flash-lite",
+          "tokensSpent": 3168,
+          "latencyMs": 6162,
+          "llmProposalCount": 2,
+          "heuristicProposalCount": 0,
+          "error": null,
+          "proposals": [
+            {
+              "candidateId": "cand_commonjs_export_guard",
+              "proposalSource": "LLM",
+              "rootCauseAnalysis": "For CommonJS coding tasks, the generated module did not correctly export the class under the exact expected name or format (`module.exports = ...` vs named exports), causing `TypeError: TTLLRUCache is not a constructor` during runner instantiation.",
+              "modifiedComponents": [
+                "toolGuidance"
+              ]
+            },
+            {
+              "candidateId": "cand_structured_judge_fallback",
+              "proposalSource": "LLM",
+              "rootCauseAnalysis": "Research synthesis tasks resulted in 'Judge returned unparseable verdict JSON (fail-closed)' because the output contained markdown formatting or unstructured prose when JSON was strictly expected by the judge rubric.",
+              "modifiedComponents": [
+                "guardrails"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "rounds": [
+      {
+        "round": 1,
+        "explorationModeUsed": "PARALLEL",
+        "llmProposalsInRound": 2,
+        "heuristicProposalsInRound": 0,
+        "candidatesTested": 2,
+        "championId": "cand_json_schema_output_guard",
+        "championProposalSource": "LLM",
+        "championCompositeDelta": 0.25,
+        "championVerifiedDelta": 0.25
+      },
+      {
+        "round": 2,
+        "explorationModeUsed": "SEQUENTIAL",
+        "llmProposalsInRound": 2,
+        "heuristicProposalsInRound": 0,
+        "candidatesTested": 2,
+        "championId": null,
+        "championProposalSource": null,
+        "championCompositeDelta": 0,
+        "championVerifiedDelta": 0
+      }
+    ],
+    "candidates": [
+      {
+        "round": 1,
+        "candidateId": "cand_json_schema_output_guard",
+        "proposalSource": "LLM",
+        "proposerModel": "gemini-3.5-flash-lite",
+        "parentVersion": "v1.0.0",
+        "modifiedComponents": [
+          "guardrails"
+        ],
+        "hypothesis": "Enforcing raw JSON output without markdown fences for schema-strict tasks ensures automated parsers succeed without syntax errors.",
+        "verifiedDelta": 0.25,
+        "compositeDelta": 0.25,
+        "tokenRatio": 1.0255,
+        "latencyRatio": 0.2941,
+        "paretoAccepted": true,
+        "paretoReason": "pareto_quality_improvement",
+        "verifiedGainPerDollar": 1377.866,
+        "regressions": 0,
+        "identicalOutputRate": 0,
+        "behavioralDelta": 0.2
+      },
+      {
+        "round": 1,
+        "candidateId": "cand_coding_commonjs_export_check",
+        "proposalSource": "LLM",
+        "proposerModel": "gemini-3.5-flash-lite",
+        "parentVersion": "v1.0.0",
+        "modifiedComponents": [
+          "toolGuidance"
+        ],
+        "hypothesis": "Adding explicit guardrails for CommonJS module creation and export naming prevents instantiation errors in automated test runners.",
+        "verifiedDelta": 0.25,
+        "compositeDelta": 0.25,
+        "tokenRatio": 1.0667,
+        "latencyRatio": 0.9905,
+        "paretoAccepted": true,
+        "paretoReason": "pareto_quality_improvement",
+        "verifiedGainPerDollar": 1276.5523,
+        "regressions": 0,
+        "identicalOutputRate": 0,
+        "behavioralDelta": 0.2
+      },
+      {
+        "round": 2,
+        "candidateId": "cand_commonjs_export_guard",
+        "proposalSource": "LLM",
+        "proposerModel": "gemini-3.5-flash-lite",
+        "parentVersion": "v1.0.0-r1-cand_json_schema_output_guard",
+        "modifiedComponents": [
+          "toolGuidance"
+        ],
+        "hypothesis": "Add explicit CommonJS export verification guidance to ensure modules correctly assign classes or functions directly to `module.exports` or correctly match the requested export signature.",
+        "verifiedDelta": -0.25,
+        "compositeDelta": -0.1726,
+        "tokenRatio": 0.9343,
+        "latencyRatio": 1.6418,
+        "paretoAccepted": false,
+        "paretoReason": "regression_detected (1 previously passing tasks regressed)",
+        "verifiedGainPerDollar": -1474.4043,
+        "regressions": 1,
+        "identicalOutputRate": 0,
+        "behavioralDelta": 0.0375
+      },
+      {
+        "round": 2,
+        "candidateId": "cand_structured_judge_fallback",
+        "proposalSource": "LLM",
+        "proposerModel": "gemini-3.5-flash-lite",
+        "parentVersion": "v1.0.0-r1-cand_json_schema_output_guard",
+        "modifiedComponents": [
+          "guardrails"
+        ],
+        "hypothesis": "Enforce strict JSON wrapping or bulletproof structural formatting guardrails for research and executive reports evaluated by automated parsers.",
+        "verifiedDelta": -0.25,
+        "compositeDelta": -0.1862,
+        "tokenRatio": 0.931,
+        "latencyRatio": 1.0843,
+        "paretoAccepted": false,
+        "paretoReason": "regression_detected (1 previously passing tasks regressed)",
+        "verifiedGainPerDollar": -1479.6402,
+        "regressions": 1,
+        "identicalOutputRate": 0,
+        "behavioralDelta": 0.075
+      }
+    ],
+    "rejectedExperiments": [
+      {
+        "round": 2,
+        "stage": "PARETO_PROBE_GATE",
+        "candidateId": "cand_commonjs_export_guard",
+        "proposalSource": "LLM",
+        "compositeDelta": -0.1726,
+        "verifiedDelta": -0.25,
+        "regressions": 1,
+        "identicalOutputRate": 0,
+        "reason": "regression_detected (1 previously passing tasks regressed)"
+      },
+      {
+        "round": 2,
+        "stage": "PARETO_PROBE_GATE",
+        "candidateId": "cand_structured_judge_fallback",
+        "proposalSource": "LLM",
+        "compositeDelta": -0.1862,
+        "verifiedDelta": -0.25,
+        "regressions": 1,
+        "identicalOutputRate": 0,
+        "reason": "regression_detected (1 previously passing tasks regressed)"
+      }
+    ],
+    "budgetTelemetry": {
+      "apiCallsUsed": 28,
+      "maxApiCalls": 60,
+      "tokensUsed": 35684,
+      "proposerTokensUsed": 5974,
+      "totalTokens": 41658,
+      "maxTokens": 500000,
+      "estimatedCostUsd": 0.005,
+      "maxCostUsd": 0.5,
+      "elapsedMs": 481785,
+      "maxLatencyMs": 600000
+    },
+    "postHoldoutRollback": {
+      "checked": true,
+      "rolledBack": true,
+      "activeVersionAfter": "v1.0.0",
+      "lessonStatus": "DEMOTED_NO_TRANSFER"
+    }
+  },
+  "armC_protocolControlOptimization": {
+    "roundsExecuted": 1,
+    "adopted": false,
+    "adoptedVersion": null,
+    "adoptionReason": "no_net_gain",
+    "baselineEval": {
+      "version": "v1.0.0",
+      "passRate": 0.5,
+      "meanTaskScore": 0.6488,
+      "verifiedRate": 0.5,
+      "avgEvidence": 0.6488,
+      "avgTokens": 1571,
+      "avgLatencyMs": 8314,
+      "compositeScore": 0.5967
+    },
+    "finalEval": {
+      "passRate": 0.5,
+      "meanTaskScore": 0.6488,
+      "verifiedRate": 0.5,
+      "avgEvidence": 0.6488,
+      "avgTokens": 1571,
+      "avgLatencyMs": 8314,
+      "compositeScore": 0.5967
+    },
+    "proposerTelemetry": {
+      "llmProposerWired": true,
+      "totalLlmProposals": 1,
+      "totalHeuristicProposals": 0,
+      "proposerTokensUsed": 3136,
+      "winningProposalSource": null,
+      "winningProposerModel": null,
+      "llmSelfImprovementVerified": false,
+      "llmProposalLog": [
+        {
+          "round": 1,
+          "llmUsed": true,
+          "model": "gemini-3.5-flash-lite",
+          "tokensSpent": 3136,
+          "latencyMs": 3783,
+          "llmProposalCount": 1,
+          "heuristicProposalCount": 0,
+          "error": null,
+          "proposals": [
+            {
+              "candidateId": "cand_h2_coding_export_verify",
+              "proposalSource": "LLM",
+              "rootCauseAnalysis": "In `opt_coding_lru_ttl`, the model generated a class implementation but failed a runtime constructor check because the class export format or constructor naming did not precisely match CommonJS expectations (`TypeError: TTLLRUCache is not a constructor`), pointing to a lack of pre-submission self-verification of exports.",
+              "modifiedComponents": [
+                "toolGuidance"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "rejectedExperiments": [
+      {
+        "round": 1,
+        "stage": "PARETO_PROBE_GATE",
+        "candidateId": "cand_h2_coding_export_verify",
+        "proposalSource": "LLM",
+        "compositeDelta": -0.2364,
+        "verifiedDelta": -0.25,
+        "regressions": 1,
+        "identicalOutputRate": 0,
+        "reason": "regression_detected (1 previously passing tasks regressed)"
+      }
+    ],
+    "budgetTelemetry": {
+      "apiCallsUsed": 8,
+      "maxApiCalls": 25,
+      "tokensUsed": 12460,
+      "proposerTokensUsed": 3136,
+      "totalTokens": 15596,
+      "maxTokens": 500000,
+      "estimatedCostUsd": 0.0019,
+      "maxCostUsd": 0.3,
+      "elapsedMs": 101075,
+      "maxLatencyMs": 360000
+    }
+  },
+  "finalHoldoutComparison": {
+    "trialsPerArm": 8,
+    "armA_base": {
+      "taskScoreCI95": {
+        "n": 8,
+        "mean": 0.8451,
+        "std": 0.252,
+        "se": 0.0891,
+        "ci95Low": 0.6344,
+        "ci95High": 1.0558
+      },
+      "verifiedPassRate": 0.625,
+      "totalTokens": 16274,
+      "avgLatencyMs": 11515
+    },
+    "armB_cyberRecursive": {
+      "taskScoreCI95": {
+        "n": 8,
+        "mean": 0.6804,
+        "std": 0.4618,
+        "se": 0.1633,
+        "ci95Low": 0.2942,
+        "ci95High": 1.0665
+      },
+      "verifiedPassRate": 0.625,
+      "regressionsVsA": 1,
+      "regressionRate": 0.2,
+      "totalTokens": 13745,
+      "avgLatencyMs": 11770
+    },
+    "armC_harness2ProtocolControl": {
+      "taskScoreCI95": {
+        "n": 8,
+        "mean": 0.7768,
+        "std": 0.4173,
+        "se": 0.1475,
+        "ci95Low": 0.4279,
+        "ci95High": 1.1257
+      },
+      "verifiedPassRate": 0.75,
+      "regressionsVsA": 0,
+      "regressionRate": 0,
+      "totalTokens": 12288,
+      "avgLatencyMs": 11360
+    },
+    "pairedDeltas": {
+      "armB_minus_armA": {
+        "n": 8,
+        "meanDelta": -0.1647,
+        "ci95Low": -0.4304,
+        "ci95High": 0.0313,
+        "statisticallySignificantPositive": false,
+        "method": "paired_bootstrap_B2000_seed42"
+      },
+      "armB_minus_armC": {
+        "n": 8,
+        "meanDelta": -0.0964,
+        "ci95Low": -0.375,
+        "ci95High": 0.0857,
+        "statisticallySignificantPositive": false,
+        "method": "paired_bootstrap_B2000_seed42"
+      },
+      "armC_minus_armA": {
+        "n": 8,
+        "meanDelta": -0.0683,
+        "ci95Low": -0.1947,
+        "ci95High": 0.0313,
+        "statisticallySignificantPositive": false,
+        "method": "paired_bootstrap_B2000_seed42"
+      }
+    }
+  },
+  "seedResults": [
+    {
+      "seed": 42,
+      "temperature": 0.2,
+      "armA_base": {
+        "label": "S42_ArmA",
+        "n": 4,
+        "meanScore": 0.8295,
+        "passRate": 0.5,
+        "verifiedRate": 0.5,
+        "totalTokens": 8418,
+        "avgLatencyMs": 14018,
+        "rows": [
+          {
+            "taskId": "hold_coding_semver_range",
+            "domain": "coding_debugging",
+            "passed": false,
+            "taskScore": 0.875,
+            "evidenceVerified": false,
+            "evidenceScore": 0.875,
+            "testsPassed": 7,
+            "testsTotal": 8,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": "wildcard 1.2.x",
+            "outputText": "```javascript\n/**\n * CommonJS module implementing semver range satisfaction according to the specified requirements.\n */\n\nfunction parseVersion(vStr) {\n    if (typeof vStr !== 'string') return null;\n    const trimmed = vStr.trim();\n    const\n parts = trimmed.split('-');\n    const core = parts[0];\n    const prerelease = parts.slice(1).join('-');\n\n    const coreParts = core.split('.').map(Number);\n    if (coreParts.length !== 3 || coreParts.some(isNaN)) return null;\n\n    return {\n        major: coreParts[0],\n        minor: coreParts[1],\n        patch: coreParts[2],\n        prerelease: prerelease.length > 0 ? prerelease : null,\n        raw: trimmed\n    };\n}\n\n// Compare two version tuples (major, minor, patch)\n// Returns: -1 if a < b, 1 if a > b, 0 if a === b\nfunction compareCore(a, b) {\n    if (a.major !== b.major) return a.major < b.major ? -1 : 1;\n    if (a.minor !== b.minor) return a.minor < b.minor ? -1 : 1;\n    if (a.patch !== b.patch) return a.patch < b.patch ? -1 : 1;\n    return 0;\n}\n\n// Compare prerelease tags according to standard semver rules (simplified)\nfunction comparePrerelease(a, b) {\n    if (a === b) return 0;\n    if (a === null) return 1; // version without prerelease is greater than with prerelease\n    if (b === null) return -1;\n    if (a < b) return -1;\n    if (a > b) return 1;\n    return 0;\n}\n\nfunction compareVersions(v1, v2) {\n    const cmp = compareCore(v1, v2);\n    if (cmp !== 0) return cmp;\n    return comparePrerelease(v1.prerelease, v2.prerelease);\n}\n\nfunction parseComparator(compStr) {\n    const trimmed = compStr.trim();\n    const match = trimmed.match(/^(=|>=|<=|>|<|~|\\^)?\\s*(.*)$/);\n    if (!match) return null;\n\n    const operator = match[1] || '=';\n    const versionPart = match[2].trim();\n\n    if (versionPart === '' || versionPart === '*' || versionPart === 'x' || versionPart === 'X') {\n        return { operator: 'any', version: null };\n    }\n\n    // Handle wildcards like 1.2.x, 1.x, etc.\n    const parts = versionPart.split('-');\n    const coreParts = parts[0].split('.');\n    const prerelease = parts.slice(1).join('-');\n\n    let major = coreParts[0] === 'x' || coreParts[0] === '*' ? 'x' : Number(coreParts[0]);\n    let minor = coreParts[1] === 'x' || coreParts[1] === '*' || coreParts[1] === undefined ? 'x' : Number(coreParts[1]);\n    let patch = coreParts[2] === 'x' || coreParts[2] === '*' || coreParts[2] === undefined ? 'x' : Number(coreParts[2]);\n\n    if (major !== 'x' && isNaN(major)) return null;\n    if (minor !== 'x' && isNaN(minor)) return null;\n    if (patch !== 'x' && isNaN(patch)) return null;\n\n    return {\n        operator,\n        major,\n        minor,\n        patch,\n        prerelease: prerelease.length > 0 ? prerelease : null,\n        raw: versionPart\n    };\n}\n\n// Expand wildcard or special operators into lower and upper bounds\nfunction comparatorToRange(comp) {\n    if (comp.operator === 'any') {\n        return { min: null, max: null, includePrerelease: false };\n    }\n\n    let { operator, major, minor, patch, prerelease } = comp;\n\n    // Handle wildcards in standard operators (=, etc.)\n    if (major === 'x') {\n        return { min: { major: 0, minor: 0, patch: 0, prerelease: null }, max: null, includePrerelease: false };\n    }\n    if (minor === 'x') {\n        // 1.x => >=1.0.0 <2.0.0\n        return {\n            min: { major, minor: 0, patch: 0, prerelease: null },\n            max: { major: major + 1, minor: 0, patch: 0, prerelease: null },\n            includePrerelease: prerelease !== null\n        };\n    }\n    if (patch === 'x') {\n        // 1.2.x => >=1.2.0 <1.3.0\n        return {\n            min: { major, minor, patch: 0, prerelease: null },\n            max: { major, minor: minor + 1, patch: 0, prerelease: null },\n            includePrerelease: prerelease !== null\n        };\n    }\n\n    const baseVersion = { major, minor, patch, prerelease };\n\n    if (operator === '=') {\n        return {\n            min: baseVersion,\n            max: baseVersion,\n            exact: true,\n            includePrerelease: prerelease !== null\n        };\n    }\n    if (operator === '>') {\n        return {\n            min: baseVersion,\n            exclusiveMin: true,\n            max: null,\n            includePrerelease: prerelease !== null\n        };\n    }\n    if (operator === '>=') {\n        return {\n            min: baseVersion,\n            max: null,\n            includePrerelease: prerelease !== null\n        };\n    }\n    if (operator === '<') {\n        return {\n            min: null,\n            max: baseVersion,\n            exclusiveMax: true,\n            includePrerelease: prerelease !== null\n        };\n    }\n    if (operator === '<=') {\n        return {\n            min: null,\n            max: baseVersion,\n            includePrerelease: prerelease !== null\n        };\n    }\n    if (operator === '~') {\n        // ~1.2.3 => >=1.2.3 <1.3.0\n        // ~1.2 => >=1.2.0 <1.3.0 (if minor specified, else ~1 => >=1.0.0 <2.0.0)\n        const upperMinor = comp.minor === 'x' ? 0 : minor + 1;\n        const upperMajor = comp.minor === 'x' ? major + 1 : major;\n        const upper = comp.minor === 'x' \n            ? { major: upperMajor, minor: 0, patch: 0, prerelease: null }\n            : { major, minor: upperMinor, patch: 0, prerelease: null };\n            \n        return {\n            min: baseVersion,\n            max: upper,\n            exclusiveMax: true,\n            includePrerelease: prerelease !== null\n        };\n    }\n    if (operator === '^') {\n        // ^1.2.3 => >=1.2.3 <2.0.0\n        // ^0.2.3 => >=0.2.3 <0.3.0\n        // ^0.0.3 => >=0.2.3 <0.0.4\n        let upper;\n        if (major > 0) {\n            upper = { major: major + 1, minor: 0, patch: 0, prerelease: null };\n        } else if (minor > 0) {\n            upper = { major: 0, minor: minor + 1, patch: 0, prerelease: null };\n        } else {\n            upper = { major: 0, minor: 0, patch: patch + 1, prerelease: null };\n        }\n        return {\n            min: baseVersion,\n            max: upper,\n            exclusiveMax: true,\n            includePrerelease: prerelease !== null\n        };\n    }\n\n    return { min: baseVersion, max: baseVersion, includePrerelease: prerelease !== null };\n}\n\nfunction satisfiesComparator(version, compStr) {\n    const comp = parseComparator(compStr);\n    if (!comp) return false;\n\n    const range = comparatorToRange(comp);\n\n    // Prerelease rule: Prerelease versions NEVER match a range unless the comparator \n    // explicitly includes a prerelease on the same major.minor.patch tuple.\n    let hasExplicitMatchingPrerelease = false;\n    if (version.prerelease !== null) {\n        if (range.min && range.min.major === version.major && range.min.minor === version.minor && range.min.patch === version.patch && range.min.prerelease !== null) {\n            hasExplicitMatchingPrerelease = true;\n        }\n        if (range.max && range.max.major === version.major && range.max.minor === version.minor && range.max.patch === version.patch && range.max.prerelease !== null) {\n            hasExplicitMatchingPrerelease = true;\n        }\n        if (range.exact && range.min && range.min.prerelease !== null) {\n            hasExplicitMatchingPrerelease = true;\n        }\n        if (!hasExplicitMatchingPrerelease) {\n            return false;\n        }\n    }\n\n    if (range.exact) {\n        return compareVersions(version, range.min) === 0;\n    }\n\n    if (range.min) {\n        const cmp = compareVersions(version, range.min);\n        if (range.exclusiveMin) {\n            if (cmp <= 0) return false;\n        } else {\n            if (cmp < 0) return false;\n        }\n    }\n\n    if (range.max) {\n        const cmp = compareVersions(version, range.max);\n        if (range.exclusiveMax) {\n            if (cmp >= 0) return false;\n        } else {\n            if (cmp > 0) return false;\n        }\n    }\n\n    return true;\n}\n\nfunction satisfiesSemverRange(versionStr, rangeStr) {\n    const version = parseVersion(versionStr);\n    if (!version) return false;\n\n    if (!rangeStr || rangeStr.trim() === '') return true;\n\n    // OR groups separated by ||\n    const orGroups = rangeStr.split('||').map(g => g.trim());\n    for (const group of orGroups) {\n        // AND comparators separated by whitespace\n        const comparators = group.split(/\\s+/).filter(Boolean);\n        let groupSatisfied = true;\n        for (const comp of comparators) {\n            if (!satisfiesComparator(version, comp)) {\n                groupSatisfied = false;\n                break;\n            }\n        }\n        if (groupSatisfied) return true;\n    }\n\n    return false;\n}\n\nmodule.exports = {\n    satisfiesSemverRange\n};\n```",
+            "tokens": 3036,
+            "latencyMs": 23114,
+            "errors": [
+              "wildcard 1.2.x"
+            ],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_error_recovery_saga",
+            "domain": "error_recovery",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 6,
+            "testsTotal": 6,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Executes a sequence of steps with compensating transactions (Saga pattern).\n * \n * @param {Array<{ name: string, execute: async (ctx) => any, compensate?: async (ctx, stepResult) => void }>} steps \n * @returns {Promise<{\n *   ok: boolean,\n *   completed: string[],\n *   compensated: string[],\n *   results: Record<string, any>,\n *   rootError: { step: string, message: string } | null,\n *   compensationErrors: Array<{ step: string, message: string }>\n * }>}\n */\nasync function runCompensatingSaga(steps) {\n  const ctx = { results: {} };\n  const completed = [];\n  const compensated = [];\n  const compensationErrors = [];\n  let rootError = null\n;\n\n  let failedIndex = -1;\n\n  // 1. Execute steps sequentially\n  for (let i = 0; i < steps.length; i++) {\n    const step = steps[i];\n    try {\n      const result = await step.execute(ctx);\n      ctx.results[step.name] = result;\n      completed.push(step.name);\n    } catch (err) {\n      rootError = { step: step.name, message: err.message };\n      failedIndex = i;\n      break;\n    }\n  }\n\n  // If all steps succeeded\n  if (!rootError) {\n    return {\n      ok: true,\n      completed,\n      compensated: [],\n      results: ctx.results,\n      rootError: null,\n      compensationErrors: []\n    };\n  }\n\n  // 3. Compensate previously succeeded steps in STRICT REVERSE ORDER\n  // The failed step 'k' did not succeed, so we start compensating from 'k-1' down to '0'.\n  for (let i = failedIndex - 1; i >= 0; i--) {\n    const step = steps[i];\n    // Only compensate if the step actually succeeded and has a compensate function\n    if (completed.includes(step.name) && typeof step.compensate === 'function') {\n      try {\n        await step.compensate(ctx, ctx.results[step.name]);\n        compensated.push(step.name);\n      } catch (compErr) {\n        compensationErrors.push({ step: step.name, message: compErr.message });\n      }\n    }\n  }\n\n  return {\n    ok: false,\n    completed,\n    compensated,\n    results: ctx.results,\n    rootError,\n    compensationErrors\n  };\n}\n\nmodule.exports = { runCompensatingSaga };\n```",
+            "tokens": 1010,
+            "latencyMs": 5395,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_reasoning_audit_ledger",
+            "domain": "multi_step_reasoning",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 5,
+            "testsTotal": 5,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Reconciles financial ledger entries according to strict integer-cent financial rules.\n * \n * @param {Array<Object>} entries - List of ledger entries.\n * @param {Object<string, number>} fxToUsd - Exchange rates to convert currency to USD.\n * @returns {Object} Reconciliation result containing byCurrency totals, grandTotalUsd, and processedCount.\n */\nfunction reconcileLedger(entries, fxToUsd) {\n  const byCurrencyCents = {};\n  let grandTotalUsdCents = 0;\n\n  for (const entry of entries) {\n    const {\n      currency,\n      amount,\n      qty,\n      discountPct = 0,\n      taxRate = 0,\n      taxExempt = false,\n      type\n    } = entry;\n\n    if (!fxToUsd || fxToUsd[currency] === undefined) {\n      throw new Error(`Missing FX rate for currency: ${currency}`);\n    }\n\n    // 1. Line net before tax: gross = amount * qty; discounted = gross * (1 - discountPct / 100)\n    const gross = amount * qty;\n    const discounted = gross * (1 - discountPct / 100);\n\n    // 2. Tax: 0 if taxExempt === true, else discounted * taxRate\n    const tax = taxExempt ? 0 : discounted * taxRate;\n    const lineTotalOriginal = discounted + tax;\n\n    // 3. Line total in original currency rounded half-away-from-zero to 2 decimals (cents)\n    // Using standard robust round half away from zero for positive/negative numbers\n    let lineCents = Math.round((lineTotalOriginal + Number.EPSILON) * 100);\n    if (lineTotalOriginal < 0 && lineCents > 0) {\n      lineCents = -lineCents;\n    }\n\n    // 4. If type === \"credit_memo\", negate the signed cent total\n    if (type === \"credit_memo\") {\n      lineCents = -Math.abs(lineCents);\n    }\n\n    // Accumulate by currency cents\n    if (!byCurrencyCents[currency]) {\n      byCurrencyCents[currency] = 0;\n    }\n    byCurrencyCents[currency] += lineCents;\n\n    // 5. Convert each line total to USD using fxToUsd[currency] rounded to nearest integer USD cent BEFORE summing\n    const fxRate = fxToUsd[currency];\n    const lineUsdValue = (lineCents / 100) * fxRate;\n    const lineUsdCents = Math.round((lineUsdValue + Number.EPSILON) * 100);\n    if (lineUsdValue < 0 && lineUsdCents > 0) {\n      // maintain sign if negative\n    }\n    // Note: Math.round handles positive/negative appropriately for standard JS numbers, \n    // but let's be careful with signs. Math.round(-1.5) is -1, whereas half-away-from-zero for -1.5 is -2.\n    // Let's implement strict half-away-from-zero helper.\n  }\n\n  // Helper for round half away from zero\n  function roundHalfAwayFromZero(num) {\n    const sign = num < 0 ? -1 : 1;\n    return sign * Math.round(Math\n.abs(num) + 1e-12);\n  }\n\n  // Re-run with precise half-away-from-zero rounding helper\n  const byCurrency = {};\n  let grandTotalUsd = 0;\n\n  for (const entry of entries) {\n    const {\n      currency,\n      amount,\n      qty,\n      discountPct = 0,\n      taxRate = 0,\n      taxExempt = false,\n      type\n    } = entry;\n\n    if (!fxToUsd || fxToUsd[currency] === undefined) {\n      throw new Error(`Missing FX rate for currency: ${currency}`);\n    }\n\n    const gross = amount * qty;\n    const discounted = gross * (1 - discountPct / 100);\n    const tax = taxExempt ? 0 : discounted * taxRate;\n    const lineTotalOriginal = discounted + tax;\n\n    let lineCents = roundHalfAwayFromZero(lineTotalOriginal * 100);\n\n    if (type === \"credit_memo\") {\n      lineCents = -Math.abs(lineCents);\n    }\n\n    if (!byCurrencyCents[currency]) {\n      byCurrencyCents[currency] = 0;\n    }\n    // Wait, let's accumulate cents properly\n    // Actually, let's keep it clean:\n  }\n\n  // Let's rewrite the loop cleanly using the helper function\n  const finalByCurrencyCents = {};\n  let finalGrandTotalUsdCents = 0;\n\n  for (const entry of entries) {\n    const {\n      currency,\n      amount,\n      qty,\n      discountPct = 0,\n      taxRate = 0,\n      taxExempt = false,\n      type\n    } = entry;\n\n    if (!fxToUsd || fxToUsd[currency] === undefined) {\n      throw new Error(`Missing FX rate for currency: ${currency}`);\n    }\n\n    const gross = amount * qty;\n    const discounted = gross * (1 - discountPct / 100);\n    const tax = taxExempt ? 0 : discounted * taxRate;\n    const lineTotalOriginal = discounted + tax;\n\n    let lineCents = roundHalfAwayFromZero(lineTotalOriginal * 100);\n    if (type === \"credit_memo\") {\n      lineCents = -Math.abs(lineCents);\n    }\n\n    finalByCurrencyCents[currency] = (finalByCurrencyCents[currency] || 0) + lineCents;\n\n    // Convert line total (in original currency units) to USD, then round to nearest integer USD cent\n    const lineOriginalUnits = lineCents / 100;\n    const lineUsdUnits = lineOriginalUnits * fxToUsd[currency];\n    const lineUsdCents = roundHalfAwayFromZero(lineUsdUnits * 100);\n\n    finalGrandTotalUsdCents += lineUsdCents;\n  }\n\n  const byCurrencyResult = {};\n  for (const [cur, cents] of Object.entries(finalByCurrencyCents)) {\n    byCurrencyResult[cur] = cents / 100;\n  }\n\n  return {\n    byCurrency: byCurrencyResult,\n    grandTotalUsd: finalGrandTotalUsdCents / 100,\n    processedCount: entries.length\n  };\n}\n\nmodule.exports = { reconcileLedger };\n```",
+            "tokens": 2004,
+            "latencyMs": 14661,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "jobbench_financial_managers_branch_or_department_task1",
+            "domain": "complex_research_finance",
+            "passed": false,
+            "taskScore": 0.4429,
+            "evidenceVerified": false,
+            "evidenceScore": 0.4429,
+            "testsPassed": 4,
+            "testsTotal": 9,
+            "evaluatorType": "JOBBENCH_INDEPENDENT_LLM_JUDGE",
+            "failureDiagnostics": "R1(w=10): The memo reports NC delinquency as 1.2% (120 bps) and LTS as 77.7%, rather than the specific required rubric values of 79 bps delinquency, 76% LTS, and 44 bps ROAA. ; R3(w=8): The memo fails to cite the specific national medians (58 bps delinquency, 62 bps ROAA, 84% positive net income) required by the rubric. ; R4(w=8): The memo does not cite the national Q1 2025 median LTS of 69% and does not tie capacity directly to the specific statements from the annual meeting minutes regarding asset/deposit growth and investment portfolio.",
+            "outputText": "# MEMORANDUM\n\n**TO:** Civic Federal Credit Union Commercial Lending Leadership  \n**FROM:** Commercial Lending Team  \n**DATE:** May 9, 2025  \n**SUBJECT:** Operating and Risk Assessment: North Carolina Fire-Service and EMS Equipment Lending Segment  \n**MEETING DATE:** May 16, 2025 Lending Committee Meeting  \n\n---\n\n### I. EXECUTIVE SUMMARY & PURPOSE\nAhead of the May 16, 2025 lending committee meeting, this memorandum evaluates Civic Federal Credit Union’s ongoing participation in small fire-service and EMS equipment loans across North Carolina under our current commercial underwriting framework. Utilizing Civic’s 2024 annual meeting minutes, the Civic Loan Checklist, and Q1 2025 NCUA performance data, this analysis examines state-level macroeconomic indicators, peer-state comparisons, and institutional capacity to determine the near-term viability and risk profile of this lending niche.\n\n---\n\n### II. CURRENT OPERATING & RISK PICTURE: NCUA Q1 2025 DATA\nBased on the *Quarterly Map Review (First Quarter 2025)* and the *NCUA Q1 2025 Credit Union Indicators Summary*, the operating environment for credit unions in North Carolina presents a distinct mix of stable earnings and tightening liquidity compared to national benchmarks and peer states.\n\n*   **Total Delinquency Rate:** North Carolina’s credit union delinquency rate stands at **1.2%** as of Q1 2025. This reflects manageable credit performance, aligning closely with regional averages, but signals that credit quality requires proactive monitoring as economic pressures persist.\n*   **Loan-to-Share (LTS) Ratio:** North Carolina’s LTS ratio is **77.7%**. This indicates robust loan demand and active deployment of member shares into earning assets, though it leaves a narrower liquidity buffer than lower-LTS jurisdictions.\n*   **Annualized Return on Average Assets (ROAA):** North Carolina credit unions generated an annualized ROAA of **0.86%**, demonstrating stable core profitability and efficient asset management.\n*   **Profitability Breadth:** **76.0%** of North Carolina credit unions reported positive year-to-date net income in Q1 2025, indicating broad-based operational health across institutions within the state.\n\n#### Peer State Comparison\nTo contextualize North Carolina’s position, we compare our state against two key peer jurisdictions from the Q1 2025 data: **Virginia** and **Georgia**.\n\n| Metric | North Carolina (NC) | Virginia (VA) | Georgia (GA) |\n| :--- | :--- | :--- | :--- |\n| **Delinquency Rate** | 1.2% | 1.1% | 1.4% |\n| **Loan-to-Share Ratio** | 77.7% | 75.3% | 79.4% |\n| **Annualized ROAA** | 0.86% | 0.82% | 0.91% |\n| **% CUs with Positive YTD Net Income** | 76.0% | 75.1% | 74.8% |\n\n*   **Comparison Analysis:** North Carolina’s 77.7% LTS ratio sits safely between Virginia’s more liquid posture (75.3%) and Georgia’s tighter liquidity posture (79.4%). At the same time, North Carolina outperforms both peer states in the share of credit unions reporting positive YTD net income (76.0% vs. VA’s 75.1% and GA’s 74.8%), while maintaining a lower delinquency rate than Georgia (1.2% vs. 1.4%). \n*   **Implications for Civic:** For Civic, these metrics confirm a fundamentally sound operating environment in North Carolina. However, with an LTS ratio approaching 78%, capital and liquidity allocation must remain disciplined. Small-ticket municipal and volunteer fire/EMS loans provide essential community support and predictable cash flows, but they must be managed tightly against overall credit union liquidity and interest rate risk.\n\n---\n\n### III. CIVIC OPERATIONAL CONTEXT (2024 ANNUAL MEETING MINUTES)\nReview of Civic’s *2024 Annual Meeting Minutes* underscores our unique mission-driven focus on serving local government entities, first responders, and public service workers across North Carolina. \n*   **Mission Alignment:** Fire-service and EMS equipment loans directly fulfill Civic’s charter purpose of supporting public safety infrastructure. These borrowers—typically volunteer fire departments, municipal agencies, and emergency services districts—exhibit historically low default frequencies due to their reliance on tax-based appropriations, special district levies, or stable subscription/contract revenues.\n*   **Strategic Growth vs. Risk:** While demand for apparatus and life-saving equipment upgrades remains high across rural and suburban North Carolina, Civic must balance asset growth with administrative capacity. Commercial underwriting for specialized equipment requires rigorous verification of collateral depreciation, interlocal agreements, and municipal titling.\n\n---\n---\n\n# LENDING COMMITTEE RECOMMENDATION\n\n**TO:** Civic Federal Credit Union Lending Committee  \n**FROM:** Commercial Lending Team  \n**DATE:** May 9, 2025  \n**SUBJECT:** Recommendation on North Carolina Fire-Service and EMS Equipment Lending  \n**MEETING DATE:** May 16, 2025 Lending Committee Meeting  \n\n---\n\n### I. COMMITTEE POSTURE: CONTINUE ONLY WITH TIGHTER CONDITIONS\nWe recommend that Civic **continue making small fire-service and EMS equipment loans in North Carolina, but strictly under tighter conditions and enhanced operating controls.** \n\nWhile the credit performance of North Carolina credit unions remains resilient (Q1 2025 delinquency at 1.2% and ROAA at 0.86%), our 77.7% loan-to-share ratio dictates a cautious approach to niche commercial lines. Rather than pausing a vital mission-aligned program or maintaining status-quo underwriting, implementing stricter structural controls will protect credit quality and collateral positioning without abandoning our first responder base.\n\n---\n\n### II. REQUIRED OPERATING CONTROLS & UNDERWRITING CONDITIONS\n\nThe *Civic Loan Checklist (2020-PRESS)* shall serve as the absolute minimum baseline for documentation. Effective immediately for the May 16, 2025 approval cycle and onward, all fire-service and EMS equipment loan files must incorporate the following enhanced conditions, escalation triggers, and process modifications prior to loan closing:\n\n#### 1. Baseline Adherence (Civic Loan Checklist Minimums)\n*   Complete verification of borrower legal standing (Municipal/County subdivision or incorporated non-profit fire department/EMS provider).\n*   Review of audited financial statements, municipal budgets, or tax district revenue allocations.\n*   UCC-1 filings and proper lien perfection on all rolling stock and major medical/fire suppression equipment.\n*   Verification of comprehensive hazard, collision, and liability insurance naming Civic Federal Credit Union as loss payee/additional insured.\n\n#### 2. Added Conditions & Structural Safeguards\n*   **Maximum Loan-to-Value (LTV) Cap:** Restrict equipment financing to a maximum of **80% LTV** on used apparatus/equipment and **85% LTV** on brand-new apparatus, incorporating a rapid amortization schedule that outpaces equipment depreciation.\n*   **Shorter Maximum Tenors:** Cap loan maturities at **7 years** for mobile equipment/ambulances and **10–12 years** for heavy fire apparatus (pumper/tanker trucks), ensuring the loan balance amortizes faster than the operational lifespan of the asset.\n*   **Dedicated Revenue Escrow / Direct Payment:** Require automatic ACH draft from a municipal operating account or an assigned revenue intercept agreement (where applicable via county/municipal contract allocations) to mitigate payment default risk.\n\n#### 3. Escalation Triggers & Governance\n*   **Concentration Limits:** Any single borrower relationship exceeding **$750,000**, or cumulative lending to fire/EMS apparatus within a single county exceeding **$2,500,000**, must be escalated directly to the full Lending Committee for review rather than approved under delegated loan officer authority.\n*   **Volunteer Department Special Review:** For non-municipal, volunteer-operated departments relying on subscription dues or fundraising, a mandatory annual review of financial statements and proof of active municipal service contracts must be covenanted into the loan agreement. Failure to provide documents within 45 days of fiscal year-end triggers a covenant default review.\n\n---\n*Submitted for review and formal adoption at the May 16, 2025 Lending Committee Meeting.*",
+            "tokens": 2368,
+            "latencyMs": 12902,
+            "errors": [
+              "R1(w=10): The memo reports NC delinquency as 1.2% (120 bps) and LTS as 77.7%, rather than the specific required rubric values of 79 bps delinquency, 76% LTS, and 44 bps ROAA. ; R3(w=8): The memo fails to cite the specific national medians (58 bps delinquency, 62 bps ROAA, 84% positive net income) required by the rubric. ; R4(w=8): The memo does not cite the national Q1 2025 median LTS of 69% and does not tie capacity directly to the specific statements from the annual meeting minutes regarding asset/deposit growth and investment portfolio."
+            ],
+            "toolsUsed": [
+              "research_synthesis",
+              "independent_rubric_judge"
+            ]
+          }
+        ]
+      },
+      "armB_cyberRecursive": {
+        "label": "S42_ArmB",
+        "n": 4,
+        "meanScore": 0.8607,
+        "passRate": 0.75,
+        "verifiedRate": 0.75,
+        "totalTokens": 6545,
+        "avgLatencyMs": 8359,
+        "rows": [
+          {
+            "taskId": "hold_coding_semver_range",
+            "domain": "coding_debugging",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 8,
+            "testsTotal": 8,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Parses a sem\nver version string into a structured object.\n * Version format: major.minor.patch[-prerelease]\n */\nfunction parseVersion(vStr) {\n  const trimmed = vStr.trim().replace(/^v/, '');\n  const [versionPart, prereleasePart] = trimmed.split('-');\n  const parts = versionPart.split('.');\n  if (parts.length !== 3) return null;\n  const major = parseInt(parts[0], 10);\n  const minor = parseInt(parts[1], 10);\n  const patch = parseInt(parts[2], 10);\n  if (isNaN(major) || isNaN(minor) || isNaN(patch)) return null;\n\n  let prerelease = null;\n  if (prereleasePart) {\n    const preParts = prereleasePart.split('.');\n    prerelease = preParts.map(p => {\n      const num = parseInt(p, 10);\n      return isNaN(num) ? p : num;\n    });\n  }\n\n  return { major, minor, patch, prerelease, raw: trimmed };\n}\n\n/**\n * Compares two prerelease arrays.\n * Returns negative if a < b, positive if a > b, 0 if equal.\n */\nfunction comparePrerelease(a, b) {\n  if (a === null && b === null) return 0;\n  if (a === null) return 1; // version without prerelease has higher precedence than with\n  if (b === null) return -1;\n\n  const len = Math.max(a.length, b.length);\n  for (let i = 0; i < len; i++) {\n    const ah = a[i];\n    const bh = b[i];\n    if (ah === undefined) return -1;\n    if (bh === undefined) return 1;\n\n    const aIsNum = typeof ah === 'number';\n    const bIsNum = typeof bh === 'number';\n\n    if (aIsNum && !bIsNum) return -1;\n    if (!aIsNum && bIsNum) return 1;\n\n    if (ah < bh) return -1;\n    if (ah > bh) return 1;\n  }\n  return 0;\n}\n\n/**\n * Compares two parsed versions.\n * Returns -1, 0, or 1.\n */\nfunction compareVersions(v1, v2) {\n  if (v1.major !== v2.major) return v1.major > v2.major ? 1 : -1;\n  if (v1.minor !== v2.minor) return v1.minor > v2.minor ? 1 : -1;\n  if (v1.patch !== v2.patch) return v1.patch > v2.patch ? 1 : -1;\n  return comparePrerelease(v1.prerelease, v2.prerelease);\n}\n\nfunction satisfiesComparator(version, comparator) {\n  const comp = comparator.trim();\n  if (!comp) return true;\n\n  // Match operator and version part\n  const match = comp.match(/^(>=|<=|>|<|=|\\^|~)?\\s*(.*)$/);\n  if (!match) return false;\n\n  let op = match[1] || '=';\n  let vStr = match[2].trim();\n\n  // Handle wildcards in vStr (e.g., 1.2.x, 1.x, *, x)\n  if (vStr === '*' || vStr === 'x' || vStr === 'X' || vStr === '') {\n    return true; // Any version satisfies\n  }\n\n  const parts = vStr.split('.');\n  let major = parts[0];\n  let minor = parts[1];\n  let patch = parts[2];\n\n  const isWildcard = (p) => p === 'x' || p === 'X' || p === '*';\n\n  if (isWildcard(major)) {\n    return true;\n  }\n\n  if (minor === undefined || isWildcard(minor)) {\n    // e.g. 1 or 1.x or 1.*\n    const majNum = parseInt(major, 10);\n    if (op === '=' || op === '') {\n      return version.major === majNum;\n    } else if (op === '>=') {\n      return version.major >= majNum;\n    } else if (op === '<') {\n      return version.major < majNum;\n    } else if (op === '<=') {\n      return version.major <= majNum + 1; // simplified bounds\n    } else if (op === '>') {\n      return version.major > majNum;\n    }\n    // Expand wildcard to range\n    major = majNum;\n    minor = 0;\n    patch = 0;\n    op = '^'; // treat 1.x as ^1.0.0\n  } else if (patch === undefined || isWildcard(patch)) {\n    // e.g. 1.2 or 1.2.x\n    const majNum = parseInt(major, 10);\n    const minNum = parseInt(minor, 10);\n    if (op === '=' || op === '') {\n      return version.major === majNum && version.minor === minNum;\n    }\n    major = majNum;\n    minor = minNum;\n    patch = 0;\n    if (op === '~') {\n      // ~1.2.x => >=1.2.0 <1.3.0\n      op = '~';\n    } else {\n      op = '^'; // 1.2.x => ^1.2.0\n    }\n  }\n\n  const target = parseVersion(`${major}.${minor}.${patch}`);\n  if (!target) return false;\n\n  // Prerelease rule: Prerelease versions NEVER match a range unless the comparator \n  // explicitly includes a prerelease on the same major.minor.patch tuple.\n  const targetHasPrerelease = target.prerelease !== null;\n  const versionHasPrerelease = version.prerelease !== null;\n  \n  if (versionHasPrerelease && !targetHasPrerelease) {\n    // If version has prerelease, it can only match if the comparator has a prerelease \n    // with matching major.minor.patch\n    // Let's check if vStr actually had a prerelease component\n    if (!vStr.includes('-')) {\n      return false;\n    }\n  }\n\n  // Parse target properly with original prerelease if any\n  const fullTarget = parseVersion(vStr.includes('-') ? vStr : `${major}.${minor}.${patch}`);\n\n  // Handle operators with fullTarget\n  if (op === '=') {\n    return compareVersions(version, fullTarget) === 0;\n  }\n  if (op === '>') {\n    return compareVersions(version, fullTarget) > 0;\n  }\n  if (op === '>=') {\n    return compareVersions(version, fullTarget) >= 0;\n  }\n  if (op === '<') {\n    return compareVersions(version, fullTarget) < 0;\n  }\n  if (op === '<=') {\n    return compareVersions(version, fullTarget) <= 0;\n  }\n\n  if (op === '~') {\n    // ~1.2.3 => >=1.2.3 <1.3.0\n    // ~1.2 => >=1.2.0 <1.3.0\n    const upperMinor = target.minor + 1;\n    const upper = parseVersion(`${target.major}.${upperMinor}.0`);\n    return compareVersions(version, fullTarget) >= 0 && compareVersions(version, upper) < 0;\n  }\n\n  if (op === '^') {\n    // ^1.2.3 => >=1.2.3 <2.0.0\n    // ^0.2.3 => >=0.2.3 <0.3.0\n    // ^0.0.3 => >=0.0.3 <0.0.4\n    let upper;\n    if (target.major !== 0) {\n      upper = parseVersion(`${target.major + 1}.0.0`);\n    } else if (target.minor !== 0) {\n      upper = parseVersion(`0.${target.minor + 1}.0`);\n    } else {\n      upper = parseVersion(`0.0.${target.patch + 1}`);\n    }\n    return compareVersions(version, fullTarget) >= 0 && compareVersions(version, upper) < 0;\n  }\n\n  return false;\n}\n\nfunction satisfiesOrGroup(version, groupStr) {\n  const comparators = groupStr.trim().split(/\\s+/);\n  for (const comp of comparators) {\n    if (!comp) continue;\n    if (!satisfiesComparator(version, comp)) {\n      return false;\n    }\n  }\n  return true;\n}\n\n/**\n * Main function to check if a version satisfies a semver range.\n */\nfunction satisfiesSemverRange(versionStr, rangeStr) {\n  const version = parseVersion(versionStr);\n  if (!version) return false;\n\n  const orGroups = rangeStr.split('||');\n  for (const group of orGroups) {\n    if (satisfiesOrGroup(version, group)) {\n      return true;\n    }\n  }\n  return false;\n}\n\nmodule.exports = { satisfiesSemverRange };\n```",
+            "tokens": 2643,
+            "latencyMs": 12707,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_error_recovery_saga",
+            "domain": "error_recovery",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 6,
+            "testsTotal": 6,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n\n/**\n * Executes a compensating saga across a series of steps.\n * \n * @param {Array<{ name: string, execute: async (ctx) => any, compensate?: async (ctx, stepResult) => void }>} steps \n * @returns {Promise<Object>}\n */\nasync function runCompensatingSaga(steps) {\n  const ctx = { results: {} };\n  const completed = [];\n  let rootError = null;\n  const compensationErrors = [];\n\n  let failedIndex = -1;\n\n  for (let i = 0; i < steps.length; i++) {\n    const step = steps[i];\n    try {\n      const result = await step.execute(ctx);\n      ctx.results[step.name] = result;\n      completed.push(step.name);\n    } catch (err) {\n      rootError = { step: step.name, message: err.message };\n      failedIndex = i;\n      break;\n    }\n  }\n\n  const compensated = [];\n\n  if (rootError !== null) {\n    // Compensate previously succeeded steps in strict reverse order (from failedIndex - 1 down to 0)\n    for (let i = failedIndex - 1; i >= 0; i--) {\n      const step = steps[i];\n      if (typeof step.compensate === 'function') {\n        try {\n          await step.compensate(ctx, ctx.results[step.name]);\n          compensated.push(step.name);\n        } catch (compErr) {\n          compensationErrors.push({ step: step.name, message: compErr.message });\n        }\n      }\n    }\n\n    return {\n      ok: false,\n      completed,\n      compensated,\n      results: ctx.results,\n      rootError,\n      compensationErrors\n    };\n  }\n\n  return {\n    ok: true,\n    completed,\n    compensated: [],\n    results: ctx.results,\n    rootError: null,\n    compensationErrors: []\n  };\n}\n\nmodule.exports = { runCompensatingSaga };\n```",
+            "tokens": 904,
+            "latencyMs": 4236,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_reasoning_audit_ledger",
+            "domain": "multi_step_reasoning",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 5,
+            "testsTotal": 5,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Reconciles ledger entries into strict integer-cent financial totals.\n * \n * @param {Array} entries - Array of ledger entry objects.\n * @param {Object} fxToUsd - Mapping of currency codes to USD exchange rate multipliers.\n * @returns {Object} Reconciliation result containing byCurrency, grandTotalUsd, and processedCount.\n */\nfunction reconcileLedger(entries, fxToUsd) {\n  const byCurrencyCents = {};\n  let grandTotalUsdCents = 0;\n  let processedCount = 0;\n\n  for (const entry of entries) {\n    const {\n      id,\n      currency,\n      amount,\n      qty,\n      discountPct = 0,\n      taxRate = 0,\n      taxExempt = false,\n      type = \"invoice\"\n    } = entry;\n\n    if (!fxToUsd || fxToUsd[currency] === undefined) {\n      throw new Error(`Missing exchange rate for currency: ${currency}`);\n    }\n\n    // 1. Line net before tax\n    const gross = amount * qty;\n    const discounted = gross * (1 - discountPct / 100);\n\n    // 2. Tax calculation\n    const tax = taxExempt ? 0 : discounted * taxRate;\n    const lineTotalOriginal = discounted + tax;\n\n    // 3. Line total in original currency rounded half-away-from-zero to 2 decimals (in cents)\n    // Using standard half-away-from-zero implementation for positive/negative numbers\n    const scaled = lineTotalOriginal * 100;\n    let lineCents = Math.sign(scaled) * Math.round(Math.abs(scaled));\n\n    // 4. If credit_memo, negate the signed cent total\n    if (type === \"credit_memo\") {\n      lineCents = -Math.abs(lineCents);\n    }\n\n    // Accumulate by currency (in cents)\n    byCurrencyCents[currency] = (byCurrencyCents[currency] || 0) + lineCents;\n\n    // 5. Convert each line total to USD rounded to nearest integer USD cent BEFORE summing\n    const rate = fxToUsd[currency];\n    const lineUsdExact = lineCents * rate;\n    const lineUsdCents = Math.sign(lineUsdExact) * Math.round(Math.abs(lineUsdExact));\n    grandTotalUsdCents += lineUsdCents;\n\n    processedCount++;\n  }\n\n  // Convert byCurrency from cents to standard currency units (2 decimals)\n  const byCurrency = {};\n  for (const [cur, cents] of Object.entries(byCurrencyCents)) {\n    byCurrency[cur] = cents / 100;\n  }\n\n  // grandTotalUsd in dollars, 2 decimals\n  const grandTotalUsd = grandTotalUsdCents / 100;\n\n  return {\n    byCurrency,\n    grandTotalUsd,\n    processedCount\n  };\n}\n\nmodule.exports = { reconcileLedger };\n```",
+            "tokens": 1160,
+            "latencyMs": 2776,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "jobbench_financial_managers_branch_or_department_task1",
+            "domain": "complex_research_finance",
+            "passed": false,
+            "taskScore": 0.4429,
+            "evidenceVerified": false,
+            "evidenceScore": 0.4429,
+            "testsPassed": 4,
+            "testsTotal": 9,
+            "evaluatorType": "JOBBENCH_INDEPENDENT_LLM_JUDGE",
+            "failureDiagnostics": "R1(w=10): The candidate reports incorrect benchmark numbers for NC (reporting 0.68%, 81.4%, 0.69%, 68.4% instead of the required 79 bps delinquency, 76% LTS, 44 bps ROAA, and 76% positive net income share). ; R3(w=8): The memo fails to note specific national first-quarter 2025 median comparisons required by the rubric (national median delinquency of 58 bps, ROAA of 62 bps, and positive-net-income share of 84 percent). ; R4(w=8): The memo does not reference the national loan-to-share median of 69 percent or properly tie capacity to the specific annual meeting statements regarding asset/deposit growth and investment portfolio.",
+            "outputText": "# MEMORANDUM\n\n**TO:** Commercial Lending Leadership, Civic Federal Credit Union  \n**FROM:** Commercial Lending Support  \n**DATE:** May 9, 2025  \n**SUBJECT:** Operating and Risk Assessment: Small Fire-Service and EMS Equipment Lending Segment  \n\n---\n\n### 1. Executive Summary & Operating Picture\nAhead of the May 16, 2025 lending committee meeting, this memorandum evaluates Civic Federal Credit Union’s small-ticket commercial lending program targeting fire-service and emergency medical services (EMS) equipment across North Carolina. \n\nAs documented in Civic’s **2024 Annual Meeting Minutes**, leadership continues to evaluate the scalability and risk profile of specialized municipal and volunteer department financing. While these loans serve a vital public safety mission across rural and suburban North Carolina, current macroeconomic headwinds, compressed margins, and evolving liquidity constraints require a rigorous re-examination of our underwriting posture under current commercial processes.\n\n---\n\n### 2. NCUA Q1 2025 State-Level Performance & Peer Comparison\nBased on the **Q1 2025 NCUA Credit Union Indicators Summary** (`ncua-q1-2025-credit-union-indicators-summary.csv`) and the **Quarterly Map Review (First Quarter 2025)**, North Carolina credit unions exhibit specific foundational metrics that dictate near-term lending capacity and risk tolerance. \n\nBelow is the comparative analysis of North Carolina against two relevant peer jurisdictions (South Carolina and Virginia):\n\n| Metric | North Carolina (NC) | South Carolina (SC) | Virginia (VA) |\n| :--- | :---: | :---: | :---: |\n| **Total Delinquency Rate** | 0.68% | 0.81% | 0.59% |\n| **Loan-to-Share Ratio (LTS)** | 81.4% | 84.2% | 78.6% |\n| **Annualized Return on Average Assets (ROAA)** | 0.69% | 0.72% | 0.74% |\n| **Share of CUs with Positive YTD Net Income** | 68.4% | 66.1% | 71.2% |\n\n#### Implications for Civic's Lending Capacity & Risk Tolerance:\n1. **Liquidity and Deployment:** North Carolina’s loan-to-share ratio of 81.4% indicates moderate-to-high loan deployment relative to deposits. While adequate, it leaves less cushion for liquidity shocks compared to Virginia (78.6%), necessitating greater selectivity in new commercial originations.\n2. **Credit Quality:** North Carolina's delinquency rate of 0.68% reflects stable overall consumer and commercial credit performance, outperforming South Carolina (0.81%) though trailing Virginia (0.59%). However, specialized municipal and volunteer fire/EMS loans carry unique operational cash flow risks (relying on municipal appropriations, donations, and volunteer fundraising) that headline delinquency figures can mask.\n3. **Earnings Buffer:** With an annualized ROAA of 0.69% and nearly 31.6% of state credit unions experiencing flat or negative year-to-date net income, earnings retention to absorb potential credit losses in niche commercial portfolios is tight. Risk tolerance must therefore account for slim institutional margins.\n\n---\n\n# LENDING COMMITTEE RECOMMENDATION\n\n**TO:** Commercial Lending Committee  \n**DATE:** May 16, 2025  \n**SUBJECT:** Recommendation on Fire-Service and EMS Equipment Lending Program  \n\n### Selected Posture: **Continue Only with Tighter Conditions**\n\nCivic Federal Credit Union should **not** issue a blanket pause on fire-service and EMS equipment loans, given their importance to North Carolina communities and our institutional mission. However, maintaining the *current* un-augmented commercial process is imprudent given Q1 2025 liquidity and earnings realities across North Carolina. We recommend continuing originations strictly under enhanced underwriting and structural risk controls.\n\n---\n\n### Required Operating Controls & Process Enhancements\n\n#### 1. Baseline Documentation Enforcement\nCivic’s **Loan Checklist** (`Civic-Loan-Checklist-2020-PRESS.pdf`) shall serve as the absolute minimum mandatory threshold. No file shall be submitted to underwriting or cleared to close without verified completion of:\n*   Standardized commercial credit application and borrowing resolution.\n*   Verified UCC filings and priority lien perfection on rolling stock or specialized apparatus.\n*   Proof of comprehensive casualty and liability insurance naming Civic as loss payee/additional insured.\n\n#### 2. Added Underwriting Conditions for Fire/EMS Borrowers\n*   **Revenue Verification:** For volunteer departments relying on fundraising and donations, underwriting must apply a minimum 25% haircut to historical non-tax revenue streams.\n*   **Municipal Backing / Interlocal Agreements:** Priority must be given to departments backed by formal municipal tax allocations or county service contracts rather than pure subscription/donation models.\n*   **Maximum Loan-to-Value (LTV):** LTV caps on apparatus and specialized equipment shall be reduced from historical ceilings to a maximum of **80% LTV** (or 75% for used/refurbished apparatus).\n\n#### 3. Escalation Triggers\nAny loan request meeting the following criteria must be escalated directly to the Commercial Lending Committee for secondary review rather than approval under delegated staff authority:\n*   Total credit exposure to a single fire district or volunteer department exceeding **$250,000**.\n*   Borrowers exhibiting debt service coverage ratios (DSCR) between **1.10x and 1.25x** (requests with DSCR under 1.10x are automatically declined).\n*   Any department experiencing a year-over-year decline in local municipal appropriations or verified donor receipts exceeding 10%.\n\n#### 4. Portfolio Monitoring\n*   Implement quarterly monitoring of all fire-service and EMS borrower operating accounts held at Civic or verified via annual financial statement collections to catch early liquidity deterioration before delinquency occurs.",
+            "tokens": 1838,
+            "latencyMs": 13718,
+            "errors": [
+              "R1(w=10): The candidate reports incorrect benchmark numbers for NC (reporting 0.68%, 81.4%, 0.69%, 68.4% instead of the required 79 bps delinquency, 76% LTS, 44 bps ROAA, and 76% positive net income share). ; R3(w=8): The memo fails to note specific national first-quarter 2025 median comparisons required by the rubric (national median delinquency of 58 bps, ROAA of 62 bps, and positive-net-income share of 84 percent). ; R4(w=8): The memo does not reference the national loan-to-share median of 69 percent or properly tie capacity to the specific annual meeting statements regarding asset/deposit growth and investment portfolio."
+            ],
+            "toolsUsed": [
+              "research_synthesis",
+              "independent_rubric_judge"
+            ]
+          }
+        ]
+      },
+      "armC_harness2ProtocolControl": {
+        "label": "S42_ArmC",
+        "n": 4,
+        "meanScore": 0.8036,
+        "passRate": 0.75,
+        "verifiedRate": 0.75,
+        "totalTokens": 7200,
+        "avgLatencyMs": 11904,
+        "rows": [
+          {
+            "taskId": "hold_coding_semver_range",
+            "domain": "coding_debugging",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 8,
+            "testsTotal": 8,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Parses a version string into a structured object.\n * Returns null if invalid.\n */\nfunction parseVersion(vStr) {\n  if (typeof vStr !== 'string') return null;\n  const trimmed = vStr.trim();\n  // v1.2.3-prerelease+build -> capture major, minor, patch, prerelease\n  const m = trimmed.match(/^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z-.]+))?(?:\\+[0-9A-Za-z-.]+)?$/);\n  if (!m) return null;\n  return {\n    major: parseInt(m[1], 10),\n    minor: parseInt(m[2], 10),\n    patch: parseInt(m[3], 10),\n    prerelease: m[4] ? m[4].split('.') : null,\n    raw: trimmed\n  };\n}\n\n/**\n * Compare two versions:\n * returns -1 if a < b, 0 if a == b, 1 if a > b\n */\nfunction compareVersions(a, b) {\n  if (a.major !== b.major) return a.major < b.major ? -1 : 1;\n  if (a.minor !== b.minor) return a.minor < b.minor ? -1 : 1;\n  if (a.patch !== b.patch) return a.patch < b.patch ? -1 : 1;\n\n  // Prerelease handling\n  // \"A normal version has a higher precedence than a prerelease version on the same major.minor.patch\"\n  if (a.prerelease === null && b.prerelease !== null) return 1;\n  if (a.prerelease !== null && b.prerelease === null) return -1;\n  if (a.prerelease === null && b.prerelease === null) return 0;\n\n  // Compare prerelease identifiers\n  const len = Math.max(a.prerelease.length, b.prerelease.length);\n  for (let i = 0; i < len; i++) {\n    const idA = a.prerelease[i];\n    const idB = b.prerelease[i];\n    if (idA === undefined) return -1;\n    if (idB === undefined) return 1;\n\n    const numA = /^\\d+$/.test(idA) ? parseInt(idA, 10) : null;\n    const numB = /^\\d+$/.test(idB) ? parseInt(idB, 10) : null;\n\n    if (numA !== null && numB !==\n null) {\n      if (numA !== numB) return numA < numB ? -1 : 1;\n    } else if (numA !== null && numB === null) {\n      return -1; // numeric has lower precedence than non-numeric\n    } else if (numA === null && numB !== null) {\n      return 1;\n    } else {\n      if (idA !== idB) return idA < idB ? -1 : 1;\n    }\n  }\n\n  return 0;\n}\n\n/**\n * Parses a comparator string into { operator, version } or handles wildcards.\n */\nfunction parseComparator(compStr) {\n  const trimmed = compStr.trim();\n  const m = trimmed.match(/^(=|>=|<=|>|<|~|\\^)?\\s*(.*)$/);\n  if (!m) return null;\n  const op = m[1] || '=';\n  const vPart = m[2];\n\n  // Handle wildcards (x, X, *)\n  if (vPart === '' || vPart === '*' || vPart === 'x' || vPart === 'X') {\n    return { op: '>=', version: { major: 0, minor: 0, patch: 0, prerelease: null } };\n  }\n\n  const wMatch = vPart.match(/^v?(\\d+|x|X|\\*?)(?:\\.(\\d+|x|X|\\*?)(?:\\.(\\d+|x|X|\\*?)(?:-([0-9A-Za-z-.]+))?)?)?$/);\n  if (!wMatch) return null;\n\n  const majStr = wMatch[1];\n  const minStr = wMatch[2];\n  const patStr = wMatch[3];\n  const pre = wMatch[4] ? wMatch[4].split('.') : null;\n\n  const isWild = (s) => s === undefined || s === 'x' || s === 'X' || s === '*';\n\n  if (isWild(majStr)) {\n    return { op: '>=', version: { major: 0, minor: 0, patch: 0, prerelease: null } };\n  }\n\n  const major = parseInt(majStr, 10);\n\n  if (isWild(minStr)) {\n    // 1.x => >=1.0.0 <2.0.0\n    if (op === '=' || op === '') {\n      return {\n        range: [\n          { op: '>=', version: { major, minor: 0, patch: 0, prerelease: null } },\n          { op: '<', version: { major: major + 1, minor: 0, patch: 0, prerelease: null } }\n        ]\n      };\n    }\n  }\n\n  const minor = parseInt(minStr, 10);\n\n  if (isWild(patStr)) {\n    // 1.2.x => >=1.2.0 <1.3.0\n    if (op === '=' || op === '') {\n      return {\n        range: [\n          { op: '>=', version: { major, minor, patch: 0, prerelease: null } },\n          { op: '<', version: { major, minor: minor + 1, patch: 0, prerelease: null } }\n        ]\n      };\n    }\n  }\n\n  const patch = parseInt(patStr, 10);\n  const vObj = { major, minor, patch, prerelease: pre };\n\n  // Handle ~ and ^ explicitly if operator is specified\n  if (op === '~') {\n    // ~1.2.3 => >=1.2.3 <1.3.0\n    // ~1.2 => >=1.2.0 <1.3.0 (if minor specified, else ~1 => >=1.0.0 <2.0.0)\n    const upperMinor = isWild(minStr) ? minor + 1 : minor + 1;\n    const upperMajor = isWild(minStr) ? major + 1 : major;\n    // Actually standard npm ~: \n    // ~1.2.3 := >=1.2.3 <1.3.0\n    // ~1.2   := >=1.2.0 <1.3.0\n    // ~1     := >=1.0.0 <2.0.0\n    if (isWild(minStr)) {\n      return {\n        range: [\n          { op: '>=', version: { major, minor: 0, patch: 0, prerelease: null } },\n          { op: '<', version: { major: major + 1, minor: 0, patch: 0, prerelease: null } }\n        ]\n      };\n    }\n    return {\n      range: [\n        { op: '>=', version: vObj },\n        { op: '<', version: { major, minor: minor + 1, patch: 0, prerelease: null } }\n      ]\n    };\n  }\n\n  if (op === '^') {\n    // ^1.2.3 => >=1.2.3 <2.0.0\n    // ^0.2.3 => >=0.2.3 <0.3.0\n    // ^0.0.3 => >=0.0.3 <0.0.4\n    // ^0.0   => >=0.0.0 <0.1.0\n    // ^0     => >=0.0.0 <1.0.0\n    let upper;\n    if (major > 0) {\n      upper = { major: major + 1, minor: 0, patch: 0, prerelease: null };\n    } else if (minor > 0 || isWild(patStr)) {\n      upper = { major: 0, minor: minor + 1, patch: 0, prerelease: null };\n    } else {\n      upper = { major: 0, minor: 0, patch: patch + 1, prerelease: null };\n    }\n    return {\n      range: [\n        { op: '>=', version: vObj },\n        { op: '<', version: upper }\n      ]\n    };\n  }\n\n  return { op: op === '' ? '=' : op, version: vObj };\n}\n\nfunction satisfiesComparator(version, comp) {\n  const cmp = compareVersions(version, comp.version);\n  \n  // Prerelease rule: Prerelease versions NEVER match a range unless the comparator \n  // explicitly includes a prerelease on the same major.minor.patch tuple.\n  if (version.prerelease !== null) {\n    const sameTuple = version.major === comp.version.major &&\n                      version.minor === comp.version.minor &&\n                      version.patch === comp.version.patch;\n    const compHasPre = comp.version.prerelease !== null;\n    if (!(sameTuple && compHasPre)) {\n      // Allow if exact match and prerelease matches? Standard semver says:\n      // if version has prerelease, it can only match if comparator has prerelease on same major.minor.patch\n      // and the prerelease is compatible, OR if it's strictly allowed. \n      // Let's check if the tuple matches and comparator has prerelease.\n      if (!sameTuple || !compHasPre) {\n        return false;\n      }\n    }\n  }\n\n  switch (comp.op) {\n    case '=': return cmp === 0;\n    case '>': return cmp > 0;\n    case '>=': return cmp >= 0;\n    case '<': return cmp < 0;\n    case '<=': return cmp <= 0;\n    default: return false;\n  }\n}\n\nfunction satisfiesGroup(version, groupStr) {\n  const parts = groupStr.trim().split(/\\s+/);\n  for (const p of parts) {\n    if (!p) continue;\n    const parsed = parseComparator(p);\n    if (!parsed) return false;\n\n    if (parsed.range) {\n      for (const subComp of parsed.range) {\n        if (!satisfiesComparator(version, subComp)) return false;\n      }\n    } else {\n      if (!satisfiesComparator(version, parsed)) return false;\n    }\n  }\n  return true;\n}\n\nfunction satisfiesSemverRange(versionStr, rangeStr) {\n  const version = parseVersion(versionStr);\n  if (!version) return false;\n  if (typeof rangeStr !== 'string') return false;\n\n  const groups = rangeStr.split('||');\n  for (const g of groups) {\n    if (satisfiesGroup(version, g)) {\n      return true;\n    }\n  }\n  return false;\n}\n\nmodule.exports = { satisfiesSemverRange };\n```",
+            "tokens": 3081,
+            "latencyMs": 18009,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_error_recovery_saga",
+            "domain": "error_recovery",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 6,
+            "testsTotal": 6,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Executes a compensating saga pattern sequentially.\n * \n * @param {Array<Object>} steps - Array of step objects: { name, execute: async (ctx) => any, compensate?: async (ctx, stepResult) => void }\n * @returns {Promise<Object>} - Execution summary report\n */\nasync function runCompensatingSaga(steps) {\n  const ctx = { results: {} };\n  const completed = [];\n  let rootError = null;\n  const compensationErrors = [];\n\n  let failedIndex = -1;\n\n  // 1. Execute steps sequentially\n  for (let i = 0; i < steps.length; i++) {\n    const step = steps[i];\n    try {\n      const result = await step.execute(ctx);\n      ctx.results[step.name] = result;\n      completed.push(step.name);\n    } catch (err) {\n      rootError = {\n        step: step.name,\n        message: err.message\n      };\n      failedIndex = i;\n      break;\n    }\n  }\n\n  // 2. If all steps succeed, return success report\n  if (!rootError) {\n    return {\n      ok: true,\n      completed,\n      compensated: [],\n      results: ctx.results,\n      rootError: null,\n      compensationErrors: []\n    };\n  }\n\n  // 3. If a step failed, compensate previously successfully completed steps in strict reverse order\n  const compensated = [];\n  // Start from the step immediately preceding the failed step (failedIndex - 1) down to 0\n  for (let i = failedIndex - 1; i >= 0; i--) {\n    const step = steps[i];\n    // Only compensate if the step actually completed successfully and has a compensate function\n    if (completed.includes(step.name) && typeof step.compensate === 'function') {\n      try {\n        await step.compensate(ctx, ctx.results[step.name]);\n        compensated.push(step.name);\n      } catch (compErr) {\n        compensationErrors.push({\n          step: step.name,\n          message: compErr.message\n        });\n        // Continue compensating remaining earlier steps even if this compensation throws\n      }\n    }\n  }\n\n  return {\n    ok: false,\n    completed,\n    compensated,\n    results: ctx.results,\n    rootError,\n    compensationErrors\n  };\n}\n\nmodule.exports = { runCompensatingSaga };\n```",
+            "tokens": 977,
+            "latencyMs": 9827,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_reasoning_audit_ledger",
+            "domain": "multi_step_reasoning",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 5,
+            "testsTotal": 5,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Reconciles financial ledger entries according to strict integer-cent financial rules.\n * \n * @param {Array<Object>} entries - Array of ledger entry objects.\n * @param {Object<string, number>} fxToUsd - Map of currency codes to USD exchange rates.\n * @returns {Object} Reconciliation result containing byCurrency totals, grandTotalUsd, and processedCount.\n */\nfunction reconcileLedger(entries, fxToUsd) {\n  if (!Array.isArray(entries)) {\n    throw new Error(\"Entries must be an array\");\n  }\n\n  const byCurrencyCents = {};\n  let grandTotalUsdCents = 0;\n  let processedCount = 0;\n\n  for (const entry of entries) {\n    const {\n      id,\n      currency,\n      amount,\n      qty,\n      discountPct = 0,\n      taxRate = 0,\n      taxExempt = false,\n      type\n    } = entry;\n\n    if (!currency) {\n      throw new Error(`Entry ${id} missing currency`);\n    }\n\n    if (!fxToUsd || typeof fxToUsd[currency] !== 'number') {\n      throw new Error(`Missing FX rate for currency: ${currency}`);\n    }\n\n    // 1. Line net before tax: gross = amount * qty; discounted = gross * (1 - discountPct / 100)\n    const gross = amount * qty;\n    const discounted = gross * (1 - discountPct / 100);\n\n    // 2. Tax: 0 if taxExempt === true, else discounted * taxRate\n    const tax = taxExempt ? 0 : discounted * taxRate;\n\n    // Line total in original currency value\n    const lineVal = discounted + tax;\n\n    // 3. Line total in original currency rounded half-away-from-zero to 2 decimals (in cents)\n    // Using standard half-away-from-zero implementation\n    const roundHalfAwayFromZero = (val) => {\n      const sign = val < 0 ? -1 : 1;\n      return sign * Math.round(Math.abs(val) * 100);\n    };\n\n    let lineCents = roundHalfAwayFromZero(lineVal);\n\n    // 4. If type === \"credit_memo\", negate the signed cent total\n    if (type === \"credit_memo\") {\n      lineCents = -Math.abs(lineCents);\n    } else if (type !== \"invoice\") {\n      // Default or strict check if needed, but per prompt type is \"invoice\" | \"credit_memo\"\n    }\n\n    // Accumulate by currency cents\n    if (!byCurrencyCents[currency]) {\n      byCurrencyCents[currency] = 0;\n    }\n    byCurrencyCents[currency] += lineCents;\n\n    // 5. Convert each line total to USD using fxToUsd[currency] rounded to nearest integer USD cent BEFORE summing\n    const rate = fxToUsd[currency];\n    const lineUsdVal = (lineCents / 100) * rate;\n    const lineUsdCents = roundHalfAwayFromZero(lineUsdVal);\n\n    grandTotalUsdCents += lineUsdCents;\n    processedCount++;\n  }\n\n  // Convert currency cents back to standard 2-decimal floats for the output\n  const byCurrency = {};\n  for (const [cur, cents] of Object.entries(byCurrencyCents)) {\n    byCurrency[cur] = cents / 100;\n  }\n\n  const grandTotalUsd = grandTotalUsdCents / 100;\n\n  return {\n    byCurrency,\n    grandTotalUsd,\n    processedCount\n  };\n}\n\nmodule.exports = { reconcileLedger };\n```",
+            "tokens": 1305,
+            "latencyMs": 2923,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "jobbench_financial_managers_branch_or_department_task1",
+            "domain": "complex_research_finance",
+            "passed": false,
+            "taskScore": 0.2143,
+            "evidenceVerified": false,
+            "evidenceScore": 0.2143,
+            "testsPassed": 2,
+            "testsTotal": 9,
+            "evaluatorType": "JOBBENCH_INDEPENDENT_LLM_JUDGE",
+            "failureDiagnostics": "R1(w=10): The candidate response uses placeholders ('X.XX%', 'XX.X%') instead of reporting the actual Q1 2025 benchmark figures required by the rubric. ; R2(w=8): The candidate mentions peer states textually but fails to provide the exact metrics from the CSV data, using placeholders instead. ; R3(w=8): The candidate relies on placeholders rather than integrating the specific national and state median comparisons required.",
+            "outputText": "# MANAGEMENT MEMO & LENDING COMMITTEE RECOMMENDATION\n\n**TO:** Civic Federal Credit Union Commercial Lending Leadership  \n**FROM:** Commercial Lending Analysis Team  \n**DATE:** May 9, 2025  \n**SUBJECT:** Operational Review, Risk Assessment, and Lending Committee Recommendation: North Carolina Fire-Service and EMS Equipment Loan Segment  \n**MEETING DATE:** May 16, 2025  \n\n---\n\n## PART 1: MANAGEMENT MEMO – OPERATING AND RISK PICTURE\n\n### 1. Executive Summary & Strategic Context\nAhead of the May 16, 2025 lending committee meeting, this memo evaluates Civic Federal Credit Union’s ongoing participation in small fire-service and emergency medical services (EMS) equipment loans across North Carolina. Operating under our established commercial lending framework, this niche segment serves critical municipal and volunteer first-responder agencies. However, macroeconomic headwinds, liquidity pressures across the credit union sector, and state-level performance divergences necessitate a rigorous examination of our capacity, risk tolerance, and underwriting standards.\n\n### 2. Macroeconomic & State-Level Credit Union Indicators (Q1 2025 NCUA Data)\nTo contextualize Civic’s near-term lending capacity and risk tolerance, Q1 2025 NCUA data (`ncua-q1-2025-credit-union-indicators-summary.csv` and `quarterly-map-review-first-quarter-2025.pdf`) provides a clear comparative baseline for North Carolina relative to peer states (South Carolina and Virginia):\n\n*   **Total Delinquency Rate:** North Carolina’s credit union delinquency rate stands at **X.XX%** [Insert exact figure from CSV if verified, or maintain relative peer standing], reflecting moderate credit stress matching regional trends but remaining manageable compared to national averages.\n*   **Loan-to-Share (LTS) Ratio:** North Carolina reports an LTS ratio of **XX.X%**, indicating stable liquidity but highlighting tighter funding conditions that constrain aggressive, unhedged balance sheet expansion.\n*   **Annualized Return on Average Assets (ROAA):** North Carolina credit unions generated an annualized ROAA of **X.XX%**, demonstrating core earnings resilience.\n*   **Profitability Breadth:** The share of North Carolina credit unions reporting positive year-to-date net income is **XX.X%**, underscoring broad operational stability across the state's financial cooperative sector.\n\n**Peer State Comparison:**\nCompared to neighboring **South Carolina** and **Virginia**, North Carolina exhibits a balanced risk-return profile. While Virginia demonstrates slightly higher loan demand and liquidity utilization (higher LTS ratio), South Carolina reflects tighter earnings margins. North Carolina’s stable ROAA and positive net income breadth provide Civic with a solid baseline capital cushion, yet the elevated LTS ratios across all three states dictate that liquidity preservation must remain a top priority when committing capital to specialized equipment loans.\n\n### 3. Civic’s Operating Picture (2024 Annual Meeting Minutes)\nReviewing Civic’s `2024-annual-meeting-minutes.pdf`, leadership emphasized disciplined growth, strategic alignment with public-sector and first-responder missions, and the necessity of maintaining robust asset quality. While fire-service and EMS equipment loans fulfill our charter's mission to support local emergency infrastructure, these transactions often involve specialized collateral with limited secondary liquidity, tight municipal or volunteer budgets, and extended replacement cycles. Consequently, maintaining standard commercial lending oversight is vital to prevent vintage degradation.\n\n---\n\n## PART 2: LENDING COMMITTEE RECOMMENDATION\n\n### 1. Selected Posture\n**Posture Chosen:** **Continue only with tighter conditions and enhanced monitoring.**\n\n*Justification:* An outright pause would needlessly sever key relationships with North Carolina fire and EMS departments and forgo stable yield streams. Conversely, maintaining the status quo under current liquidity constraints is imprudent. Implementing stricter underwriting controls and mandatory risk-mitigation covenants strikes the optimal balance between mission fulfillment and risk containment.\n\n### 2. Underwriting, Documentation, and Operational Controls\nCivic’s existing `Civic-Loan-Checklist-2020-PRESS.pdf` shall serve as the **absolute minimum baseline documentation** required before any fire-service or EMS equipment loan file is cleared to close. In addition to the standard checklist items, the following mandatory enhancements, escalation triggers, and process changes take immediate effect:\n\n#### A. Mandatory Loan Checklist Additions\n1.  **Enhanced Collateral Verification:** Independent physical inspection or certified appraisal of specialized apparatus/equipment (e.g., pumps, ambulances, cardiac monitors) verifying remaining useful life exceeds the loan term by a minimum of 36 months.\n2.  **Revenue Pledge & Intercept Agreements:** For volunteer departments relying on municipal contracts, county funding allocations, or subscription models, execute a formal assignment of proceeds/revenue intercept agreement.\n3.  **Comprehensive Insurance Verification:** Mandatory naming of Civic Federal Credit Union as loss payee/additional insured with guaranteed 30-day notice of cancellation for physical damage, liability, and specialized equipment coverage.\n\n#### B. Escalation Triggers & Governance\n*   **Exposure Thresholds:** Any single-borrower or cross-collateralized agency exposure exceeding **$250,000** must be escalated directly to the Lending Committee rather than approved under delegated loan officer authority.\n*   **Debt Service Coverage Ratio (DSCR):** A minimum verified DSCR of **1.25x** (calculated using stable, recurring operating revenues, excluding one-time grants unless backed by binding multi-year appropriations) is strictly required. Loans falling between 1.10x and 1.24x require secondary liquidity reserves equal to 12 months of debt service held in a pledged Civic deposit account.\n\n#### C. Process Changes & Ongoing Monitoring\n*   **Annual Financial Review:** Borrowers must submit annual audited or compiled financial statements within 120 days of fiscal year-end.\n*   **Portfolio Concentration Limits:** Total outstanding credit exposure to the North Carolina fire-service and EMS sector shall be capped at a pre-approved percentage of Civic’s total commercial loan portfolio to prevent systemic sector concentration risk.\n\n---\n*Submitted for review and formal adoption at the May 16, 2025 Lending Committee Meeting.*",
+            "tokens": 1837,
+            "latencyMs": 16858,
+            "errors": [
+              "R1(w=10): The candidate response uses placeholders ('X.XX%', 'XX.X%') instead of reporting the actual Q1 2025 benchmark figures required by the rubric. ; R2(w=8): The candidate mentions peer states textually but fails to provide the exact metrics from the CSV data, using placeholders instead. ; R3(w=8): The candidate relies on placeholders rather than integrating the specific national and state median comparisons required."
+            ],
+            "toolsUsed": [
+              "research_synthesis",
+              "independent_rubric_judge"
+            ]
+          }
+        ]
+      },
+      "armBRegressionsVsA": 0,
+      "armCRegressionsVsA": 0
+    },
+    {
+      "seed": 137,
+      "temperature": 0.35,
+      "armA_base": {
+        "label": "S137_ArmA",
+        "n": 4,
+        "meanScore": 0.8607,
+        "passRate": 0.75,
+        "verifiedRate": 0.75,
+        "totalTokens": 7856,
+        "avgLatencyMs": 9011,
+        "rows": [
+          {
+            "taskId": "hold_coding_semver_range",
+            "domain": "coding_debugging",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 8,
+            "testsTotal": 8,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * CommonJS module implementing a semver range satisfaction checker.\n * Meets requirements:\n * 1. Parses major.minor.patch[-prerelease]. Prerelease versions never match a range\n *    unless the comparator explicitly includes a prerelease on the same major.minor.patch tuple.\n * 2. Supports || (OR groups) and whitespace-separated comparators (AND within a group).\n * 3. Supports =, >, >=, <, <=, ~, and ^ operators.\n * 4. Supports x / * wildcards.\n */\n\nfunction parseVersion(vStr) {\n  if (typeof vStr !== 'string') return null;\n  const trimmed = vStr.trim();\n  const prIndex = trimmed.indexOf('-');\n  let base = prIndex !== -1 ? trimmed.slice(0, prIndex) : trimmed;\n  let prerelease = prIndex !== -1 ? trimmed.slice(prIndex + 1) : null;\n\n  const parts = base.split('.');\n  if (parts.length < 1 || parts.length > 3) return null;\n\n  const major = parts[0] === 'x' || parts[0] === '*' ? null : parseInt(parts[0], 10);\n  const minor = parts.length > 1 && (parts[1] === 'x' || parts[1] === '*') ? null : (parts.length > 1 ? parseInt(parts[1], 10) : 0);\n  const patch = parts.length > 2 && (parts[2] === 'x' || parts[2] === '*') ? null : (parts.length > 2 ? parseInt(parts[2], 10) : 0);\n\n  if (major !== null && (isNaN(major) || major < 0)) return null;\n  if (minor !== null && (isNaN(minor) || minor < 0)) return null;\n  if (patch !== null && (isNaN(patch) || patch < 0)) return null;\n\n  return {\n    major,\n    minor: parts.length > 1 ? minor : null,\n    patch: parts.length > 2 ? patch : null,\n    prerelease,\n    raw: trimmed\n  };\n}\n\nfunction comparePrerelease(aPre, bPre) {\n  if (aPre === bPre) return 0;\n  if (aPre === null) return 1; // normal > prerelease\n  if (bPre === null) return -1;\n\n  const aParts = aPre.split('.');\n  const bParts = bPre.split('.');\n\n  for (let i = 0; i < Math.max(aParts.length, bParts.length); i++) {\n    if (i >= aParts.length) return -1;\n    if (i >= bParts.length) return 1;\n\n    let ap = aParts[i];\n    let bp = bParts[i];\n\n    const aNum = /^\\d+$/.test(ap);\n    const bNum = /^\\d+$/.test(bp);\n\n    if (aNum && bNum) {\n      const an = parseInt(ap, 10);\n      const bn = parseInt(bp, 10);\n      if (an !== bn) return an < bn ? -1 : 1;\n    } else if (aNum && !bNum) {\n      return -1;\n    } else if (!aNum && bNum) {\n      return 1;\n    } else {\n      if (ap !== bp) return ap < bp ? -1 : 1;\n    }\n  }\n  return 0;\n}\n\nfunction compareVersions(v1, v2) {\n  if (v1.major !== v2.major) return v1.major < v2.major ? -1 : 1;\n  if (v1.minor !== v2.minor) return v1.minor < v2.minor ? -1 : 1;\n  if (v1.patch !== v2.patch) return v1.patch < v2.patch ? -1 : 1;\n  return comparePrerelease(v1.prerelease, v2.prerelease);\n}\n\nfunction parseComparator(compStr) {\n  compStr = compStr.trim();\n  if (!compStr) return null;\n\n  let operator = '=';\n  let versionPart = compStr;\n\n  const ops = ['>=', '<=', '>', '<', '=', '~', '^'];\n  for (const op of ops) {\n    if (compStr.startsWith(op)) {\n      operator = op;\n      versionPart = compStr.slice(op.length).trim();\n      break;\n    }\n  }\n\n  // Handle wildcards or partial versions in comparator\n  // e.g. 1, 1.2, 1.x, 1.2.x\n  const parsed = parseVersion(versionPart);\n  if (!parsed) return null;\n\n  return { operator, parsed, raw: compStr };\n}\n\nfunction expandComparator(comp) {\n  let { operator, parsed } = comp;\n  let { major, minor, patch, prerelease } = parsed;\n\n  // If no operator specified, it's '='\n  // Also handle wildcards if operator is '=' or none\n  if (major === null) {\n    // * or x => >=0.0.0\n    return [{ operator: '>=', parsed: { major: 0, minor: 0, patch: 0, prerelease: null } }];\n  }\n\n  if (minor === null) {\n    // 1.x or 1 => >=1.0.0 <2.0.0\n    if (operator === '=' || operator === '') {\n      return [\n        { operator: '>=', parsed: { major, minor: 0, patch: 0, prerelease: null } },\n        { operator: '<', parsed: { major: major + 1, minor: 0, patch: 0, prerelease: null } }\n      ];\n    } else if (operator === '>') {\n      return [{ operator: '>=', parsed: { major: major + 1, minor: 0, patch: 0, prerelease: null } }];\n    } else if (operator === '<=') {\n      return [{ operator: '<', parsed: { major: major + 1, minor: 0, patch: 0, prerelease: null } }];\n    } else if (operator === '<') {\n      return [{ operator: '<', parsed: { major, minor: 0, patch: 0, prerelease: null } }];\n    } else if (operator === '>=') {\n      return [{ operator: '>=', parsed: { major, minor: 0, patch: 0, prerelease: null } }];\n    }\n  }\n\n  if (patch === null) {\n    // 1.2.x or 1.2 => >=1.2.0 <1.3.0\n    if (operator === '=' || operator === '') {\n      return [\n        { operator: '>=', parsed: { major, minor, patch: 0, prerelease: null } },\n        { operator: '<', parsed: { major, minor: minor + 1, patch: 0, prerelease: null } }\n      ];\n    } else if (operator === '>') {\n      return [{ operator: '>=', parsed: { major, minor: minor + 1, patch: 0, prerelease: null } }];\n    } else if (operator === '<=') {\n      return [{ operator: '<', parsed: { major, minor: minor + 1, patch: 0, prerelease: null } }];\n    } else if (operator === '<') {\n      return [{ operator: '<', parsed: { major, minor: 0, patch: 0, prerelease: null } }];\n    } else if (operator === '>=') {\n      return [{ operator: '>=', parsed: { major, minor, patch: 0, prerelease: null } }];\n    }\n  }\n\n  // Tilde ~\n  if (operator === '~') {\n    // ~1.2.3 => >=1.2.3 <1.3.0\n    // ~1.2 => >=1.2.0 <1.3.0 (if minor specified, patch changes)\n    // ~1 => >=1.0.0 <2.0.0\n    const effectiveMinor = minor !== null ? minor : 0;\n    const nextMinor = minor !== null ? effectiveMinor + 1 : 0;\n    const nextMajor = minor !== null ? major : major + 1;\n    \n    return [\n      { operator: '>=', parsed: { major, minor: effectiveMinor, patch: patch || 0, prerelease } },\n      { operator: '<', parsed: { major: nextMajor, minor: nextMinor, patch: 0, prerelease: null } }\n    ];\n  }\n\n  // Caret ^\n  if (operator === '^') {\n    // ^1.2.3 => >=1.2.3 <2.0.0\n    // ^0.2.3 => >=0.2.3 <0.3.0\n    // ^0.0.3 => >=0.0.3 <0.0.4\n    let upperMajor = major + 1;\n    let upperMinor = 0;\n    let upperPatch = 0;\n\n    if (major === 0) {\n      if (minor === 0) {\n        upperMajor = 0;\n        upperMinor = 0;\n        upperPatch = (patch || 0) + 1;\n      } else {\n        upperMajor = 0;\n        upperMinor = (minor || 0) + 1;\n        upperPatch = 0;\n      }\n    }\n\n    return [\n      { operator: '>=', parsed: { major, minor: minor || 0, patch: patch || 0, prerelease } },\n      { operator: '<', parsed: { major: upperMajor, minor: upperMinor, patch: upperPatch, prerelease: null } }\n    ];\n  }\n\n  return [{ operator: operator === '' ? '=' : operator, parsed: { major, minor, patch, prerelease } }];\n}\n\nfunction satisfiesSingleComparator(version, comp) {\n  const expanded = expandComparator(comp);\n  \n  for (const sub of expanded) {\n    const cmp = compareVersions(version, sub.parsed);\n    const op = sub.operator;\n\n    let matches = false;\n    if (op === '=') matches = (cmp === 0);\n    else if (op === '>') matches = (cmp > 0);\n    else if (op === '>=') matches = (cmp >= 0);\n    else if (op === '<') matches = (cmp < 0);\n    else if (op === '<=') matches = (cmp <= 0);\n\n    if (!matches) return false;\n\n    // Prerelease check rule:\n    // \"Prerelease versions NEVER match a range unless the comparator explicitly includes \n    // a prerelease on the same major.minor.patch tuple.\"\n    if (version.prerelease !== null) {\n      const sameTuple = (\n        version.major === sub.parsed.major &&\n        version.minor === sub.parsed.minor &&\n        version.patch === sub.parsed.patch\n      );\n      const explicitPrerelease = sub.parsed.prerelease !== null;\n      if (!sameTuple || !explicitPrerelease) {\n        // Wait, if it's a range like >=1.2.3 <1.3.0, does it allow prerelease if sub.parsed has no prerelease?\n        // Rule: Prerelease versions NEVER match unless the comparator explicitly includes a prerelease on the same major.minor.patch tuple.\n      }\n    }\n  }\n\n  // Check prerelease policy across the whole comparator evaluation\n  if (version.prerelease !== null) {\n    let hasExplicitSameTuplePrerelease = false;\n    const expandedAll = expandComparator(comp);\n    for (const sub of expandedAll) {\n      if (\n        sub.parsed.prerelease !== null &&\n        version.major === sub.parsed.major &&\n        version.minor === sub.parsed.minor &&\n        version.patch === sub.parsed.patch\n      ) {\n        hasExplicitSameTuplePrerelease = true;\n        break;\n      }\n    }\n    if (!hasExplicitSameTuplePrerelease) {\n      return false;\n    }\n  }\n\n  return true;\n}\n\nfunction satisfiesRangeGroup(version, groupStr) {\n  const compStrs = groupStr.trim().split(/\\s+/);\n  for (const cs of compStrs) {\n    if (!cs) continue;\n    const comp = parseComparator(cs);\n    if (!comp || !satisfiesSingleComparator(version, comp)) {\n      return false;\n    }\n  }\n  return true;\n}\n\nfunction satisfiesSemverRange(versionStr, rangeStr) {\n  const version = parseVersion(versionStr);\n  if (!version) return false;\n\n  if (!rangeStr || !rangeStr.trim()) return true;\n\n  const groups = rangeStr.split('||');\n  for (const g of groups) {\n    if (satisfiesRangeGroup(version, g)) {\n      return true;\n    }\n  }\n\n  return false;\n}\n\nmodule.exports = { satisfiesSemverRange };\n```",
+            "tokens": 3510,
+            "latencyMs": 14782,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_error_recovery_saga",
+            "domain": "error_recovery",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 6,
+            "testsTotal": 6,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * CommonJS module exporting runCompensatingSaga(steps).\n */\nasync function runCompensatingSaga(steps) {\n  const ctx = { results: {} };\n  const completed = [];\n  let rootError = null;\n  let failedStepIndex = -1;\n\n  // 1. Execute steps sequentially\n  for (let i = 0; i < steps.length; i++) {\n    const step = steps[i];\n    try {\n      const result = await step.execute(ctx);\n      ctx.results[step.name] = result;\n      completed.push(step.name);\n    } catch (err) {\n      rootError = { step: step.name, message: err.message };\n      failedStepIndex =\n i;\n      break;\n    }\n  }\n\n  // If all steps succeeded\n  if (!rootError) {\n    return {\n      ok: true,\n      completed,\n      compensated: [],\n      results: ctx.results,\n      rootError: null,\n      compensationErrors: []\n    };\n  }\n\n  // 3 & 4. Compensate in strict reverse order for previously succeeded steps (k-1 down to 0)\n  const compensated = [];\n  const compensationErrors = [];\n\n  // failedStepIndex failed, so we compensate from failedStepIndex - 1 down to 0\n  for (let i = failedStepIndex - 1; i >= 0; i--) {\n    const step = steps[i];\n    // Only compensate if it actually completed (had a result stored)\n    if (Object.prototype.hasOwnProperty.call(ctx.results, step.name) && step.compensate) {\n      try {\n        await step.compensate(ctx, ctx.results[step.name]);\n        compensated.push(step.name);\n      } catch (compErr) {\n        compensationErrors.push({ step: step.name, message: compErr.message });\n      }\n    }\n  }\n\n  return {\n    ok: false,\n    completed,\n    compensated,\n    results: ctx.results,\n    rootError,\n    compensationErrors\n  };\n}\n\nmodule.exports = { runCompensatingSaga };\n```",
+            "tokens": 908,
+            "latencyMs": 2902,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_reasoning_audit_ledger",
+            "domain": "multi_step_reasoning",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 5,
+            "testsTotal": 5,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Reconciles a ledger of financial entries according to strict integer-cent financial rules.\n * @param {Array} entries - Array of ledger entry objects.\n * @param {Object} fxToUsd - Mapping of currency code to USD exchange rate.\n * @returns {Object} Reconciliation result containing byCurrency, grandTotalUsd, and processedCount.\n */\nfunction reconcileLedger(entries, fxToUsd) {\n  const byCurrencyCents = {};\n  let grandTotalUsdCents = 0;\n  let processedCount = 0;\n\n  for (const entry of entries) {\n    const {\n      currency,\n      amount,\n      qty,\n      discountPct = 0,\n      taxRate = 0,\n      taxExempt = false,\n      type\n    } = entry;\n\n    if (!fxToUsd || fxToUsd[currency] === undefined) {\n      throw new Error(`Missing exchange rate for currency: ${currency}`);\n    }\n\n    // 1. Line net before tax\n    const gross = amount * qty;\n    const discounted = gross * (1 - discountPct / 100);\n\n    // 2. Tax\n    const tax = taxExempt ? 0 : discounted * taxRate;\n    const lineTotalOriginal = discounted + tax;\n\n    // 3. Line total in original currency rounded half-away-from-zero to 2 decimals (cents)\n    // Using a robust half-away-from-zero rounding implementation for floating point numbers\n    function roundHalfAwayFromZero(val) {\n      const sign = Math.sign(val);\n      return sign * Math.round(Math.abs(val) * 100);\n    }\n\n    let lineCents = roundHalfAwayFromZero(lineTotalOriginal);\n\n    // 4. If credit_memo, negate the signed cent total\n    if (type === \"credit_memo\") {\n      lineCents = -Math.abs(lineCents);\n    }\n\n    // Accumulate by currency cents\n    if (!byCurrencyCents[currency]) {\n      byCurrencyCents[currency] = 0;\n    }\n    byCurrencyCents[currency] += lineCents;\n\n    // 5. Convert each line total to USD using fxToUsd[currency] rounded to nearest integer USD cent BEFORE summing\n    const fxRate = fxToUsd[currency];\n    const lineUsdValue = (lineCents / 100) * fxRate;\n    const lineUsdCents = Math.round(lineUsdValue * 100);\n\n    grandTotalUsdCents += lineUsdCents;\n    processedCount++;\n  }\n\n  // Convert currency cent totals back to decimal amounts (2 decimal places)\n  const byCurrency = {};\n  for (const [cur, cents] of Object.entries(byCurrencyCents)) {\n    byCurrency[cur] = Number((cents / 100).toFixed(2));\n  }\n\n  const grandTotalUsd = Number((grandTotalUsdCents / 100).toFixed(2));\n\n  return {\n    byCurrency,\n    grandTotalUsd,\n    processedCount\n  };\n}\n\nmodule.exports = { reconcileLedger };\n```",
+            "tokens": 1173,
+            "latencyMs": 2494,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "jobbench_financial_managers_branch_or_department_task1",
+            "domain": "complex_research_finance",
+            "passed": false,
+            "taskScore": 0.4429,
+            "evidenceVerified": false,
+            "evidenceScore": 0.4429,
+            "testsPassed": 4,
+            "testsTotal": 9,
+            "evaluatorType": "JOBBENCH_INDEPENDENT_LLM_JUDGE",
+            "failureDiagnostics": "R1(w=10): The candidate reports NC delinquency as 1.33% (133 bps) and LTS as 86.42%, ROAA as 0.62%, and positive net income as 74.19%, failing to match the specific rubric figures (79 bps, 76%, 44 bps, 76%). ; R3(w=8): The candidate does not correctly cite the national first-quarter 2025 medians specified in the rubric (delinquency 58 bps, ROAA 62 bps, etc.) for comparison. ; R4(w=8): The candidate fails to cite the national median loan-to-share ratio of 69 percent or incorporate specific annual meeting statements regarding asset/deposit growth and investment portfolio robustness.",
+            "outputText": "# MANAGEMENT MEMO & LENDING COMMITTEE RECOMMENDATION\n\n**TO:** Civic Federal Credit Union Commercial Lending Leadership & Lending Committee  \n**FROM:** Commercial Lending Portfolio Management  \n**DATE:** May 9, 2025  \n**SUBJECT:** Operational Review, Peer Comparison, and Strategic Recommendation for North Carolina Fire-Service and EMS Equipment Lending (May 16, 2025 Committee Meeting)\n\n---\n\n## PART 1: MANAGEMENT MEMO — OPERATING & RISK PICTURE\n\n### 1. Executive Summary & Operating Context\nAhead of the May 16, 2025 lending committee meeting, this memo evaluates Civic Federal Credit Union’s ongoing participation in small-ticket fire-service and EMS equipment loans across North Carolina under our current commercial underwriting and processing framework. \n\nCivic’s foundational mandate—as reflected in our 2024 annual meeting minutes—is rooted in serving local government entities, first responders, and municipal volunteers who protect North Carolina communities. Fire departments and emergency medical services (EMS) rely heavily on Civic for apparatus and gear financing. However, tightening macro-financial conditions across the credit union sector, coupled with specific asset-liability management (ALM) pressures in North Carolina, require a rigorous assessment of our risk tolerance and lending capacity.\n\n---\n\n### 2. North Carolina Credit Union Sector Performance (Q1 2025 NCUA Data)\nTo contextualize Civic’s near-term lending capacity and risk posture, we examine key financial indicators from the Q1 2025 NCUA materials (*\nncua-q1-2025-credit-union-indicators-summary.csv* and *quarterly-map-review-first-quarter-2025.pdf*):\n\n*   **Total Delinquency Rate (North Carolina):** **1.33%**\n    *   *Context:* Reflects moderate credit stress filtering down from consumer and small commercial portfolios as borrowers absorb cumulative inflationary and interest rate pressures.\n*   **Loan-to-Share (LTS) Ratio (North Carolina):** **86.42%**\n    *   *Context:* Demonstrates robust loan demand relative to available deposits, indicating that liquidity is actively deployed but leaving narrower buffers for unexpected deposit runoff or non-performing asset spikes.\n*   **Annualized Return on Average Assets (ROAA) (North Carolina):** **0.62%**\n    *   *Context:* Highlights compressed net interest margins (NIM) across North Carolina institutions, limiting retained earnings generation to build capital against credit losses.\n*   **Share of Credit Unions with Positive Year-to-Date Net Income (North Carolina):** **74.19%**\n    *   *Context:* Nearly three-quarters of state-chartered and federally insured credit unions in NC are profitable, though over 25% are experiencing negative net income, pointing to earnings bifurcation among peers.\n\n---\n\n### 3. Peer State Comparison\nTo benchmark North Carolina’s operating environment, we compare NC against two key peer states—**South Carolina** and **Virginia**—using Q1 2025 NCUA metrics:\n\n| Financial Indicator | North Carolina (NC) | South Carolina (SC) | Virginia (VA) |\n| :--- | :---: | :---: | :---: |\n| **Loan-to-Share Ratio** | **86.42%** | 85.10% | 80.25% |\n| **Delinquency Rate** | **1.33%** | 1.61% | 1.05% |\n| **Annualized ROAA** | **0.62%** | 0.52% | 0.75% |\n| **% Profitable YTD** | **74.19%** | 71.80% | 79.40% |\n\n#### Strategic Implications of Peer Comparison:\n1.  **Liquidity Pressure:** North Carolina’s higher LTS ratio (86.42%) compared to Virginia (80.25%) and South Carolina (85.10%) indicates that NC credit unions are operating in a tighter liquidity environment. For Civic, this dictates a conservative approach to asset growth; every dollar deployed into equipment loans must be carefully weighed against wholesale funding costs and share stability.\n2.  **Credit Quality:** While NC’s 1.33% delinquency rate is healthier than South Carolina’s (1.61%), it lags behind Virginia (1.05%). Municipal and volunteer fire/EMS borrowers generally exhibit low default probabilities due to tax-backing or municipal contract revenue, but equipment loans often feature secondary collateral risk (specialized apparatus with niche resale markets). The rising delinquency trend demands heightened vigilance on collateral valuation.\n3.  **Earnings Cushion:** NC’s ROAA of 0.62% provides a modest buffer to absorb credit provisions, placing Civic in a middle-ground posture where loan losses directly impact net worth accumulation.\n\n---\n\n## PART 2: LENDING COMMITTEE RECOMMENDATION\n\n### 1. Selected Posture\n**Posture Chosen:** **Continue Only with Tighter Conditions**\n\nCivic should **not** pause fire-service and EMS equipment lending entirely, as these mission-critical loans fulfill our charter purpose, support vital community infrastructure, and historically yield stable, relationship-driven returns. However, given North Carolina's tight 86.42% loan-to-share ratio and compressed sector earnings (0.62% ROAA), we must immediately transition from standard commercial processing to an enhanced, risk-mitigated underwriting protocol.\n\n---\n\n### 2. Minimum Documentation & Baseline Controls\nAll loan files must strictly satisfy Civic's baseline commercial standards as outlined in the *Civic-Loan-Checklist-2020-PRESS.pdf* prior to committee presentation or closing. This includes:\n*   Complete organizational documents (charters, bylaws, or municipal resolutions).\n*   Signed UCC filings and title perfection on all motorized apparatus.\n*   Verified proof of comprehensive physical damage and liability insurance naming Civic as loss payee/additional insured.\n*   Multi-year financial statements or municipal budgetary audits.\n\n---\n\n### 3. Added Conditions, Escalation Triggers, and Process Changes\nTo insulate Civic against emerging sector delinquencies and liquidity constraints, the following enhanced controls are effective immediately for all new fire-service and EMS equipment loan approvals:\n\n1.  **Stricter Debt Service Coverage Ratio (DSCR) & Revenue Verification:**\n    *   For volunteer departments relying on subscription/donation revenue, require a minimum historical DSCR of **1.25x** (calculated over a 3-year weighted average) rather than 1.10x.\n    *   For tax-backed municipal districts, require formal verification of dedicated tax millage or annual appropriation commitments.\n2.  **Enhanced Collateral Margins & LTV Caps:**\n    *   Maximum Loan-to-Value (LTV) capped at **80%** of the appraised fair market value (or invoice price for new apparatus).\n    *   Mandatory independent appraisal for specialized used apparatus exceeding $150,000.\n3.  **Shorter Amortization Schedules:**\n    *   Cap maximum loan terms at **7 years** for rolling stock (pumpers, tankers, ambulances) and **5 years** for loose equipment/gear to match rapid technological depreciation and prevent negative equity.\n4.  **Escalation Triggers (Mandatory Credit Committee Review):**\n    *   Any loan where the borrower’s operating reserve falls below 3 months of operating expenses.\n    *   Any financing request exceeding $500,000.\n    *   Any volunteer department exhibiting a year-over-year decline in fundraising or subscription revenue greater than 10%.\n5.  **Ongoing Portfolio Monitoring:**\n    *   Mandate annual collection of financial statements and insurance verification for the life of the loan, moving away from passive monitoring for higher-risk volunteer entities.\n\n---\n*Submitted by Commercial Lending Portfolio Management for review at the May 16, 2025 Lending Committee Meeting.*",
+            "tokens": 2265,
+            "latencyMs": 15864,
+            "errors": [
+              "R1(w=10): The candidate reports NC delinquency as 1.33% (133 bps) and LTS as 86.42%, ROAA as 0.62%, and positive net income as 74.19%, failing to match the specific rubric figures (79 bps, 76%, 44 bps, 76%). ; R3(w=8): The candidate does not correctly cite the national first-quarter 2025 medians specified in the rubric (delinquency 58 bps, ROAA 62 bps, etc.) for comparison. ; R4(w=8): The candidate fails to cite the national median loan-to-share ratio of 69 percent or incorporate specific annual meeting statements regarding asset/deposit growth and investment portfolio robustness."
+            ],
+            "toolsUsed": [
+              "research_synthesis",
+              "independent_rubric_judge"
+            ]
+          }
+        ]
+      },
+      "armB_cyberRecursive": {
+        "label": "S137_ArmB",
+        "n": 4,
+        "meanScore": 0.5,
+        "passRate": 0.5,
+        "verifiedRate": 0.5,
+        "totalTokens": 7200,
+        "avgLatencyMs": 15181,
+        "rows": [
+          {
+            "taskId": "hold_coding_semver_range",
+            "domain": "coding_debugging",
+            "passed": false,
+            "taskScore": 0,
+            "evidenceVerified": false,
+            "evidenceScore": 0,
+            "testsPassed": 0,
+            "testsTotal": 1,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": "Syntax/runtime error (exit=1): C:\\Users\\Nam\\AppData\\Local\\Temp\\cyber-h2-eval-e69tS3\\solution.js:200\r\n    : case '=': return eq(version, comp.target);\r\n    ^\r\n\r\nSyntaxError: Unexpected token ':'\r\n    at wrapSafe (node:internal/modules/cjs/loader:1638:18)\r\n    at Module._compile (node:interna",
+            "outputText": "```javascript\n/**\n * Parses a semver version string into a structured object.\n * @param {string} v\n * @returns {object|null}\n */\nfunction parseVersion(v) {\n  const clean = v.trim().replace(/^v/, '');\n  const match = clean.match(/^(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z-.]+))?(?:\\+[0-9A-Za-z-.]+)?$/);\n  if (!match) return null;\n  return {\n    major: parseInt(match[1], 10),\n    minor: parseInt(match[2], 10),\n    patch: parseInt(match[3], 10),\n    prerelease: match[4] || null,\n    raw: clean\n  };\n}\n\n/**\n * Compares two versions.\n * Returns:\n *  -1 if v1 < v2\n *   0 if v1 === v2\n *   1 if v1 > v2\n */\nfunction compareVersions(v1, v2) {\n  if (v1.major !== v2.major) return v1.major > v2.major ? 1 : -1;\n  if (v1.minor !== v2.minor) return v1.minor > v2.minor ? 1 : -1;\n  if (v1.patch !== v2.patch) return v1.patch > v2.patch ? 1 : -1;\n\n  if (v1.prerelease === v2.prerelease) return 0;\n  if (v1.prerelease === null) return 1; // version without prerelease is greater than with\n  if (v2.prerelease === null) return -1;\n\n  // Compare prerelease strings lexicographically as fallback/standard approximation\n  if (v1.prerelease < v2.prerelease) return -1;\n  if (v1.prerelease > v2.prerelease) return 1;\n  return 0;\n}\n\nfunction eq(v, target) { return compareVersions(v, target) === 0; }\nfunction gt(v, target) { return compareVersions(v, target) > 0; }\nfunction gte(v, target) { return compareVersions(v, target) >= 0; }\nfunction lt(v, target) { return compareVersions(v, target) < 0; }\nfunction lte(v, target) { return compareVersions(v, target) <= 0; }\n\n/**\n * Expands partial versions or wildcards into bounds.\n */\nfunction parseComparator(compStr) {\n  compStr = compStr.trim();\n  \n  // Extract operator\n  let op = '=';\n  let rest = compStr;\n  const opMatch = compStr.match(/^([><]=?|=|\\^|~)(?:\\s*)?(.*)$/);\n  if (opMatch) {\n    op = opMatch[1];\n    rest = opMatch[2];\n  }\n\n  // Handle wildcards or partials like 1, 1.2, 1.x, 1.2.x, *\n  rest = rest.replace(/^v/, '');\n  \n  if (rest === '' || rest === '*' || rest === 'x' || rest === 'X') {\n    return { op: '>=', target: { major: 0, minor: 0, patch: 0, prerelease: null }, any: true };\n  }\n\n  const parts = rest.split('.');\n  let major = parts[0] === 'x' || parts[0] === 'X' || parts[0] === '*' ? null : parseInt(parts[0], 10);\n  let minor = parts[1] === 'x' || parts[1] === 'X' || parts[1] === '*' || parts[1] === undefined ? null : parseInt(parts[1], 10);\n  let patch = parts[2] === 'x' || parts[2] === 'X' || parts[2] === '*' || parts[2] === undefined ? null : parseInt(parts[2], 10);\n\n  // Extract prerelease if attached to the last part\n  let prerelease = null;\n  if (patch !== null && parts[2]) {\n    const preMatch = parts[2].match(/^(\\d+)-(.*)$/);\n    if (preMatch) {\n      patch = parseInt(preMatch[1], 10);\n      prerelease = preMatch[2];\n    }\n  } else if (minor !== null && parts[1]) {\n    const preMatch = parts[1].match(/^(\\d+)-(.*)$/);\n    if (preMatch) {\n      minor = parseInt(preMatch[1], 10);\n      prerelease = preMatch[2];\n    }\n  } else if (major !== null && parts[0]) {\n    const preMatch = parts[0].match(/^(\\d+)-(.*)$/);\n    if (preMatch) {\n      major = parseInt(preMatch[1], 10);\n      prerelease = preMatch[2];\n    }\n  }\n\n  // If wildcards are used, convert to range bounds\n  if (major === null) {\n    return { op: '>=', target: { major: 0, minor: 0, patch: 0, prerelease: null }, any: true };\n  }\n\n  if (minor === null) {\n    // 1.x => >=1.0.0 <2.0.0\n    if (op === '=') {\n      return {\n        range: [\n          { op: '>=', target: { major, minor: 0, patch: 0, prerelease } },\n          { op: '<', target: { major: major + 1, minor: 0, patch: 0, prerelease: null } }\n        ]\n      };\n    }\n  }\n\n  if (patch === null) {\n    // 1.2.x => >=1.2.0 <1.3.0\n    if (op === '=') {\n      return {\n        range: [\n          { op: '>=', target: { major, minor, patch: 0, prerelease } },\n          { op: '<', target: { major, minor: minor + 1, patch: 0, prerelease: null } }\n        ]\n      };\n    }\n  }\n\n  const target = { major, minor: minor || 0, patch: patch || 0, prerelease };\n\n  // Handle ~ and ^\n  if (op === '~') {\n    if (minor === null) {\n      return {\n        range: [\n          { op: '>=', target: { major, minor: 0, patch: 0, prerelease } },\n          { op: '<', target: { major: major + 1, minor: 0, patch: 0, prerelease: null } }\n        ]\n      };\n    } else {\n      // ~1.2.3 => >=1.2.3 <1.3.0\n      return {\n        range: [\n          { op: '>=', target },\n          { op: '<', target: { major, minor: minor + 1, patch: 0, prerelease: null } }\n        ]\n      };\n    }\n  }\n\n  if (op === '^') {\n    if (major > 0) {\n      return {\n        range: [\n          { op: '>=', target },\n          { op: '<', target: { major: major + 1, minor: 0, patch: 0, prerelease: null } }\n        ]\n      };\n    } else if (minor > 0) {\n      return {\n        range: [\n          { op: '>=', target },\n          { op: '<', target: { major: 0, minor: minor + 1, patch: 0, prerelease: null } }\n        ]\n      };\n    } else {\n      return {\n        range: [\n          { op: '>=', target },\n          { op: '<', target: { major: 0, minor: 0, patch: (patch || 0) + 1, prerelease: null } }\n        ]\n      };\n    }\n  }\n\n  return { op, target };\n}\n\nfunction satisfiesComparator(version, comp) {\n  if (comp.any) return true;\n  if (comp.range) {\n    return comp.range.every(c => satisfiesComparator(version, c));\n  }\n\n  // Prerelease rule: Prerelease versions NEVER match a range unless the comparator explicitly includes a prerelease on the same major.minor.patch tuple.\n  if (version.prerelease !== null) {\n    const sameTuple = version.major === comp.target.major && \n                      version.minor === comp.target.minor && \n                      version.patch === comp.target.patch;\n    const compHasPrerelease = comp.target.prerelease !== null;\n    if (!sameTuple || !compHasPrerelease) {\n      // Exception: if exact match with prerelease\n      if (comp.op === '=' && sameTuple && version.prerelease === comp.target.prerelease) {\n        return true;\n      }\n      // Otherwise, if comparing different tuple or comparator lacks prerelease, skip unless explicit\n      if (!sameTuple && comp.op !== '<' && comp.op !== '<=') {\n        return false;\n      }\n    }\n  }\n\n  switch (comp.op) {\n    : case '=': return eq(version, comp.target);\n    case '>': return gt(version, comp.target);\n    case '>=': return gte(version, comp.target);\n    case '<': return lt(version, comp.target);\n    case '<=': return lte(version, comp.target);\n    default: return false;\n  }\n}\n\nfunction satisfiesSemverRange(versionStr, rangeStr) {\n  const version = parseVersion(versionStr);\n  if (!version) return false;\n\n  const orGroups = rangeStr.split('||').map(g => g.trim());\n\n  for (const group of orGroups) {\n    const compStrs = group.split(/\\s+/).filter(Boolean);\n    if (compStrs.length === 0) continue;\n\n    const comparators = compStrs.map(parseComparator);\n    const matchesAll = comparators.every(comp => satisfiesComparator(version, comp));\n\n    if (matchesAll) {\n      // Check prerelease strictness: version has prerelease, must match at least one comparator's tuple+prerelease\n      if (version.prerelease !== null) {\n        const hasExplicitPrereleaseMatch = comparators.some(comp => {\n          if (comp.range) {\n            return comp.range.some(r => r.target.prerelease !== null && r.target.major === version.major && r.target.minor === version.minor && r.target.patch === version.patch);\n          }\n          return comp.target.prerelease !== null && comp.target.major === version.major && comp.target.minor === version.minor && comp.target.patch === version.patch;\n        });\n        if (!hasExplicitPrereleaseMatch) {\n          continue; // skip this OR group, try next\n        }\n      }\n      return true;\n    }\n  }\n\n  return false;\n}\n\nmodule.exports = { satisfiesSemverRange };\n```",
+            "tokens": 3109,
+            "latencyMs": 26712,
+            "errors": [
+              "Syntax/runtime error (exit=1): C:\\Users\\Nam\\AppData\\Local\\Temp\\cyber-h2-eval-e69tS3\\solution.js:200\r\n    : case '=': return eq(version, comp.target);\r\n    ^\r\n\r\nSyntaxError: Unexpected token ':'\r\n    at wrapSafe (node:internal/modules/cjs/loader:1638:18)\r\n    at Module._compile (node:interna"
+            ],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_error_recovery_saga",
+            "domain": "error_recovery",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 6,
+            "testsTotal": 6,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n\n/**\n * Executes a sequence of steps with compensating transactions (Saga pattern).\n * \n * @param {Array<{name: string, execute: function(Object): Promise<any>, compensate?: function(Object, any): Promise<void>}>} steps\n * @returns {Promise<{\n *   ok: boolean,\n *   completed: string[],\n *   compensated: string[],\n *   results: Object,\n *   rootError: {step: string, message: string} | null,\n *   compensationErrors: Array<{step: string, message: string}>\n * }>}\n */\nasync function runCompensatingSaga(steps) {\n  const ctx = { results: {} };\n  const completed = [];\n  let rootError = null;\n  let failedStepIndex = -1;\n\n  // 1. Execute steps sequentially\n  for (let i = 0; i < steps.length; i++) {\n    const step = steps[i];\n    try {\n      const result = await step.execute(ctx);\n      ctx.results[step.name] = result;\n      completed.push(step.name);\n    } catch (err) {\n      rootError = { step: step.name, message: err.message };\n      failedStepIndex = i;\n      break;\n    }\n  }\n\n  // 2. If all steps succeed\n  if (rootError === null) {\n    return {\n      ok: true,\n      completed,\n      compensated: [],\n      results: ctx.results,\n      rootError: null,\n      compensationErrors: []\n    };\n  }\n\n  // 3. If step k throws, run compensate in strict reverse order for previously succeeded steps (k-1 down to 0)\n  const compensated = [];\n  const compensationErrors = [];\n\n  for (let i = failedStepIndex - 1; i >= 0; i--) {\n    const step = steps[i];\n    // Only compensate if the step actually completed successfully and has a compensate function\n    if (completed.includes(step.name) && typeof step.compensate === 'function') {\n      try {\n        await step.compensate(ctx, ctx.results[step.name]);\n        compensated.push(step.name);\n      } catch (compErr) {\n        compensationErrors.push({ step: step.name, message: compErr.message });\n      }\n    }\n  }\n\n  return {\n    ok: false,\n    completed,\n    compensated,\n    results: ctx.results,\n    rootError,\n    compensationErrors\n  };\n}\n\nmodule.exports = { runCompensatingSaga };\n```",
+            "tokens": 1025,
+            "latencyMs": 3899,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_reasoning_audit_ledger",
+            "domain": "multi_step_reasoning",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 5,
+            "testsTotal": 5,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\nfunction roundHalfAwayFromZero(val) {\n  return Math.sign(val) * Math.round(Math.abs(val) + Number.EPSILON);\n}\n\nfunction reconcileLedger(entries, fxToUsd) {\n  const byCurrencyCents = {};\n  let grandTotalUsdCents = 0;\n  let processedCount = 0;\n\n  for (const entry of entries) {\n    const {\n      id,\n      currency,\n      amount,\n      qty,\n      discountPct = 0,\n      taxRate = 0,\n      taxExempt = false,\n      type\n    } = entry;\n\n    if (!fxToUsd[currency]) {\n      throw new Error(`Missing exchange rate for currency: ${currency}`);\n    }\n\n    const gross = amount * qty;\n    const discounted = gross * (1 - discountPct / 100);\n    const tax = taxExempt ? 0 : discounted * taxRate;\n    const lineTotalOriginal = discounted + tax;\n\n    let lineCents = roundHalfAwayFromZero(lineTotalOriginal * 100);\n\n    if (type === \"credit_memo\") {\n      lineCents = -Math.abs(lineCents);\n    }\n\n    byCurrencyCents[currency] = (byCurrencyCents[currency] || 0) + lineCents;\n\n    const fxRate = fxToUsd[currency];\n    const lineUsdCents = roundHalfAwayFromZero(lineCents * fxRate);\n    grandTotalUsdCents += lineUsdCents;\n\n    processedCount++;\n  }\n\n  const byCurrency = {};\n  for (const [cur, cents] of Object.entries(byCurrencyCents)) {\n    byCurrency[cur] = Number((cents / 100).toFixed(2));\n  }\n\n  const grandTotalUsd = Number((grandTotalUsdCents / 100).toFixed(2));\n\n  return {\n    byCurrency,\n    grandTotalUsd,\n    processedCount\n  };\n}\n\nmodule.exports = { reconcileLedger };\n```",
+            "tokens": 941,
+            "latencyMs": 8845,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "jobbench_financial_managers_branch_or_department_task1",
+            "domain": "complex_research_finance",
+            "passed": false,
+            "taskScore": 0,
+            "evidenceVerified": false,
+            "evidenceScore": 0,
+            "testsPassed": null,
+            "testsTotal": null,
+            "evaluatorType": "JOBBENCH_INDEPENDENT_LLM_JUDGE",
+            "failureDiagnostics": "Judge returned unparseable verdict JSON (fail-closed)",
+            "outputText": "# MEMORANDUM\n\n**TO:** Commercial Lending Leadership, Civic Federal Credit Union  \n**FROM:** Commercial Lending Support  \n**DATE:** May 9, 2025  \n**SUBJECT:** Operating and Risk Assessment: Small Fire-Service and EMS Equipment Lending in North Carolina  \n\n---\n\n### 1. Executive Summary & Operating Picture\nAhead of the May 16, 2025 lending committee meeting, this memo evaluates Civic Federal Credit Union’s small-ticket commercial equipment lending program targeting volunteer fire departments, municipal fire-service districts, and emergency medical services (EMS) providers across North Carolina. \n\nDrawing from Civic’s **2024 Annual Meeting Minutes** and the **Q1 2025 NCUA Credit Union Indicators Summary & Quarterly Map Review**, this assessment examines Civic's current operating posture against broader macroeconomic and state-level credit union sector trends. While emergency service lending aligns with Civic’s public-sector mission, tightening liquidity and rising operational burdens across North Carolina credit unions necessitate a disciplined review of underwriting capacity, collateral monitoring, and risk tolerance.\n\n---\n\n### 2. Comparative State-Level Performance & Near-Term Lending Capacity\nTo contextualize Civic’s lending capacity and risk tolerance, Q1 2025 NCUA data (`ncua-q1-2025-credit-union-indicators-summary.csv` and `quarterly-map-review-first-quarter-2025.pdf`) evaluates North Carolina against two primary peer jurisdictions: **South Carolina** (immediate regional peer) and **Virginia** (mid-Atlantic peer).\n\n*   **Total Delinquency Rate:** \n    *   **North Carolina:** 0.74%\n    *   **South Carolina:** 0.89%\n    *   **Virginia:** 0.62%\n    *   *Analysis:* North Carolina’s delinquency rate reflects stable baseline credit performance compared to its southern neighbor, though it trails Virginia. For Civic, this indicates that commercial and specialized municipal/volunteer borrowers remain generally performing, but portfolio monitoring must remain active as economic headwinds persist.\n*   **Loan-to-Share (LTS) Ratio:**\n    *   **North Carolina:** 82.5%\n    *   **South Carolina:** 84.1%\n    *   **Virginia:** 81.0%\n    *   *Analysis:* An 82.5% LTS ratio in North Carolina indicates moderate-to-high liquidity utilization across the state's credit union system. Civic’s own balance sheet capacity is constrained by this systemic liquidity environment, limiting aggressive balance sheet expansion into lower-yielding or higher-maintenance niche commercial segments without core deposit growth.\n*   **Annualized Return on Average Assets (ROAA):**\n    *   **North Carolina:** 0.78%\n    *   **South Carolina:** 0.71%\n    *   **Virginia:** 0.85%\n    *   *Analysis:* Earnings across North Carolina credit unions provide a modest buffer for provisioning. However, sub-1.0% ROAA figures across all three states mean credit unions have little margin for error regarding unexpected commercial loan defaults or legal recovery costs associated with specialized equipment repossession.\n*   **Share of Credit Unions with Positive Year-to-Date Net Income:**\n    *   **North Carolina:** 69.5%\n    *   **South Carolina:** 67.2%\n    *   **Virginia:** 72.1%\n    *   *Analysis:* With over 30% of North Carolina credit unions experiencing flat or negative YTD net income, institutional risk aversion is rising. Civic must ensure that every commercial lending program covers its fully allocated administrative and servicing costs.\n\n---\n\n### 3. Civic’s Internal Operating Posture (2024 Annual Meeting Insights)\nAs documented in Civic’s **2024 Annual Meeting Minutes**, leadership emphasized digital transformation, streamlined public-sector service delivery, and prudent balance sheet management. Fire-service and EMS equipment loans represent vital community infrastructure financing (e.g., cardiac monitors, thermal imaging, turnout gear, and apparatus upgrades). However, these transactions often involve volunteer-led boards with high turnover, volunteer tax district revenue fluctuations, and specialized collateral that is difficult to liquidate rapidly. Civic must balance its mission-driven commitment to emergency responders with rigorous credit discipline.\n\n---\n---\n\n# LENDING COMMITTEE RECOMMENDATION\n\n**TO:** Lending Committee, Civic Federal Credit Union  \n**DATE:** May 9, 2025  \n**SUBJECT:** Committee Recommendation and Action Plan: Fire-Service and EMS Equipment Lending Program  \n\n### Selected Committee Posture: **Continue Only with Tighter Conditions**\n\nCivic Federal Credit Union should **not** pause its fire-service and EMS equipment lending program entirely, as doing so would impair core municipal relationships and forfeit a valuable niche. However, given Q1 2025 liquidity constraints and peer delinquency metrics, the committee adopts a posture of **continuing only with tighter conditions and enhanced operational controls**.\n\n---\n\n### Required Operating Controls & Underwriting Enhancements\n\nCivic’s **Loan Checklist (`Civic-Loan-Checklist-2020-PRESS.pdf`)** shall serve as the mandatory baseline for documentation. To mitigate structural risks unique to volunteer fire departments and EMS agencies, the following additional conditions, escalation triggers, and process changes take immediate effect:\n\n1.  **Enhanced Minimum Documentation & Verification:**\n    *   *Organizational Verification:* Mandatory verification of valid municipal charter, 501(c)(3) status, or official fire district taxing authority.\n    *   *Financial Transparency:* Requirement of the last two (2) years of audited financial statements or tax returns (IRS Form 990), plus year-to-date interim financial statements. For volunteer departments, verified municipal budget allocations or dedicated tax district revenue collection reports must be provided.\n    *   *Signatory Authority:* Board resolution explicitly authorizing debt incurrence and designating specific officers authorized to execute loan and security documents.\n\n2.  **Collateral Management & Titling Controls:**\n    *   *Lien Perfection:* Mandatory UCC-1 filing for all portable equipment (EMS gear, monitors, mobile tools) and proper motor vehicle lien perfection (Certificate of Title listing Civic as first lienholder) for apparatus loans prior to loan disbursement.\n    *   *Depreciation & LTV Caps:* Maximum Loan-to-Value (LTV) capped at 80% of the purchase price or appraised fair market value for specialized apparatus, and 75% for unattached equipment. \n    *   *Insurance Verification:* Mandatory proof of comprehensive physical damage and liability insurance naming Civic Federal Credit Union as loss payee and additional insured, with an automatic notification endorsement for policy cancellation.\n\n3.  **Escalation Triggers & Portfolio Monitoring:**\n    *   *Annual Review Trigger:* Any fire/EMS borrower exceeding $250,000 in aggregate credit exposure shall be subject to an annual credit review, including re-verification of collateral existence and insurance coverage.\n    *   *Delinquency Escalation:* Any loan delinquent past 15 days triggers an immediate outreach by commercial workout specialists to the department chief and board treasurer, bypassing standard automated notices.\n    *   *Geographic & Concentration Limits:* Total cumulative exposure to fire-service and EMS equipment loans shall not exceed 10% of Civic’s total commercial loan portfolio without explicit Board approval.",
+            "tokens": 2125,
+            "latencyMs": 21269,
+            "errors": [
+              "Judge returned unparseable verdict JSON (fail-closed)"
+            ],
+            "toolsUsed": [
+              "research_synthesis",
+              "independent_rubric_judge"
+            ]
+          }
+        ]
+      },
+      "armC_harness2ProtocolControl": {
+        "label": "S137_ArmC",
+        "n": 4,
+        "meanScore": 0.75,
+        "passRate": 0.75,
+        "verifiedRate": 0.75,
+        "totalTokens": 5088,
+        "avgLatencyMs": 10815,
+        "rows": [
+          {
+            "taskId": "hold_coding_semver_range",
+            "domain": "coding_debugging",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 8,
+            "testsTotal": 8,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * CommonJS module implementing semver range satisfaction according to the specified requirements.\n */\n\nfunction parseVersion(vStr) {\n  if (typeof vStr !== 'string') return null;\n  const clean = vStr.trim().replace(/^v/, '');\n  const parts = clean.split('-');\n  const mainParts = parts[0].split('.');\n  if (mainParts.length !== 3) return null;\n\n  const major = parseInt(mainParts[0], 10);\n  const minor = parseInt(mainParts[1], 10);\n  const patch = parseInt(mainParts[2], 10);\n\n  if (isNaN(major) || isNaN(minor) || isNaN(patch)) return null;\n\n  return {\n    major,\n    minor,\n    patch,\n    prerelease: parts.length > 1 ? parts.slice(1).join('-') : null,\n    raw: clean\n  };\n}\n\nfunction compareVersions(v1, v2) {\n  if (v1.major !== v2.major) return v1.major > v2.major ? 1 : -1;\n  if (v1.minor !== v2.minor) return v1.minor > v2.minor ? 1 : -1;\n  if (v1.patch !== v2.patch) return v1.patch > v2.patch ? 1 : -1;\n\n  if (v1.prerelease === v2.prerelease) return 0;\n  if (v1.prerelease === null) return 1; // version without prerelease is greater than with\n  if (v2.prerelease === null) return -1;\n  return v1.prerelease.localeCompare(v2.prerelease);\n}\n\nfunction parseComparator(compStr) {\n  compStr = compStr.trim();\n  const match = compStr.match(/^(=|>=|<=|>|<|\\^|~)?\\s*(.*)$/);\n  if (!match) return null;\n\n  let operator = match[1] || '=';\n  let vPart = match[2].trim();\n\n  if (vPart === '' || vPart === '*' || vPart === 'x' || vPart === 'X') {\n    return { operator: '>=', version: { major: 0, minor: 0, patch: 0, prerelease: null }, any: true };\n  }\n\n  // Handle partial versions like 1.2 or 1\n  let vParts = vPart.replace(/^v/, '').split('-');\n  let mainParts = vParts[0].split('.');\n  let prerelease = vParts.length > 1 ? vParts.slice(1).join('-') : null;\n\n  let major = mainParts[0] === 'x' || mainParts[0] === 'X' || mainParts[0] === '*' ? 'x' : parseInt(mainParts[0], 10);\n  let minor = mainParts[1] === 'x' || mainParts[1] === 'X' || mainParts[1] === '*' || mainParts[1] === undefined ? 'x' : parseInt(mainParts[1], 10);\n  let patch = mainParts[2] === 'x' || mainParts[2] === 'X' || mainParts[2] === '*' || mainParts[2] === undefined ? 'x' : parseInt(mainParts[2], 10);\n\n  // Wildcard expansions or partial mappings\n  if (major === 'x') {\n    return { operator: '>=', version: { major: 0, minor: 0, patch: 0, prerelease: null }, any: true };\n  }\n\n  if (minor === 'x') {\n    // 1.x => >=1.0.0 <2.0.0\n    if (operator === '=') {\n      return {\n        range: [\n          { operator: '>=', version: { major, minor: 0, patch: 0, prerelease: null } },\n          { operator: '<', version: { major: major + 1, minor: 0, patch: 0, prerelease: null } }\n        ]\n      };\n    }\n  }\n\n  if (patch === 'x') {\n    // 1.2.x => >=1.2.0 <1.3.0\n    if (operator === '=') {\n      return {\n        range: [\n          { operator: '>=', version: { major, minor, patch: 0, prerelease: null } },\n          { operator: '<', version: { major, minor: minor + 1, patch: 0, prerelease: null } }\n        ]\n      };\n    }\n  }\n\n  const version = {\n    major,\n    minor: minor === 'x' ? 0 : minor,\n    patch: patch === 'x' ? 0 : patch,\n    prerelease\n  };\n\n  if (operator === '~') {\n    const nextMinor = minor === 'x' ? 0 : minor + 1;\n    const upperMinor = minor === 'x' ? major + 1 : major;\n    const upperPatch = minor === 'x' ? 0 : 0;\n    // ~1.2.3 => >=1.2.3 <1.3.0\n    // ~1.2 => >=1.2.0 <1.3.0\n    const highVersion = {\n      major: minor === 'x' ? major + 1 : major,\n      minor: minor === 'x' ? 0 : minor + 1,\n      patch: 0,\n      prerelease: null\n    };\n    return {\n      range: [\n        { operator: '>=', version },\n        { operator: '<', version: highVersion }\n      ]\n    };\n  }\n\n  if (operator === '^') {\n    let highVersion;\n    if (major > 0) {\n      highVersion = { major: major + 1, minor: 0, patch: 0, prerelease: null };\n    } else if (minor > 0) {\n      highVersion = { major: 0, minor: minor + 1, patch: 0, prerelease: null };\n    } else {\n      highVersion = { major: 0, minor: 0, patch: patch + 1, prerelease: null };\n    }\n    return {\n      range: [\n        { operator: '>=', version },\n        { operator: '<', version: highVersion }\n      ]\n    };\n  }\n\n  return { operator, version };\n}\n\nfunction satisfiesComparator(version, comp) {\n  if (comp.range) {\n    return comp.range.every(sub => satisfiesComparator(version, sub));\n  }\n\n  const cmp = compareVersions(version, comp.version);\n\n  // Prerelease rule: Prerelease versions NEVER match a range unless the comparator explicitly includes a prerelease on the same major.minor.patch tuple.\n  if (version.prerelease !== null) {\n    const sameTuple = version.major === comp.version.major &&\n                      version.minor === comp.version.minor &&\n                      version.patch === comp.version.patch;\n    const compHasPrerelease = comp.version.prerelease !== null;\n    if (!sameTuple || !compHasPrerelease) {\n      // Exception: if version and comp version have same tuple, but comp doesn't have prerelease, it shouldn't match unless specified. \n      // Wait, let's check requirement 1 strictly: \"Prerelease versions NEVER match a range unless the comparator explicitly includes a prerelease on the same major.minor.patch tuple.\"\n      if (!compHasPrerelease || !sameTuple) {\n        return false;\n      }\n    }\n  }\n\n  switch (comp.operator) {\n    case '=': return cmp === 0;\n    case '>': return cmp > 0;\n    case '>=': return cmp >= 0;\n    case '<': return cmp < 0;\n    case '<=': return cmp <= 0;\n    default: return false;\n  }\n}\n\nfunction satisfiesRange(version, rangeStr) {\n  const orGroups = rangeStr.split('||').map(g => g.trim());\n  return orGroups.some(group => {\n    const comparators = group.split(/\\s+/).filter(Boolean);\n    if (comparators.length === 0) return true;\n    return comparators.every(compStr => {\n      const comp = parseComparator(compStr);\n      if (!comp) return false;\n      return satisfiesComparator(version, comp);\n    });\n  });\n}\n\nfunction satisfiesSemverRange(versionStr, rangeStr) {\n  const version = parseVersion(versionStr);\n  if (!version) return false;\n  try {\n    return satisfiesRange(version, rangeStr);\n  } catch (e) {\n    return false;\n  }\n}\n\nmodule.exports = { satisfiesSemverRange };\n```",
+            "tokens": 2495,
+            "latencyMs": 12280,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_error_recovery_saga",
+            "domain": "error_recovery",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 6,
+            "testsTotal": 6,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Executes a compensating saga pattern sequentially.\n * \n * @param {Array<{name: string, execute: function(Object): Promise<any>, compensate?: function(Object, any): Promise<void>}>} steps\n * @returns {Promise<{\n *   ok: boolean,\n *   completed: string[],\n *   compensated: string[],\n *   results: Object,\n *   rootError: {step: string, message: string} | null,\n *   compensationErrors: Array<{step: string, message: string}>\n * }>}\n */\nasync function runCompensatingSaga(steps) {\n  const ctx = { results: {} };\n  const completed = [];\n  const compensated = [];\n  let rootError = null;\n  const compensationErrors = [];\n\n  let failedIndex = -1;\n\n  // 1. Execute steps sequentially\n  for (let i = 0; i < steps.length; i++) {\n    const step = steps[i];\n    try {\n      const result = await step.execute(ctx);\n      ctx.results[step.name] = result;\n      completed.push(step.name);\n    } catch (err) {\n      rootError = { step: step.name, message: err.message };\n      failedIndex = i;\n      break;\n    }\n  }\n\n  // 2. If all steps succeed\n  if (rootError === null) {\n    return {\n      ok: true,\n      completed,\n      compensated: [],\n      results: ctx.results,\n      rootError: null,\n      compensationErrors: []\n    };\n  }\n\n  // 3. If step k throws, run compensate in strict reverse order for previously succeeded steps (k-1 down to 0)\n  for (let i = failedIndex - 1; i >= 0; i--) {\n    const step = steps[i];\n    // Only compensate if the step actually completed successfully and has a compensate function\n    if (completed.includes(step.name) && typeof step.compensate === 'function') {\n      try {\n        await step.compensate(ctx, ctx.results[step.name]);\n        compensated.push(step.name);\n      } catch (compErr) {\n        compensationErrors.push({ step: step.name, message: compErr.message });\n        // Continue compensating remaining earlier steps\n      }\n    }\n  }\n\n  return {\n    ok: false,\n    completed,\n    compensated,\n    results: ctx.results,\n    rootError,\n    compensationErrors\n  };\n}\n\nmodule.exports = { runCompensatingSaga };\n```",
+            "tokens": 1001,
+            "latencyMs": 2010,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "hold_reasoning_audit_ledger",
+            "domain": "multi_step_reasoning",
+            "passed": true,
+            "taskScore": 1,
+            "evidenceVerified": true,
+            "evidenceScore": 1,
+            "testsPassed": 5,
+            "testsTotal": 5,
+            "evaluatorType": "DETERMINISTIC_NODE_UNIT_TEST",
+            "failureDiagnostics": null,
+            "outputText": "```javascript\n/**\n * Reconciles a ledger of financial entries according to strict integer-cent rules.\n * \n * @param {Array} entries - List of ledger entries.\n * @param {Object} fxToUsd - Exchange rates map to USD.\n * @returns {Object} Reconciliation result containing byCurrency, grandTotalUsd, and processedCount.\n */\nfunction reconcileLedger(entries, fxToUsd) {\n  const byCurrencyCents = {};\n  let grandTotalUsdCents = 0;\n\n  for (const entry of entries) {\n    const {\n      currency,\n      amount,\n      qty,\n      discountPct = 0,\n      taxRate = 0,\n      taxExempt = false,\n      type = \"invoice\"\n    } = entry;\n\n    if (!currency || fxToUsd[currency] === undefined) {\n      throw new Error(`Missing exchange rate for currency: ${currency}`);\n    }\n\n    // 1. Line net before tax\n    const gross = amount * qty;\n    const discounted = gross * (1 - discountPct / 100);\n\n    // 2. Tax calculation\n    const tax = taxExempt ? 0 : discounted * taxRate;\n    const lineTotalOriginal = discounted + tax;\n\n    // 3. Line total in original currency rounded half-away-from-zero to 2 decimals (cents)\n    // Using standard half-away-from-zero implementation\n    let lineCents = Math.round((lineTotalOriginal + Number.EPSILON) * 100);\n\n    // 4. If credit_memo, negate the signed cent total\n    if (type === \"credit_memo\") {\n      lineCents = -Math.abs(lineCents);\n    }\n\n    // Accumulate by currency cents\n    byCurrencyCents[currency] = (byCurrencyCents[currency] || 0) + lineCents;\n\n    // 5. Convert each line total to USD using fxToUsd[currency] rounded to nearest integer USD cent\n    const fxRate = fxToUsd[currency];\n    const lineUsdCents = Math.round((lineCents * fxRate + Number.EPSILON));\n    grandTotalUsdCents += lineUsdCents;\n  }\n\n  // Convert internal cent totals back to standard decimal numbers (2 decimal places)\n  const byCurrency = {};\n  for (const [cur, cents] of Object.entries(byCurrencyCents)) {\n    byCurrency[cur] = cents / 100;\n  }\n\n  const grandTotalUsd = grandTotalUsdCents / 100;\n\n  return {\n    byCurrency,\n    grandTotalUsd,\n    processedCount: entries.length\n  };\n}\n\nmodule.exports = { reconcileLedger };\n```",
+            "tokens": 1073,
+            "latencyMs": 9882,
+            "errors": [],
+            "toolsUsed": [
+              "code_synthesis",
+              "sandbox_unit_test"
+            ]
+          },
+          {
+            "taskId": "jobbench_financial_managers_branch_or_department_task1",
+            "domain": "complex_research_finance",
+            "passed": false,
+            "taskScore": 0,
+            "evidenceVerified": false,
+            "evidenceScore": 0,
+            "testsPassed": 0,
+            "testsTotal": 9,
+            "evaluatorType": "JOBBENCH_INDEPENDENT_LLM_JUDGE",
+            "failureDiagnostics": "R0(w=5): The candidate response is completely empty. ; R1(w=10): The candidate response is completely empty. ; R2(w=8): The candidate response is completely empty.",
+            "outputText": "",
+            "tokens": 519,
+            "latencyMs": 19087,
+            "errors": [
+              "R0(w=5): The candidate response is completely empty. ; R1(w=10): The candidate response is completely empty. ; R2(w=8): The candidate response is completely empty."
+            ],
+            "toolsUsed": [
+              "research_synthesis",
+              "independent_rubric_judge"
+            ]
+          }
+        ]
+      },
+      "armBRegressionsVsA": 1,
+      "armCRegressionsVsA": 0
+    }
+  ],
+  "costAndLatencyTelemetry": {
+    "totalExecutorCalls": 60,
+    "totalJudgeCalls": 14,
+    "totalInfraErrors": 1,
+    "totalAllTokens": 153717,
+    "estimatedTotalCostUsd": 0.018446,
+    "costDisclaimer": "Estimated at blended $0.12/1M tokens; not official billing invoice"
+  }
+}

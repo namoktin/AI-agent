@@ -34,7 +34,11 @@ const { HarnessAdoptionManager, DEFAULT_ADOPTION_POLICY } = require('./HarnessAd
 const {
     RecursiveHarnessOptimizer,
     computeBehavioralContrast,
-    EXPLORATION_MODES
+    evaluateParetoAdoption,
+    buildHarnessPromptOverlay,
+    EXPLORATION_MODES,
+    LESSON_STATES,
+    PROPOSAL_SOURCES
 } = require('./RecursiveHarnessOptimizer');
 const { HarnessOptimizer } = require('./HarnessOptimizer');
 const {
@@ -92,7 +96,11 @@ module.exports = {
     HarnessOptimizer,
     RecursiveHarnessOptimizer,
     computeBehavioralContrast,
+    evaluateParetoAdoption,
+    buildHarnessPromptOverlay,
     EXPLORATION_MODES,
+    LESSON_STATES,
+    PROPOSAL_SOURCES,
     ExperimentResourceController,
     QuotaStateSnapshot,
     ProviderHealthMonitor,
