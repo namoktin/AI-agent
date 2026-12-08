@@ -64,7 +64,9 @@ const backgroundTaskManager = new BackgroundTaskManager(BASE_DIR);
 const cookieVault = new CookieVault(BASE_DIR);
 
 // Thư mục gốc trên Desktop chuyên chứa toàn bộ sản phẩm do AI Agent tạo ra
-const GEMINI_OUTPUT_DIR = path.resolve(process.env.OUTPUT_DIR || 'C:\\Users\\Nam\\Desktop\\gemini');
+const GEMINI_OUTPUT_DIR = path.resolve(
+    process.env.OUTPUT_DIR || (process.platform === 'win32' ? 'C:\\Users\\Nam\\Desktop\\gemini' : path.join(BASE_DIR, 'output', 'gemini'))
+);
 
 // ==========================================
 // PATH SAFETY GUARD — Chống Path Traversal Attack
@@ -393,7 +395,8 @@ function parseSafeCommand(command) {
 function runSafeCommand(command, cwd, callback) {
     const parsed = parseSafeCommand(command);
     if (!parsed) return callback(new Error('Command không nằm trong schema an toàn'), '', '');
-    const child = spawn(parsed.file, parsed.args, {
+    const resolvedFile = (process.platform !== 'win32' && parsed.file === 'python') ? 'python3' : parsed.file;
+    const child = spawn(resolvedFile, parsed.args, {
         cwd,
         shell: false,
         windowsHide: true,

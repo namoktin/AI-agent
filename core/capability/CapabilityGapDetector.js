@@ -49,7 +49,7 @@ const CAPABILITY_SIGNATURES = [
         requiresExecutableArtifact: true,
         pattern: /\b(create|generate|make|produce|render|build)\b[\s\S]{0,60}\b(video|mp4|clip|product\s+intro(?:duction)?\s+video|promo\s+video|narrated\s+video)\b|\b(tạo|làm|dựng)\s+video\b/i,
         subCapabilities: ['audio-narration', 'subtitle-generation', 'visual-slide-rendering'],
-        requiredTools: ['ffmpeg', 'ffprobe', 'python'],
+        requiredTools: ['ffmpeg', 'python'],
         expectedOutputs: ['mp4_video_file', 'srt_subtitle_file', 'ffprobe_verification'],
         riskLevel: 'low',
         estimatedComplexity: 'high'
@@ -270,7 +270,11 @@ class CapabilityGapDetector {
 
         // Check missing binary dependency on host if envInventory provided
         if (matchedSig && envInventory && envInventory.cmds) {
-            const missingBins = (matchedSig.requiredTools || []).filter(t => envInventory.cmds[t] === false);
+            const missingBins = (matchedSig.requiredTools || []).filter(t => {
+                if (t === 'python' || t === 'python3') return !(envInventory.cmds.python || envInventory.cmds.python3);
+                if (t === 'ffprobe') return !(envInventory.cmds.ffprobe || envInventory.cmds.ffmpeg);
+                return envInventory.cmds[t] === false;
+            });
             if (missingBins.length > 0) {
                 return {
                     hasGap: true,

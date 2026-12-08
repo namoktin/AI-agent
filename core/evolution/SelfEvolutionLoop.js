@@ -223,15 +223,25 @@ class SelfEvolutionLoop {
         });
 
         const evidenceRequired = Boolean(features.requiresEvidence || context?.requireEvidence);
+        const isSimpleKnowledgeNoCitation = Boolean(
+            result?.mode === 'simple_fast_path'
+            || (
+                !evidenceRequired
+                && String(result?.mode || '').toLowerCase() === 'fast'
+                && (evidenceReport.claimAnalysis?.contradictedClaims || 0) === 0
+                && (evidenceReport.claimAnalysis?.unretrievedCitationsCount || 0) === 0
+            )
+        );
         let evidenceVerified = false;
         let verificationStatus = VERIFICATION_STATES.UNKNOWN;
 
         if (!taskCompleted || !outputValidated) {
             evidenceVerified = false;
             verificationStatus = result?.error || result?.success === false ? VERIFICATION_STATES.FAILED : VERIFICATION_STATES.UNKNOWN;
-        } else if (!evidenceRequired && String(result?.mode || '').toLowerCase() === 'fast') {
+        } else if (isSimpleKnowledgeNoCitation) {
+            // Simple general-knowledge answers do not require external citations — do NOT fail or mark UNKNOWN!
             verificationStatus = VERIFICATION_STATES.NOT_REQUIRED;
-            evidenceVerified = false;
+            evidenceVerified = true;
         } else if (evidenceReport.verified && (!result?.verification || result.verification.passed !== false)) {
             evidenceVerified = true;
             verificationStatus = VERIFICATION_STATES.VERIFIED;

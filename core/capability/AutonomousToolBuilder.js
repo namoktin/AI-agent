@@ -331,9 +331,12 @@ def main():
         draw = ImageDraw.Draw(img)
         draw.rectangle([40, 40, width - 40, height - 40], outline=(218, 165, 32), width=4)
         draw.rectangle([80, height - 150, width - 80, height - 70], fill=(10, 12, 24))
-        draw.text((100, 120), f"{title} — Scene {idx + 1}/{len(scenes)}", fill=(218, 165, 32))
-        draw.text((100, 220), str(sc.get('heading', f'Scene {idx+1}'))[:80], fill=(255, 255, 255))
-        draw.text((100, height - 125), str(sc.get('narration', ''))[:110], fill=(230, 240, 255))
+        safe_title = f"{title} - Scene {idx + 1}/{len(scenes)}".encode('ascii', 'replace').decode('ascii')
+        safe_heading = str(sc.get('heading', f'Scene {idx+1}'))[:80].encode('ascii', 'replace').decode('ascii')
+        safe_narration = str(sc.get('narration', ''))[:110].encode('ascii', 'replace').decode('ascii')
+        draw.text((100, 120), safe_title, fill=(218, 165, 32))
+        draw.text((100, 220), safe_heading, fill=(255, 255, 255))
+        draw.text((100, height - 125), safe_narration, fill=(230, 240, 255))
         frame_path = os.path.join(out_dir, f"scene_{idx:02d}.png")
         img.save(frame_path)
         concat_lines.append(f"file '{frame_path.replace(chr(92), '/')}'")
@@ -350,7 +353,8 @@ def main():
         sub_inp = os.path.join(out_dir, 'sub_audio_in.json')
         with open(sub_inp, 'w', encoding='utf-8') as f:
             json.dump({'script': ' '.join(str(s.get('narration', '')) for s in scenes), 'durationSec': total_dur, 'backgroundMusic': bg_music}, f)
-        env2 = {'PATH': os.environ.get('PATH', ''), 'SYSTEMROOT': os.environ.get('SYSTEMROOT', ''), 'CYBER_INPUT_JSON': sub_inp, 'CYBER_OUTPUT_DIR': out_dir}
+        env2 = {k: os.environ[k] for k in ('PATH', 'SYSTEMROOT', 'HOME', 'TMPDIR', 'LD_LIBRARY_PATH') if k in os.environ}
+        env2.update({'CYBER_INPUT_JSON': sub_inp, 'CYBER_OUTPUT_DIR': out_dir})
         subprocess.run([sys.executable, 'subskill_audio.py'], env=env2, check=True, capture_output=True)
         composed_used.append('audio-narration')
     else:
@@ -362,7 +366,8 @@ def main():
         sub_inp = os.path.join(out_dir, 'sub_srt_in.json')
         with open(sub_inp, 'w', encoding='utf-8') as f:
             json.dump({'scenes': scenes}, f)
-        env2 = {'PATH': os.environ.get('PATH', ''), 'SYSTEMROOT': os.environ.get('SYSTEMROOT', ''), 'CYBER_INPUT_JSON': sub_inp, 'CYBER_OUTPUT_DIR': out_dir}
+        env2 = {k: os.environ[k] for k in ('PATH', 'SYSTEMROOT', 'HOME', 'TMPDIR', 'LD_LIBRARY_PATH') if k in os.environ}
+        env2.update({'CYBER_INPUT_JSON': sub_inp, 'CYBER_OUTPUT_DIR': out_dir})
         subprocess.run([sys.executable, 'subskill_subtitles.py'], env=env2, check=True, capture_output=True)
         composed_used.append('subtitle-generation')
     else:
@@ -377,14 +382,21 @@ def main():
         with open(srt_path, 'w', encoding='utf-8') as f:
             f.write('\\n'.join(srt_blocks))
 
-    # 4. Assemble playable H.264/AAC MP4 with FFmpeg
+    # 4. Assemble playable MP4 with FFmpeg (prefer H.264 ultrafast, fallback to mpeg4 if libx264 unavailable)
     video_path = os.path.join(out_dir, 'output.mp4')
     cmd = [
         'ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', concat_file,
-        '-i', audio_path, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-r', '24',
+        '-i', audio_path, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-r', '24',
         '-c:a', 'aac', '-b:a', '128k', '-shortest', video_path
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+    if proc.returncode != 0:
+        cmd_fb = [
+            'ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', concat_file,
+            '-i', audio_path, '-c:v', 'mpeg4', '-pix_fmt', 'yuv420p', '-r', '24',
+            '-c:a', 'aac', '-b:a', '128k', '-shortest', video_path
+        ]
+        proc = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=25)
     if proc.returncode != 0:
         print('FFMPEG_ERROR:', proc.stderr[:600], file=sys.stderr)
         sys.exit(1)

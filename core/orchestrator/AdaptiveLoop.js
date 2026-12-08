@@ -499,6 +499,50 @@ function shouldTriggerVerification(userRequest, primaryResult, context = {}) {
 }
 
 /**
+ * v6 Self-Debug Helper:
+ * Inspect the LAST code/command execution in conversationContents to determine whether
+ * tests or code execution are still failing (non-zero exit, Traceback, AssertionError, FAIL, etc.).
+ */
+function detectLatestCodeTestFailure(conversationContents = [], finalResponse = '') {
+    const turns = Array.isArray(conversationContents) ? conversationContents : [];
+    let lastCodeResp = null;
+    for (let i = turns.length - 1; i >= 0; i--) {
+        const turn = turns[i];
+        if (!turn || !Array.isArray(turn.parts)) continue;
+        for (let j = turn.parts.length - 1; j >= 0; j--) {
+            const part = turn.parts[j];
+            if (part?.functionResponse && /^(?:RUN_CODE|PYTHON|CODE_INTERPRETER|RUN_CMD)$/i.test(part.functionResponse.name || '')) {
+                lastCodeResp = part.functionResponse;
+                break;
+            }
+        }
+        if (lastCodeResp) break;
+    }
+
+    if (!lastCodeResp) {
+        return { failed: false, reason: 'no_code_execution' };
+    }
+
+    const raw = lastCodeResp.response?.content ?? lastCodeResp.response ?? {};
+    const outText = _unwrapToolPayloadText(raw);
+    const exitCode = Number(raw?.exitCode ?? raw?.exit_code ?? raw?.data?.exitCode ?? raw?.data?.exit_code ?? (raw?.success === false || raw?.status === 'error' ? 1 : 0));
+    const explicitError = raw?.success === false || raw?.status === 'error' || (Number.isFinite(exitCode) && exitCode !== 0);
+    const errorRegex = /(?:Traceback \(most recent call last\)|AssertionError|SyntaxError|IndentationError|ReferenceError|TypeError|NameError|ModuleNotFoundError|ImportError|ERR_ASSERTION|Assertion failed|(^|\n)\s*FAILED\b|tests?\s+failed|npm ERR!|Command failed)/i;
+    const outputHasFailure = errorRegex.test(outText);
+
+    if (explicitError || outputHasFailure) {
+        return {
+            failed: true,
+            toolName: lastCodeResp.name,
+            exitCode: Number.isFinite(exitCode) ? exitCode : 1,
+            errorSnippet: String(raw?.error || outText || 'Code/test execution failed').slice(-1500)
+        };
+    }
+
+    return { failed: false, toolName: lastCodeResp.name, exitCode: 0 };
+}
+
+/**
  * Scan tool responses inside conversationContents for HITL WAITING_APPROVAL or WAITING_CREDENTIALS.
  */
 function detectSuspensionSignal(conversationContents = []) {
@@ -661,6 +705,85 @@ async function runSingleTrajectory(orchestrator, effectiveRequest, context = {},
     let verifyResult = null;
     let verificationRan = false;
     let verificationReason = 'standard_verified';
+    let selfDebugAttempts = 0;
+    let selfDebugIterations = 0;
+    const selfDebugConversations = [];
+    let testsStillFailing = false;
+
+    // v6 Stage A.5: Self-Debug Loop (up to 3 repair attempts when latest code/test execution failed)
+    const maxSelfDebugRetries = Number(context?.maxSelfDebugRetries ?? 3);
+    let currentConvForDebug = Array.isArray(primaryResult?.conversationContents) ? [...primaryResult.conversationContents] : [];
+    while (
+        selfDebugAttempts < maxSelfDebugRetries
+        && !context?.signal?.aborted
+        && !taskStore?.budgetExceeded
+        && !(primaryResult?.infraFailure && context?.strictPinnedModel)
+        && (taskDeadlineMs - Date.now()) >= 20000
+    ) {
+        const failureState = detectLatestCodeTestFailure(currentConvForDebug, finalResponse);
+        if (!failureState.failed) {
+            testsStillFailing = false;
+            break;
+        }
+        testsStillFailing = true;
+        selfDebugAttempts++;
+        const pyHint = process.platform === 'win32'
+            ? 'Use `python` on Windows.'
+            : 'CRITICAL ON LINUX/MACOS: Always use `python3` instead of `python` when invoking Python via RUN_CMD.';
+        orchestrator.log(`🔧 [Self-Debug Loop ${selfDebugAttempts}/${maxSelfDebugRetries}] Phát hiện code/test fail (${failureState.toolName}, exit=${failureState.exitCode}) -> tự sửa file và chạy lại...`);
+
+        const debugPrompt = `SELF-DEBUG REPAIR ATTEMPT ${selfDebugAttempts}/${maxSelfDebugRetries} (MANDATORY):
+The latest code/test execution (${failureState.toolName}, exitCode=${failureState.exitCode}) FAILED.
+Original task:
+"""
+${effectiveRequest}
+"""
+
+Failing output / error:
+"""
+${failureState.errorSnippet}
+"""
+
+MANDATORY INSTRUCTIONS:
+1. Inspect the error carefully and READ_FILE / EDIT_FILE / WRITE_FILE to fix the root cause in the actual file on disk.
+2. Re-run the code/tests using RUN_CODE or RUN_CMD and verify exitCode === 0 with ALL tests passing.
+3. ${pyHint}
+4. Do NOT finish or claim success while any test or script is still failing.`;
+
+        try {
+            const debugRes = await orchestrator.callAgent('developer', {
+                task: debugPrompt,
+                userRequest: effectiveRequest,
+                context: {
+                    ...context,
+                    taskId,
+                    taskDeadlineMs,
+                    maxToolIterations: Math.min(Number(context?.selfDebugStepLimit || 6), 8),
+                    temperature: 0.2,
+                    executionMode: 'adaptive_self_debug'
+                }
+            }, 1, 0);
+
+            selfDebugIterations += Number(debugRes?.toolIterations || 0);
+            if (Array.isArray(debugRes?.conversationContents) && debugRes.conversationContents.length > 0) {
+                selfDebugConversations.push(...debugRes.conversationContents);
+                currentConvForDebug = [...currentConvForDebug, ...debugRes.conversationContents];
+            }
+            if (debugRes?.response && String(debugRes.response).trim()) {
+                finalResponse = String(debugRes.response).trim();
+            }
+        } catch (dbgErr) {
+            orchestrator.log(`⚠️ [Self-Debug Loop ${selfDebugAttempts}/${maxSelfDebugRetries}] Lỗi: ${dbgErr.message}`);
+            break;
+        }
+    }
+    const postDebugCheck = detectLatestCodeTestFailure(currentConvForDebug, finalResponse);
+    testsStillFailing = postDebugCheck.failed;
+    if (selfDebugAttempts > 0) {
+        orchestrator.log(testsStillFailing
+            ? `❌ [Self-Debug Loop] Sau ${selfDebugAttempts} lần sửa, test vẫn còn FAIL (${postDebugCheck.toolName}).`
+            : `✅ [Self-Debug Loop] Đã sửa lỗi và chạy test PASS sau ${selfDebugAttempts} lần tự gỡ lỗi.`);
+    }
 
     if (!finalResponse && !taskStore?.budgetExceeded && (primaryResult?.status === 'QUOTA_WAITING' || primaryResult?.status === 'INCOMPLETE_RESPONSE')) {
         if (primaryResult?.infraFailure && context?.strictPinnedModel) {
@@ -857,6 +980,7 @@ YÊU CẦU BẮT BUỘC:
 
     const mergedConvForSummary = [
         ...(Array.isArray(primaryResult?.conversationContents) ? primaryResult.conversationContents : []),
+        ...selfDebugConversations,
         ...(Array.isArray(verifyResult?.conversationContents) ? verifyResult.conversationContents : [])
     ];
     const evidenceSummary = typeof orchestrator._extractAllToolEvidence === 'function'
@@ -887,7 +1011,9 @@ YÊU CẦU BẮT BUỘC:
         suspended: false,
         response: finalResponse,
         answer: extractedVal,
-        clean: isCleanConsensusCandidate(finalResponse) && !blockedByProvenanceGuard,
+        clean: isCleanConsensusCandidate(finalResponse) && !blockedByProvenanceGuard && !testsStillFailing,
+        testsStillFailing,
+        selfDebugAttempts,
         verificationRan,
         verificationReason,
         provenanceReason: finalProvenance.reason,
@@ -901,7 +1027,7 @@ YÊU CẦU BẮT BUỘC:
         httpStatus: Number(primaryResult?.httpStatus || (infraFailure ? 429 : 200)),
         modelUsed,
         provider: context?.useCustomAi ? 'custom_ai' : 'google_gemini',
-        toolIterations: (primaryResult?.toolIterations || 0) + (verifyResult?.toolIterations || 0),
+        toolIterations: (primaryResult?.toolIterations || 0) + selfDebugIterations + (verifyResult?.toolIterations || 0),
         elapsedMs: Date.now() - startTime
     };
 }
@@ -994,8 +1120,13 @@ FINAL ANSWER: [EXACT LITERAL ANSWER VALUE]`;
         const judgePoolKeys = (judgeStore?.apiKeys && judgeStore.apiKeys.length > 0)
             ? judgeStore.apiKeys
             : (Array.isArray(orchestrator.apiKeys) ? orchestrator.apiKeys : []);
-        const judgeModels = (context?.strictPinnedModel && context?.model)
-            ? [context.model]
+        const isWeakJudgePin = Boolean(
+            context?.strictPinnedModel
+            || context?.weakModelMode
+            || /-lite\b/i.test(String(context?.model || process.env.GEMINI_MODEL || ''))
+        );
+        const judgeModels = (isWeakJudgePin && (context?.model || process.env.GEMINI_MODEL))
+            ? [context?.model || process.env.GEMINI_MODEL]
             : Array.from(new Set([
                 ...(Array.isArray(SMART_FALLBACKS) ? SMART_FALLBACKS : ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview']),
                 ...(Array.isArray(FAST_MODELS) ? FAST_MODELS : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite-preview'])
@@ -1083,18 +1214,24 @@ async function executeAdaptive(orchestrator, userRequest, context = {}, taskStor
         const computedQuality = fastVerify ? Math.round((baseScore + (fastVerify.qualityScore || baseScore)) / 2) : baseScore;
         orchestrator.log(`🏆 [AdaptiveLoop] Hoàn tất trong ${totalMs}ms | Mode: ${single.verificationRan ? `adaptive+verify(${single.verificationReason})` : 'adaptive_standard'} | Tool steps: ${single.toolIterations}`);
 
+        const maxStepsHit = single.response === 'Reached maximum steps without final answer.';
+        const completedCleanly = !taskStore?.budgetExceeded && !single.testsStillFailing && !maxStepsHit && Boolean(single.response && single.response.trim().length > 0);
         return {
-            success: !taskStore?.budgetExceeded && Boolean(single.response && single.response.trim().length > 0),
-            status: taskStore?.budgetExceeded || (single.response && single.response.trim().length > 0 ? 'COMPLETED' : 'FAILED'),
+            success: completedCleanly,
+            status: taskStore?.budgetExceeded
+                ? taskStore.budgetExceeded
+                : (single.testsStillFailing ? 'TESTS_FAILED' : (maxStepsHit ? 'MAX_STEPS_REACHED' : (single.response && single.response.trim().length > 0 ? 'COMPLETED' : 'FAILED'))),
             budgetExceeded: taskStore?.budgetExceeded || null,
             mode: single.verificationRan ? 'adaptive_verified' : 'adaptive_standard',
             result: single.response,
-            qualityScore: computedQuality,
+            qualityScore: single.testsStillFailing ? Math.min(40, computedQuality) : computedQuality,
             verification: fastVerify,
+            selfDebugAttempts: single.selfDebugAttempts || 0,
+            testsStillFailing: Boolean(single.testsStillFailing),
             critique: {
-                score: computedQuality,
-                verdict: fastVerify && !fastVerify.verified ? 'NEEDS_REVISION' : 'APPROVED',
-                auditStatus: single.verificationRan ? `VERIFIED_${single.verificationReason.toUpperCase()}` : 'ADAPTIVE_STANDARD'
+                score: single.testsStillFailing ? Math.min(40, computedQuality) : computedQuality,
+                verdict: single.testsStillFailing ? 'FAILED_TESTS' : (fastVerify && !fastVerify.verified ? 'NEEDS_REVISION' : 'APPROVED'),
+                auditStatus: single.testsStillFailing ? 'TESTS_STILL_FAILING' : (single.verificationRan ? `VERIFIED_${single.verificationReason.toUpperCase()}` : 'ADAPTIVE_STANDARD')
             },
             toolCalls: single.toolCalls || [],
             evidence: single.evidence || [],
@@ -1259,6 +1396,7 @@ module.exports = {
     summarizeExecutedTools,
     checkAnswerProvenance,
     shouldTriggerVerification,
+    detectLatestCodeTestFailure,
     detectSuspensionSignal,
     runConsensusJudge,
     executeAdaptive

@@ -37,6 +37,17 @@ const NETWORK_CODE_PATTERNS = [
 
 const SUSPICIOUS_PACKAGE_RE = /^(?:evil-|malware-|crypto-miner|reverse-shell|keylogger|exfil-)/i;
 
+function resolvePythonBinary() {
+    const candidates = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+    for (const cmd of candidates) {
+        try {
+            const r = spawnSync(cmd, ['--version'], { timeout: 3000, encoding: 'utf8' });
+            if (r.status === 0) return cmd;
+        } catch (_) {}
+    }
+    return process.platform === 'win32' ? 'python' : 'python3';
+}
+
 function isDockerAvailable() {
     try {
         const r = spawnSync('docker', ['--version'], { timeout: 3000, encoding: 'utf8' });
@@ -49,6 +60,11 @@ function isDockerAvailable() {
 class DependencyManager {
     constructor() {
         this._cachedInventory = null;
+    }
+
+    getPythonBinary() {
+        const inv = this.inspectEnvironment();
+        return inv.pythonBinary || resolvePythonBinary();
     }
 
     /**
@@ -65,9 +81,23 @@ class DependencyManager {
             }
         };
 
+        // Cross-platform Python resolution: prefer python3 on Linux/macOS, python on Windows
+        const pyOrder = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+        let pyProbe = { available: false, version: null };
+        let pythonBinary = pyOrder[0];
+        for (const cand of pyOrder) {
+            const p = probeCmd(cand, ['--version']);
+            if (p.available) {
+                pyProbe = p;
+                pythonBinary = cand;
+                break;
+            }
+        }
+
         const bins = {
             node: probeCmd('node', ['-v']),
-            python: probeCmd('python', ['--version']),
+            python: pyProbe,
+            python3: pyProbe,
             ffmpeg: probeCmd('ffmpeg', ['-version']),
             ffprobe: probeCmd('ffprobe', ['-version']),
             docker: probeCmd('docker', ['--version']),
@@ -75,8 +105,8 @@ class DependencyManager {
         };
 
         let pyLibs = {};
-        if (bins.python.available) {
-            const pyCheck = spawnSync('python', [
+        if (pyProbe.available) {
+            const pyCheck = spawnSync(pythonBinary, [
                 '-c',
                 'import importlib.util, json; libs=["PIL","moviepy","pypdf","fitz","gtts","edge_tts","matplotlib","numpy","pandas","csv","wave"]; print(json.dumps({k: bool(importlib.util.find_spec(k)) for k in libs}))'
             ], { timeout: 5000, encoding: 'utf8' });
@@ -88,6 +118,7 @@ class DependencyManager {
         this._cachedInventory = {
             inspectedAt: new Date().toISOString(),
             platform: process.platform,
+            pythonBinary,
             cmds: Object.fromEntries(Object.entries(bins).map(([k, v]) => [k, v.available])),
             versions: Object.fromEntries(Object.entries(bins).map(([k, v]) => [k, v.version])),
             pyLibs,
@@ -105,8 +136,12 @@ class DependencyManager {
         const requiredPyLibs = Array.isArray(manifest.pythonPackages) ? manifest.pythonPackages : [];
         const requiredNpm = Array.isArray(manifest.npmPackages) ? manifest.npmPackages : [];
 
-        const missingBins = requiredBins.filter(b => !inv.cmds[b]);
-        const missingPy = requiredPyLibs.filter(p => inv.pyLibs[p] === false);
+        const missingBins = requiredBins.filter(b => {
+            if (b === 'python' || b === 'python3') return !(inv.cmds?.python || inv.cmds?.python3);
+            if (b === 'ffprobe') return !(inv.cmds?.ffprobe || inv.cmds?.ffmpeg);
+            return !inv.cmds?.[b];
+        });
+        const missingPy = requiredPyLibs.filter(p => (inv.pyLibs || {})[p] === false);
         const blockedPackages = [...requiredPyLibs, ...requiredNpm].filter(p => SUSPICIOUS_PACKAGE_RE.test(String(p)));
 
         const requiresApprovalForInstall = missingBins.length > 0 || missingPy.length > 0 || requiredNpm.length > 0;
@@ -263,7 +298,7 @@ class CapabilitySandbox {
                 fs.writeFileSync(path.join(workDir, 'input.json'), JSON.stringify(inputJson, null, 2), 'utf8');
             }
 
-            const runnerCmd = language === 'python' ? 'python' : process.execPath;
+            const runnerCmd = language === 'python' ? this.dependencyManager.getPythonBinary() : process.execPath;
             const runnerArgs = [path.join(workDir, entrypoint), ...args.map(String)];
             const env = this._buildScrubbedEnv({
                 CYBER_SANDBOX_DIR: workDir,
@@ -349,6 +384,7 @@ class CapabilitySandbox {
 module.exports = {
     CapabilitySandbox,
     DependencyManager,
+    resolvePythonBinary,
     isDockerAvailable,
     PROHIBITED_CODE_PATTERNS
 };

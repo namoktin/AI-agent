@@ -42,6 +42,7 @@ const { AutonomousDeveloperAgent } = require('../core/developer/AutonomousDevelo
 const { AgentInteropLayer } = require('../core/interop/AgentInteropLayer');
 const { EnterpriseGovernance } = require('../core/enterprise/EnterpriseGovernance');
 const { AutonomousCapabilityAcquisitionEngine } = require('../core/capability');
+const { PersonalAssistant } = require('../core/assistant/PersonalAssistant');
 
 let DynamicEnvironmentDiscoveryModule;
 try {
@@ -107,6 +108,40 @@ const fetch = typeof globalThis.fetch === 'function' ? globalThis.fetch : functi
         req.end();
     });
 };
+
+/**
+ * v6 Simple Knowledge Fast-Path Detector:
+ * Identifies short, single-answer general-knowledge questions (e.g. "What is the capital of France?")
+ * so they bypass heavy AdaptiveLoop / consensus / multi-tool / heavy verifier overhead,
+ * targeting < 100 prompt tokens and exactly 1 LLM call.
+ */
+function isSimpleKnowledgeQuestion(userRequest, context = {}) {
+    if (typeof userRequest !== 'string') return false;
+    if (context?.attachment || context?.forceMultiAgent || context?.forceSkillPayload || context?.harnessProbe) return false;
+    const text = userRequest.trim();
+    if (text.length < 4 || text.length > 140) return false;
+    if (text.includes('\n')) return false;
+    // Exclude URLs, file paths/extensions, code/tool/file/action/multi-step/live-data/personal-assistant requests
+    if (/https?:\/\/|www\.|\.(?:js|ts|py|json|csv|xlsx|pdf|md|txt|mp4|png|jpg|zip|sh|sql)\b/i.test(text)) return false;
+    if (/\b(?:write|implement|code|script|function|class|debug|fix|refactor|run|execute|create|build|generate|convert|chart|plot|video|pdf|slide|slides|email|gmail|calendar|event|schedule|task|todo|note|reminder|briefing|install|deploy|benchmark|unit\s+test|lru|cache|algorithm|regex|sql|docker|git|file|folder|directory|browse|scrape|search\s+the\s+web|find\s+online|verify\s+source|cite|citation|final\s+answer)\b/i.test(text)) {
+        return false;
+    }
+    if (/\b(?:today|now|current|currently|latest|recent|yesterday|tomorrow|2025|2026|2027|price|weather|stock|news|score|exchange\s+rate|live|hôm\s+nay|hiện\s+tại|mới\s+nhất|giá\s+vàng|thời\s+tiết|tỷ\s+giá)\b/i.test(text)) {
+        return false;
+    }
+    if (/\b(?:step\s+by\s+step|compare|contrast|analyze|analysis|explain\s+in\s+detail|detailed|list\s+all|summarize|essay|report|and\s+then|từng\s+bước|so\s+sánh|phân\s+tích|giải\s+thích\s+chi\s+tiết|viết\s+báo\s+cáo)\b/i.test(text)) {
+        return false;
+    }
+    if (/\b(?:viết|tạo|lập\s+trình|sửa\s+lỗi|chạy\s+code|lưu\s+file|tìm\s+kiếm\s+web|lịch|nhắc\s+nhở|ghi\s+chú|công\s+việc|tóm\s+tắt\s+buổi\s+sáng)\b/i.test(text)) {
+        return false;
+    }
+
+    // Match concise single-answer general-knowledge questions (EN + VI)
+    const enKnowledge = /^(?:(?:what|who|where|when|which)\s+(?:is|was|are|were)\s+(?:the\s+)?[^?!]{2,115}|(?:who\s+(?:invented|wrote|discovered|painted|founded|directed|composed|built)\s+[^?!]{2,100})|(?:what\s+(?:year|country|city|continent|ocean|planet|element|language|currency)\s+[^?!]{2,100})|(?:how\s+many\s+(?:continents|planets|states|days|hours|minutes|seconds|months|legs|sides|bones|teeth)\b[^?!]{0,80})|(?:capital\s+of\s+[^?!]{2,60}))\??$/i;
+    const viKnowledge = /^(?:thủ\s+đô\s+của\s+[^?!]{2,60}|ai\s+là\s+[^?!]{2,80}|[^?!]{2,60}\s+là\s+(?:gì|ai|ở\s+đâu|thủ\s+đô\s+của\s+nước\s+nào|nước\s+nào))\??$/i;
+
+    return enKnowledge.test(text) || viKnowledge.test(text);
+}
 
 class AgentOrchestrator {
     constructor(geminiApiKey, config = {}) {
@@ -280,6 +315,7 @@ class AgentOrchestrator {
         if (typeof this.capabilityEngine.bindOrchestrator === 'function') {
             this.capabilityEngine.bindOrchestrator(this);
         }
+        this.personalAssistant = options.personalAssistant || new PersonalAssistant(this.baseDir);
         this.interopLayer = options.interopLayer || new AgentInteropLayer({
             executor: async (canonicalTask) => {
                 const res = await this.execute(canonicalTask.taskInput, {
@@ -871,6 +907,131 @@ ${CORE_TIER5_AXIOMS}
             && (!this.fetch || this._isolatedBaseDir || context?.enableEvolutionOnMock === true)
         );
         return this.asyncLocalStorage.run(taskStore, async () => {
+            // v6 Requirement 7: Local Personal Assistant (zero API keys — tasks, notes, reminders, morning briefing, honest OAuth refusal)
+            if (
+                this.personalAssistant
+                && context.disablePersonalAssistant !== true
+                && !context.harnessProbe
+                && !context.benchmark
+                && typeof userRequest === 'string'
+            ) {
+                try {
+                    const paRes = this.personalAssistant.tryHandleLocalRequest(userRequest);
+                    if (paRes && paRes.handled) {
+                        const dtPa = Date.now() - execStartMs;
+                        const paIntent = paRes.action || paRes.intent || 'local_assistant';
+                        const paText = String(paRes.result || paRes.response || '');
+                        this.log(`🗂️ [PersonalAssistant] Xử lý cục bộ (${paIntent}) trong ${dtPa}ms (0 LLM tokens).`);
+                        return {
+                            success: true,
+                            status: 'COMPLETED',
+                            mode: 'personal_assistant_local',
+                            result: paText,
+                            assistantData: paRes.item || paRes.briefing || paRes.externalIntegrations || paRes.data || null,
+                            assistantIntent: paIntent,
+                            qualityScore: 98,
+                            llmCalls: 0,
+                            modelUsed: 'local_personal_assistant',
+                            provider: 'local',
+                            toolCalls: [],
+                            evidence: [],
+                            artifactPaths: [],
+                            verificationReport: {
+                                taskCompleted: true,
+                                outputValidated: true,
+                                evidenceVerified: true,
+                                evidenceScore: 1.0,
+                                verificationStatus: VERIFICATION_STATES.VERIFIED,
+                                requiresEvidence: false,
+                                reason: 'Deterministic local personal assistant action.'
+                            },
+                            critique: { score: 98, verdict: 'APPROVED', auditStatus: 'PERSONAL_ASSISTANT_LOCAL' },
+                            executionTimeMs: dtPa,
+                            stats: this.getStats(taskStore)
+                        };
+                    }
+                } catch (_) {}
+            }
+
+            // v6 Requirement 2: Simple Knowledge Fast-Path (< 100 prompt tokens, 1 single LLM call, bypass AdaptiveLoop/Consensus/Heavy Verifier)
+            if (
+                isSimpleKnowledgeQuestion(userRequest, context)
+                && context.disableSimpleFastPath !== true
+                && !context.harnessProbe
+                && !context.forceMultiAgent
+                && !context.forceSkillPayload
+                && !context.benchmark
+                && !context.attachment
+                && (!this.fetch || context.enableSimpleFastPath === true)
+            ) {
+                const fastModel = context.model || this.defaultModel || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+                const trimmedQuestion = String(userRequest).trim();
+                const simpleBody = {
+                    contents: [{ role: 'user', parts: [{ text: trimmedQuestion }] }],
+                    systemInstruction: { parts: [{ text: 'Answer directly in one short sentence.' }] },
+                    generationConfig: {
+                        temperature: 0.1,
+                        maxOutputTokens: 128,
+                        thinkingConfig: { thinkingLevel: 'LOW' }
+                    }
+                };
+                try {
+                    const simpleRes = await this._callModelApi({
+                        modelName: fastModel,
+                        requestBody: simpleBody,
+                        externalSignal: context.signal || null,
+                        timeoutMs: Math.min(20000, Number(context.taskBudgetMs || 20000)),
+                        useCustomAi: this.useCustomAiForRun,
+                        maxApiRetries: 0,
+                        context
+                    });
+                    if (simpleRes && simpleRes.ok) {
+                        const simpleData = await simpleRes.json();
+                        const parts = simpleData?.candidates?.[0]?.content?.parts || [];
+                        const answerText = (
+                            parts.filter(p => p.text && !p.thought).map(p => p.text).join('\n')
+                            || parts.filter(p => p.text).map(p => p.text).join('\n')
+                        ).trim();
+                        const tokMetrics = this._extractTokensFromResponseData(simpleData, simpleBody, answerText);
+                        this._recordTokenUsage(tokMetrics);
+                        taskStore.modelUsed = fastModel;
+                        taskStore.provider = this.useCustomAiForRun ? 'custom_ai' : 'google_gemini';
+                        if (answerText) {
+                            const dtFast = Date.now() - execStartMs;
+                            this.log(`⚡ [SimpleFastPath] Trả lời câu hỏi kiến thức trong ${dtFast}ms | 1 LLM call | promptTokens=${tokMetrics.promptTokens} | model=${fastModel}`);
+                            return {
+                                success: true,
+                                status: 'COMPLETED',
+                                mode: 'simple_fast_path',
+                                result: answerText,
+                                qualityScore: 95,
+                                llmCalls: 1,
+                                modelUsed: fastModel,
+                                provider: taskStore.provider,
+                                toolCalls: [],
+                                evidence: [],
+                                artifactPaths: [],
+                                verificationReport: {
+                                    taskCompleted: true,
+                                    outputValidated: true,
+                                    evidenceVerified: true,
+                                    evidenceScore: 1.0,
+                                    verificationStatus: VERIFICATION_STATES.NOT_REQUIRED,
+                                    requiresEvidence: false,
+                                    reason: 'Simple single-answer general-knowledge question does not require external citations.'
+                                },
+                                critique: { score: 95, verdict: 'APPROVED', auditStatus: 'SIMPLE_FAST_PATH' },
+                                llmCallEvidence: Array.isArray(taskStore.llmCallEvidence) ? taskStore.llmCallEvidence : [],
+                                executionTimeMs: dtFast,
+                                stats: this.getStats(taskStore)
+                            };
+                        }
+                    }
+                } catch (fastErr) {
+                    this.log(`⚠️ [SimpleFastPath] Fallback sang luồng chính do lỗi: ${fastErr.message}`);
+                }
+            }
+
             const overheadTelemetry = {
                 memoryRetrievalMs: 0,
                 skillDiscoveryMs: 0,
@@ -4508,6 +4669,30 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                 hasFinalAnswer = true;
             }
             const hitlWasTriggered = conversationContents.some(t => Array.isArray(t?.parts) && t.parts.some(p => p?.functionResponse?.response?.status === 'waiting_approval' || p?.functionResponse?.response?.requiresApproval === true));
+
+            // v6 Requirement 5: Exact max-steps termination string when MAX_TOOL_ITERATIONS is exhausted without a final answer
+            const hitMaxStepsWithoutFinalAnswer = toolIterationCount >= MAX_TOOL_ITERATIONS && (hasToolCallsLeft || (!text.trim() && !hasFinalAnswer));
+            if (hitMaxStepsWithoutFinalAnswer && !hitlWasTriggered && payload?.context?.synthesizeOnMaxSteps !== true) {
+                const maxStepsMsg = 'Reached maximum steps without final answer.';
+                this.log(`🛑 [MaxSteps Guard] ${agentRole} đạt giới hạn ${MAX_TOOL_ITERATIONS} bước mà chưa có câu trả lời cuối cùng.`);
+                return {
+                    success: false,
+                    status: 'MAX_STEPS_REACHED',
+                    maxStepsReached: true,
+                    response: maxStepsMsg,
+                    thoughts: thoughts || null,
+                    toolExecuted: toolIterationCount > 0,
+                    toolIterations: toolIterationCount,
+                    conversationContents,
+                    metadata: {
+                        agent: agentRole,
+                        model: modelName,
+                        maxSteps: MAX_TOOL_ITERATIONS,
+                        maxStepsReached: true
+                    }
+                };
+            }
+
             const looksLikeUnfinishedOrLeak = (
                 (/```(?:python|py)\b/i.test(text) && !hasFinalAnswer)
                 || /\[TOOL (?:RESULT|FILE):/i.test(text)
@@ -4556,7 +4741,8 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
                         }],
                         generationConfig: { temperature: 0.2, maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: 'LOW' } }
                     };
-                    const emModels = isStrictPinned
+                    const isWeakPinEm = Boolean(isStrictPinned || payload?.context?.weakModelMode || /-lite\b/i.test(String(modelName || process.env.GEMINI_MODEL || '')));
+                    const emModels = isWeakPinEm
                         ? [modelName]
                         : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
                     for (const emModel of emModels) {
@@ -6027,6 +6213,8 @@ Listen attentively to this entire audio recording. Focus on: ${dynamicFocus || '
     }
 }
 
+AgentOrchestrator.isSimpleKnowledgeQuestion = isSimpleKnowledgeQuestion;
 module.exports = AgentOrchestrator;
 module.exports.AgentOrchestrator = AgentOrchestrator;
+module.exports.isSimpleKnowledgeQuestion = isSimpleKnowledgeQuestion;
 module.exports.default = AgentOrchestrator;

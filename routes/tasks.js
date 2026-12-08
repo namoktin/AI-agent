@@ -645,7 +645,8 @@ app.post('/api/run-code', (req, res) => {
             const preloadedCode = sslBootstrap + code;
             fs.writeFileSync(scriptFile, preloadedCode, 'utf8');
 
-            const child = spawn('python', [scriptFile], {
+            const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
+            const child = spawn(pyCmd, [scriptFile], {
                 cwd: sandboxCwd,
                 timeout: safeTimeout,
                 stdio: ['ignore', 'pipe', 'pipe'],

@@ -1,0 +1,83 @@
+{
+  "timestamp": "2026-12-08T17:42:14.696Z",
+  "modelPinned": "gemini-3.5-flash-lite",
+  "platform": "win32",
+  "nodeVersion": "v22.21.0",
+  "ttsProvider": "google",
+  "simpleTest": {
+    "question": "What is the capital of France?",
+    "success": true,
+    "mode": "simple_fast_path",
+    "answer": "The capital of France is Paris.",
+    "containsParis": true,
+    "promptTokens": 15,
+    "completionTokens": 7,
+    "totalTokens": 22,
+    "llmCalls": 1,
+    "latencyMs": 6371,
+    "modelUsed": "gemini-3.5-flash-lite",
+    "modelsSeen": [],
+    "qualityScore": 95,
+    "verificationStatus": "NOT_REQUIRED",
+    "evidenceScore": 1,
+    "evidenceVerified": true
+  },
+  "hardLruTest": {
+    "task": "O(1) LRU Cache (JavaScript + unit tests)",
+    "success": true,
+    "mode": "adaptive_standard",
+    "promptTokens": 118971,
+    "completionTokens": 3349,
+    "totalTokens": 122320,
+    "llmCalls": 8,
+    "latencyMs": 70368,
+    "modelUsed": "gemini-3.5-flash-lite",
+    "modelsSeen": [],
+    "usedForbiddenUpgradeModel": false,
+    "readFileGroundTruthLogged": false,
+    "qualityScore": 90,
+    "verificationStatus": "VERIFIED",
+    "evidenceScore": 0.9612,
+    "evidenceVerified": true,
+    "toolCalls": [
+      {
+        "name": "RUN_CODE",
+        "success": true
+      },
+      {
+        "name": "RUN_CMD",
+        "success": false
+      },
+      {
+        "name": "RUN_CODE",
+        "success": true
+      },
+      {
+        "name": "RUN_CMD",
+        "success": false
+      },
+      {
+        "name": "RUN_CODE",
+        "success": true
+      },
+      {
+        "name": "READ_FILE",
+        "success": true
+      }
+    ],
+    "diskFileExists": false,
+    "diskBytes": 0,
+    "independentTestExitCode": null,
+    "independentTestStdout": "",
+    "independentTestStderr": "",
+    "quotedCodeLineMatchRatio": 0,
+    "responsePreview": "Báo cáo kỹ thuật hoàn chỉnh và kết quả kiểm thử thực tế cho việc cài đặt O(1) LRU Cache trong JavaScript tại tệp `temp_v6_lru_cache.js`.\n\n### 1. Tổng quan giải pháp\nCấu trúc dữ liệu `LRUCache` được thiết kế đạt độ phức tạp thời gian **$O(1)$** cho cả hai thao tác `get(key)` và `put(key, value)` bằng cách kết hợp:\n- **`Map` (Hash Map):** Lưu trữ ánh xạ từ `key` tới `Node` trong danh sách liên kết kép, giúp truy xuất phần tử đạt $O(1)$.\n- **Doubly Linked List (Danh sách liên kết kép):** Quản lý thứ tự truy cập gần nhất (Recency). Nút nằm ngay sau `head` là mới nhất (MRU), nút nằm ngay trước `tai"
+  },
+  "serverLogHighlights": [
+    "[2026-12-08T17:42:23.787Z] ⚡ [AdaptiveLoop:Primary] Bắt đầu ReAct/CodeAct (Task: req_1796751743173_2exult | temp=0.3 | think=auto)",
+    "[2026-12-08T17:42:23.800Z] 🤖 [ModelRouter] Role: [developer] | Mode: [standard] | Model: [gemini-3.5-flash-lite]",
+    "⚠️ [ModelRouter 503 Fast-Pivot] Model [gemini-3.5-flash-lite] gặp HTTP 503 (overload). Tạm ẩn toàn cục 8s để xoay tức thì sang model khỏe hơn.",
+    "    \"READ_FILE\"",
+    "[2026-12-08T17:43:32.924Z] 🏆 [AdaptiveLoop] Hoàn tất trong 69142ms | Mode: adaptive_standard | Tool steps: 6"
+  ]
+}

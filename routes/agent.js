@@ -1023,6 +1023,134 @@ function registerAgentRoutes(app, ctx) {
             res.status(500).json({ success: false, error: err.message });
         }
     });
+
+    // =========================================================================
+    // v6 Local Personal Assistant Routes (Zero API Keys Required)
+    // =========================================================================
+    app.get('/api/assistant/tasks', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const tasks = globalOrchestrator.personalAssistant.listTasks({
+                status: req.query.status || 'all',
+                priority: req.query.priority || null
+            });
+            res.json({ success: true, count: tasks.length, tasks });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/assistant/tasks', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const task = globalOrchestrator.personalAssistant.addTask(req.body || {});
+            res.json({ success: true, task });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/assistant/tasks/:id/complete', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const task = globalOrchestrator.personalAssistant.completeTask(req.params.id);
+            res.json({ success: true, task });
+        } catch (err) {
+            res.status(404).json({ success: false, error: err.message });
+        }
+    });
+
+    app.delete('/api/assistant/tasks/:id', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            res.json({ success: true, ...globalOrchestrator.personalAssistant.deleteTask(req.params.id) });
+        } catch (err) {
+            res.status(404).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/assistant/notes', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const notes = globalOrchestrator.personalAssistant.listNotes({
+                tag: req.query.tag || null,
+                query: req.query.q || ''
+            });
+            res.json({ success: true, count: notes.length, notes });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/assistant/notes', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const note = globalOrchestrator.personalAssistant.addNote(req.body || {});
+            res.json({ success: true, note });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.delete('/api/assistant/notes/:id', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            res.json({ success: true, ...globalOrchestrator.personalAssistant.deleteNote(req.params.id) });
+        } catch (err) {
+            res.status(404).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/assistant/reminders', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const reminders = globalOrchestrator.personalAssistant.listReminders({
+                includeDismissed: req.query.all === 'true'
+            });
+            res.json({ success: true, count: reminders.length, reminders });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/assistant/reminders', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const reminder = globalOrchestrator.personalAssistant.addReminder(req.body || {});
+            res.json({ success: true, reminder });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/assistant/reminders/:id/dismiss', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const reminder = globalOrchestrator.personalAssistant.dismissReminder(req.params.id);
+            res.json({ success: true, reminder });
+        } catch (err) {
+            res.status(404).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/assistant/briefing', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const briefing = globalOrchestrator.personalAssistant.getMorningBriefing();
+            res.json({ success: true, briefing });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/assistant/integrations', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            res.json({ success: true, integrations: globalOrchestrator.personalAssistant.getExternalIntegrationStatus() });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
 }
 
 module.exports = { registerAgentRoutes };

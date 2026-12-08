@@ -607,6 +607,13 @@ class EvidenceQualityAssessor {
             sourceRelevance = Math.min(sourceRelevance, 0.30);
         }
 
+        // Check whether real code / unit-test execution succeeded on its final run (RUN_CODE / PYTHON / RUN_CMD)
+        const codeExecCalls = toolCalls.filter(tc => /^(?:RUN_CODE|PYTHON|CODE_INTERPRETER|RUN_CMD)$/i.test(String(tc?.name || tc?.tool || '')));
+        const lastCodeExec = codeExecCalls.length > 0 ? codeExecCalls[codeExecCalls.length - 1] : null;
+        const lastCodeOut = String(lastCodeExec?.output || lastCodeExec?.outputSnippet || '');
+        const lastCodeHasErr = /\b(?:Traceback \(most recent call last\)|AssertionError|SyntaxError|ReferenceError|TypeError|FAILED|FAIL\b)/i.test(lastCodeOut);
+        const hasPassingCodeTest = Boolean(lastCodeExec && lastCodeExec.success !== false && !lastCodeHasErr);
+
         // --- AXIS 3: Claim-Evidence Alignment (Semantic Entailment, NOT lexical overlap) ---
         let claimEvidenceAlignment = 0.40;
         const numericClaims = claims.filter(c => c.numbers && c.numbers.length > 0);
@@ -623,7 +630,7 @@ class EvidenceQualityAssessor {
                 const codeBody = codeMatch ? codeMatch[1].toLowerCase() : '';
                 const expComps = Array.isArray(task.expectedComponents) ? task.expectedComponents : [];
                 const codeHits = expComps.filter(c => codeBody.includes(String(c).toLowerCase()) || output.toLowerCase().includes(String(c).toLowerCase())).length;
-                const baseCodingAlign = expComps.length > 0 ? clamp01(0.35 + 0.65 * (codeHits / expComps.length)) : (ranCode ? 0.92 : 0.78);
+                const baseCodingAlign = expComps.length > 0 ? clamp01(0.35 + 0.65 * (codeHits / expComps.length)) : ((ranCode || hasPassingCodeTest) ? 0.92 : 0.78);
                 claimEvidenceAlignment = contradictedClaims > 0 ? Math.min(baseCodingAlign, 0.35) : baseCodingAlign;
             } else {
                 // Real tool-executed code verification (RUN_CODE stdout evidence) with concise final answer
@@ -673,8 +680,9 @@ class EvidenceQualityAssessor {
         }
 
         // Cross-check with IndependentVerifier terminal evidence check ONLY when semantic claim entailment did not already verify the answer
+        // Note: Passing executed code tests are direct empirical proof for coding tasks — do not require external citations!
         const finalAnsMatch = output.match(/FINAL ANSWER:\s*([^\n\r]+)/i);
-        if (finalAnsMatch && verifier && typeof verifier.verifyTerminalAnswerEvidence === 'function') {
+        if (finalAnsMatch && !(modality === 'coding' && hasPassingCodeTest) && verifier && typeof verifier.verifyTerminalAnswerEvidence === 'function') {
             const termAudit = verifier.verifyTerminalAnswerEvidence(
                 finalAnsMatch[1].trim(),
                 evidenceItems.map(e => (typeof e === 'object' ? { ...e, sources: [e] } : { sources: [e] })),
@@ -806,6 +814,13 @@ class EvidenceQualityAssessor {
                 citationIntegrity: 0.06,
                 contradictionDetection: 0.12
             };
+        }
+
+        if (modality === 'coding' && hasPassingCodeTest && !hasFakeUrl && unretrievedCitationsCount === 0 && contradictedClaims === 0) {
+            sourceValidity = Math.max(sourceValidity, 0.90);
+            claimEvidenceAlignment = Math.max(claimEvidenceAlignment, 0.88);
+            evidenceCompleteness = Math.max(evidenceCompleteness, 0.85);
+            citationIntegrity = 1.0;
         }
 
         const axes = {

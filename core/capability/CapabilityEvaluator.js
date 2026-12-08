@@ -22,6 +22,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { resolvePythonBinary } = require('./CapabilitySandbox');
 
 /**
  * Independent deterministic verifier for generated MP4 video + WAV audio + SRT subtitles using real ffprobe & ffmpeg!
@@ -90,7 +91,7 @@ function verifyVideoArtifactsIndependent({ outputDir, expectedWidth = 1280, expe
         // Cross-check source narration.wav duration if present in outputDir
         const wavPath = path.join(outputDir, 'narration.wav');
         if (fs.existsSync(wavPath)) {
-            const wProbe = spawnSync('python', [
+            const wProbe = spawnSync(resolvePythonBinary(), [
                 '-c',
                 'import sys, wave; w=wave.open(sys.argv[1],"r"); print(round(w.getnframes()/float(w.getframerate()), 3))',
                 wavPath
@@ -326,7 +327,8 @@ class CapabilityEvaluator {
         if (evalKind === 'image') {
             const imgPath = path.join(outputDir, 'processed.png');
             if (!fs.existsSync(imgPath)) return { passed: false, score: 0, failureReason: 'Missing processed.png' };
-            const r = spawnSync('python', [
+            const pyBin = this.dependencyManager?.getPythonBinary ? this.dependencyManager.getPythonBinary() : resolvePythonBinary();
+            const r = spawnSync(pyBin, [
                 '-c',
                 `import json, sys; from PIL import Image; im=Image.open(sys.argv[1]); ext=im.getextrema(); print(json.dumps({'w':im.width,'h':im.height,'fmt':im.format,'nonBlank':any(a!=b for a,b in ext)}))`,
                 imgPath
@@ -339,7 +341,8 @@ class CapabilityEvaluator {
         if (evalKind === 'audio') {
             const wavPath = path.join(outputDir, 'narration.wav');
             if (!fs.existsSync(wavPath) || fs.statSync(wavPath).size < 1000) return { passed: false, score: 0, failureReason: 'Missing or tiny narration.wav' };
-            const r = spawnSync('python', [
+            const pyBin = this.dependencyManager?.getPythonBinary ? this.dependencyManager.getPythonBinary() : resolvePythonBinary();
+            const r = spawnSync(pyBin, [
                 '-c',
                 `import json, sys, wave; w=wave.open(sys.argv[1],'r'); dur=w.getnframes()/float(w.getframerate()); print(json.dumps({'sr':w.getframerate(),'dur':round(dur,2)}))`,
                 wavPath

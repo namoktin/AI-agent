@@ -150,7 +150,7 @@ Return STRICT JSON ONLY:
                 language: 'python',
                 entrypoint: 'impl.py',
                 evaluatorKind: 'video',
-                manifest: { binaries: ['python', 'ffmpeg', 'ffprobe'], pythonPackages: ['PIL', 'wave'], npmPackages: [] },
+                manifest: { binaries: ['python', 'ffmpeg'], pythonPackages: ['PIL', 'wave'], npmPackages: [] },
                 candidateSolutions: [
                     { name: 'FFmpeg + Pillow Slides + Local WAV Narration/Music + SRT Subtitles', language: 'python', dependencies: ['ffmpeg', 'ffprobe', 'PIL', 'wave'], compatibleWithHost: Boolean(env.cmds.ffmpeg && env.pyLibs.PIL), license: 'LGPL/MIT', securityRisk: 'low' },
                     { name: 'MoviePy Pipeline', language: 'python', dependencies: ['moviepy'], compatibleWithHost: Boolean(env.pyLibs.moviepy), license: 'MIT', securityRisk: 'low' },

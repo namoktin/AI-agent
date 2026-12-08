@@ -5,7 +5,124 @@
  * with zero GAIA hardcoding and 4 abstract core synthesis principles.
  */
 
+const fs = require('fs');
+const path = require('path');
 const { SMART_MODEL, SMART_FALLBACKS, FAST_MODELS } = require('../../services/llm_client');
+
+/**
+ * v6 Anti-Fabrication Ground Truth Reader:
+ * Collect real file contents directly from disk (READ_FILE ground truth) for any files
+ * created/modified during tool execution so FinalSynthesis never fabricates or rewrites code
+ * differently from what actually exists on disk.
+ */
+function collectVerifiedDiskFilesForSynthesis(conversationContents = [], baseDir = process.cwd(), maxTotalChars = 14000) {
+    const candidatePaths = new Set();
+    const turns = Array.isArray(conversationContents) ? conversationContents : [];
+    for (const turn of turns) {
+        if (!turn || !Array.isArray(turn.parts)) continue;
+        for (const p of turn.parts) {
+            if (p.functionCall) {
+                const fnName = String(p.functionCall.name || '').toUpperCase();
+                const args = p.functionCall.args || {};
+                if (['WRITE_FILE', 'EDIT_FILE', 'CREATE_FILE', 'PATCH_FILE', 'APPEND_FILE', 'READ_FILE'].includes(fnName)) {
+                    const fp = args.filePath || args.path || args.file || args.filename;
+                    if (typeof fp === 'string' && fp.trim()) candidatePaths.add(fp.trim());
+                }
+            }
+            if (p.functionResponse) {
+                const resp = p.functionResponse.response;
+                let d = resp?.data || resp?.content || resp;
+                if (typeof d === 'string') {
+                    try {
+                        const parsed = JSON.parse(d);
+                        if (parsed && typeof parsed === 'object') d = parsed;
+                    } catch (_) {
+                        // Also extract explicit file path mentions like "Path: /abs/file.js" or "saved to ..."
+                        const pm = d.match(/(?:path|filePath|fullPath|saved\s+to)\s*[:=]\s*["']?([^\r\n"',}]+?\.(?:js|ts|py|json|md|html|css|sh|sql))["']?/i);
+                        if (pm && pm[1]) candidatePaths.add(pm[1].trim());
+                    }
+                }
+                if (d && typeof d === 'object') {
+                    const inner = (d.data && typeof d.data === 'object') ? d.data : d;
+                    for (const key of ['fullPath', 'savedPath', 'filePath', 'path', 'file']) {
+                        const fp = inner[key] || d[key];
+                        if (typeof fp === 'string' && fp.trim()) candidatePaths.add(fp.trim());
+                    }
+                    if (Array.isArray(inner.artifacts || d.artifacts)) {
+                        for (const art of (inner.artifacts || d.artifacts)) {
+                            if (typeof art === 'string' && art.trim()) candidatePaths.add(art.trim());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    const verifiedFiles = [];
+    const seenAbs = new Set();
+    let usedChars = 0;
+    const textExtRe = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|json|md|txt|html|css|sh|yaml|yml|toml|sql|c|cpp|h|java|go|rs)$/i;
+    const defaultOutputRoot = process.env.OUTPUT_DIR
+        ? path.resolve(process.env.OUTPUT_DIR)
+        : (process.platform === 'win32' ? path.resolve('C:\\Users\\Nam\\Desktop\\gemini') : path.resolve(baseDir || process.cwd(), 'output', 'gemini'));
+
+    const resolveExistingDiskPath = (rawPath) => {
+        if (path.isAbsolute(rawPath)) {
+            return fs.existsSync(rawPath) ? rawPath : null;
+        }
+        const roots = [
+            baseDir || process.cwd(),
+            path.resolve(baseDir || process.cwd(), 'output', 'sandbox_workspace'),
+            path.resolve(baseDir || process.cwd(), 'output', 'artifacts'),
+            defaultOutputRoot
+        ];
+        // Include newest YYYY-MM-DD folders inside defaultOutputRoot (matches server_context.resolvePath)
+        try {
+            if (fs.existsSync(defaultOutputRoot)) {
+                const dateDirs = fs.readdirSync(defaultOutputRoot).sort().reverse().slice(0, 5);
+                for (const dd of dateDirs) {
+                    roots.push(path.join(defaultOutputRoot, dd));
+                }
+            }
+        } catch (_) {}
+        for (const r of roots) {
+            const cand = path.resolve(r, rawPath);
+            if (fs.existsSync(cand)) return cand;
+        }
+        return null;
+    };
+
+    for (const rawPath of candidatePaths) {
+        if (usedChars >= maxTotalChars) break;
+        const absPath = resolveExistingDiskPath(rawPath);
+        if (!absPath || seenAbs.has(absPath)) continue;
+        seenAbs.add(absPath);
+        try {
+            const st = fs.statSync(absPath);
+            if (!st.isFile() || st.size === 0 || st.size > 120000) continue;
+            if (!textExtRe.test(absPath)) continue;
+            const content = fs.readFileSync(absPath, 'utf8');
+            const remaining = maxTotalChars - usedChars;
+            const snippet = content.length > remaining ? `${content.slice(0, remaining)}\n...[truncated]` : content;
+            usedChars += snippet.length;
+            verifiedFiles.push({
+                requestedPath: rawPath,
+                absPath,
+                bytes: st.size,
+                content: snippet
+            });
+        } catch (_) {}
+    }
+
+    if (verifiedFiles.length === 0) {
+        return { files: [], block: '' };
+    }
+
+    const block = verifiedFiles
+        .map(f => `[VERIFIED DISK FILE (READ_FILE GROUND TRUTH): ${f.requestedPath} (${f.bytes} bytes)]\n\`\`\`\n${f.content}\n\`\`\``)
+        .join('\n\n');
+    return { files: verifiedFiles, block };
+}
 
 /**
  * General formatting sanitizer: strips stray markdown code fences (```json, ```)
@@ -81,7 +198,10 @@ FINAL ANSWER: [YOUR ANSWER]`;
 ${targetQuestion}
 """
 
-Dựa trên toàn bộ kết quả tra cứu và công cụ đã thực thi ở trên, hãy tổng hợp và trình bày bản báo cáo/giải pháp kỹ thuật hoàn chỉnh, chi tiết từ đầu đến cuối theo chuẩn Markdown (bao gồm đầy đủ các đề mục ###, bảng số liệu định lượng, phân tích kỹ thuật, và toàn bộ mã nguồn script/pipeline nếu có) để bàn giao trực tiếp cho người dùng.`;
+QUY TẮC CHỐNG BỊA MÃ NGUỒN (BẮT BUỘC):
+- Nếu mục [VERIFIED DISK FILE (READ_FILE GROUND TRUTH)] xuất hiện ở trên, mọi đoạn mã nguồn trích dẫn trong báo cáo BẮT BUỘC phải khớp nguyên văn với tệp thật trên đĩa. TUYỆT ĐỐI KHÔNG tự viết lại hoặc thay đổi mã nguồn khác với tệp thật.
+
+Dựa trên toàn bộ kết quả tra cứu và công cụ đã thực thi ở trên, hãy tổng hợp và trình bày bản báo cáo/giải pháp kỹ thuật hoàn chỉnh, chi tiết từ đầu đến cuối theo chuẩn Markdown (bao gồm đầy đủ các đề mục ###, bảng số liệu định lượng, phân tích kỹ thuật, và toàn bộ mã nguồn script/pipeline chính xác từ tệp thật nếu có) để bàn giao trực tiếp cho người dùng.`;
 }
 
 /**
@@ -101,12 +221,42 @@ async function runFinalSynthesis(orchestrator, {
     let finSlot = null;
     let finModel = 'gemini-3.5-flash';
     let text = currentText || '';
+    const SYNTHESIS_TIMEOUT_MS = Math.min(
+        30000,
+        Math.max(5000, Number(payload?.context?.synthesisTimeoutMs || orchestrator?.config?.synthesisTimeoutMs || 30000))
+    );
+    const rawEvidencePreview = typeof orchestrator._extractAllToolEvidence === 'function'
+        ? orchestrator._extractAllToolEvidence(conversationContents)
+        : '';
+    const buildAbortFallbackText = () => {
+        if (currentText && currentText.trim()) return currentText.trim();
+        if (rawEvidencePreview && rawEvidencePreview.trim()) return rawEvidencePreview.slice(-12000).trim();
+        return '';
+    };
+
+    // v6 Disconnect Guard: if client already disconnected, return raw tool output immediately without synthesis
+    if (externalSignal?.aborted) {
+        orchestrator.log(`🔌 [FinalSynthesis AbortGuard] Client đã ngắt kết nối -> trả ngay tool output gốc, không chạy synthesis.`);
+        return {
+            quotaDeferred: false,
+            clientAborted: true,
+            text: sanitizeFinalAnswerFormatting(buildAbortFallbackText()),
+            finModel: payload?.context?.model || modelName || 'aborted'
+        };
+    }
 
     try {
         const store = orchestrator.asyncLocalStorage.getStore();
         const allKeys = (store?.apiKeys && store.apiKeys.length > 0) ? store.apiKeys : (orchestrator.apiKeys || []);
-        const isStrictPinned = Boolean(payload?.context?.strictPinnedModel && (payload?.context?.model || modelName));
-        const strictPinnedTarget = isStrictPinned ? (payload?.context?.model || modelName) : null;
+        const candidatePinModel = payload?.context?.model || modelName || orchestrator?.defaultModel || process.env.GEMINI_MODEL || '';
+        const isWeakModelMode = Boolean(
+            payload?.context?.weakModelMode === true
+            || process.env.WEAK_MODEL_MODE === 'true'
+            || /-lite\b/i.test(String(candidatePinModel))
+            || /-lite\b/i.test(String(process.env.GEMINI_MODEL || ''))
+        );
+        const isStrictPinned = Boolean((payload?.context?.strictPinnedModel || isWeakModelMode) && candidatePinModel);
+        const strictPinnedTarget = isStrictPinned ? candidatePinModel : null;
         const smartPool = isStrictPinned
             ? []
             : (Array.isArray(SMART_FALLBACKS) && SMART_FALLBACKS.length > 0 ? SMART_FALLBACKS : [SMART_MODEL]);
@@ -148,7 +298,7 @@ async function runFinalSynthesis(orchestrator, {
                 estimatedTokens: 1500,
                 model: finModel,
                 priority: 1,
-                maxDuration: orchestrator?.config?.timeout || 600000
+                maxDuration: SYNTHESIS_TIMEOUT_MS
             });
         }
 
@@ -171,20 +321,30 @@ async function runFinalSynthesis(orchestrator, {
 
         const targetQuestion = (typeof payload === 'string' ? payload : (payload.userRequest || payload.task || '')).slice(0, 2000);
         const summaryPromptText = buildSynthesisPrompt(targetQuestion, isBenchmarkOrFactual);
-        const rawEvidenceText = orchestrator._extractAllToolEvidence(conversationContents);
+        const rawEvidenceText = rawEvidencePreview || orchestrator._extractAllToolEvidence(conversationContents);
         const evidenceText = rawEvidenceText.length > 26000 ? rawEvidenceText.slice(-26000) : rawEvidenceText;
+        const verifiedDisk = collectVerifiedDiskFilesForSynthesis(conversationContents, orchestrator.baseDir || process.cwd(), 14000);
+        if (verifiedDisk.files.length > 0) {
+            orchestrator.log(`📄 [FinalSynthesis READ_FILE GroundTruth] Đã đọc ${verifiedDisk.files.length} tệp thật từ đĩa trước khi tổng hợp báo cáo.`);
+        }
         const initialMediaParts = Array.isArray(conversationContents?.[0]?.parts)
             ? conversationContents[0].parts.filter(p => p && p.inlineData)
             : [];
+        const evidenceSections = [];
+        if (evidenceText) {
+            evidenceSections.push(`DỮ LIỆU THỰC CHỨNG THU THẬP TỪ CÔNG CỤ (EVIDENCE COLLECTED):\n${evidenceText}`);
+        }
+        if (verifiedDisk.block) {
+            evidenceSections.push(`MÃ NGUỒN THẬT TRÊN ĐĨA (VERIFIED READ_FILE GROUND TRUTH — KHÔNG ĐƯỢC VIẾT LẠI KHÁC TỆP NÀY):\n${verifiedDisk.block}`);
+        }
+        evidenceSections.push(summaryPromptText);
         const finalContents = [
             {
                 role: 'user',
                 parts: [
                     ...initialMediaParts,
                     {
-                        text: evidenceText
-                            ? `DỮ LIỆU THỰC CHỨNG THU THẬP TỪ CÔNG CỤ (EVIDENCE COLLECTED):\n${evidenceText}\n\n${summaryPromptText}`
-                            : summaryPromptText
+                        text: evidenceSections.join('\n\n')
                     }
                 ]
             }
@@ -194,8 +354,8 @@ async function runFinalSynthesis(orchestrator, {
         // FinalSynthesis strips `tools`, so it MUST NEVER inherit the developer agent's tool-forcing systemInstruction
         // (which commands "MUST call WEB_SEARCH / READ_URL / RUN_CODE" and causes Gemini 3.x to emit malformed tool calls).
         const synthesisSystemPrompt = isBenchmarkOrFactual
-            ? 'You are a precision Final Synthesis & Verification specialist. All tool calls have already completed and their outputs are provided above. NEVER attempt to invoke any tool or function call. Synthesize the exact, concise, verified answer strictly from the collected evidence and format constraints, ending with: FINAL ANSWER: [YOUR ANSWER]'
-            : 'You are a Final Synthesis technical writer. All tool calls have already completed and their outputs are provided above. NEVER attempt to invoke any tool or function call. Produce the complete, well-structured final deliverable directly from the collected evidence.';
+            ? 'You are a precision Final Synthesis & Verification specialist. All tool calls have already completed and their outputs are provided above. NEVER attempt to invoke any tool or function call. If [VERIFIED DISK FILE (READ_FILE GROUND TRUTH)] blocks are provided, quote code verbatim from disk without altering it. Synthesize the exact, concise, verified answer strictly from the collected evidence and format constraints, ending with: FINAL ANSWER: [YOUR ANSWER]'
+            : 'You are a Final Synthesis technical writer. All tool calls have already completed and their outputs are provided above. NEVER attempt to invoke any tool or function call. If [VERIFIED DISK FILE (READ_FILE GROUND TRUTH)] blocks are provided, you MUST quote code verbatim from those real disk files and NEVER fabricate or rewrite code differently from disk. Produce the complete, well-structured final deliverable directly from the collected evidence.';
 
         const finalizeBody = {
             contents: finalContents,
@@ -239,7 +399,7 @@ async function runFinalSynthesis(orchestrator, {
                             modelName: candidateSmart,
                             requestBody: smartFinalizeBody,
                             externalSignal,
-                            timeoutMs: 45000,
+                            timeoutMs: SYNTHESIS_TIMEOUT_MS,
                             useCustomAi: isUsingCustomAi,
                             maxApiRetries: 0
                         });
@@ -273,6 +433,10 @@ async function runFinalSynthesis(orchestrator, {
                         }
                         orchestrator.log(`⚠️ [Hybrid Routing] [${candidateSmart}] Key #${keyObj.index + 1} HTTP ${finRes?.status} (${isTrueDaily ? 'Daily RPD -> 60m cooldown' : 'RPM -> 55s cooldown'}). Quét key tiếp theo...`);
                     } catch (sErr) {
+                        if (externalSignal?.aborted || sErr?.name === 'AbortError') {
+                            orchestrator.log(`🔌 [FinalSynthesis AbortGuard] Client ngắt kết nối trong Tier 1 -> trả tool output ngay.`);
+                            return { quotaDeferred: false, clientAborted: true, text: sanitizeFinalAnswerFormatting(buildAbortFallbackText()), finModel };
+                        }
                         smartTimeouts++;
                         if (orchestrator.modelRouter?.recordModelKeyCooldown) {
                             orchestrator.modelRouter.recordModelKeyCooldown(candidateSmart, keyObj.key, 90000);
@@ -299,11 +463,15 @@ async function runFinalSynthesis(orchestrator, {
                     thinkingConfig: { thinkingLevel: 'MEDIUM' }
                 }
             };
+            if (externalSignal?.aborted) {
+                orchestrator.log(`🔌 [FinalSynthesis AbortGuard] Client ngắt kết nối trước Tier 2 -> trả tool output ngay.`);
+                return { quotaDeferred: false, clientAborted: true, text: sanitizeFinalAnswerFormatting(buildAbortFallbackText()), finModel };
+            }
             finRes = await orchestrator._callModelApi({
                 modelName: finModel,
                 requestBody: tier2Body,
                 externalSignal,
-                timeoutMs: orchestrator?.config?.timeout || 600000,
+                timeoutMs: SYNTHESIS_TIMEOUT_MS,
                 useCustomAi: isUsingCustomAi,
                 context: payload?.context
             });
@@ -318,6 +486,10 @@ async function runFinalSynthesis(orchestrator, {
             let finAttempts = 0;
             const maxFinAttempts = Math.max(allKeys.length || 4, 4);
             while (!finRes.ok && (finRes.status === 429 || finRes.status === 503) && finAttempts < maxFinAttempts) {
+                if (externalSignal?.aborted) {
+                    orchestrator.log(`🔌 [FinalSynthesis AbortGuard] Client ngắt kết nối -> dừng retry và trả ngay tool output.`);
+                    return { quotaDeferred: false, clientAborted: true, text: sanitizeFinalAnswerFormatting(buildAbortFallbackText()), finModel };
+                }
                 finAttempts++;
                 const curKey = orchestrator.getEffectiveApiKey();
                 if (orchestrator.modelRouter?.recordQuotaError) {
@@ -344,11 +516,14 @@ async function runFinalSynthesis(orchestrator, {
                         orchestrator.rotateApiKey(finModel);
                     }
                     await new Promise(r => setTimeout(r, 800));
+                    if (externalSignal?.aborted) {
+                        return { quotaDeferred: false, clientAborted: true, text: sanitizeFinalAnswerFormatting(buildAbortFallbackText()), finModel };
+                    }
                     finRes = await orchestrator._callModelApi({
                         modelName: finModel,
                         requestBody: retryBody,
                         externalSignal,
-                        timeoutMs: orchestrator?.config?.timeout || 600000,
+                        timeoutMs: SYNTHESIS_TIMEOUT_MS,
                         useCustomAi: isUsingCustomAi,
                         maxApiRetries: 0,
                         context: payload?.context
@@ -364,11 +539,14 @@ async function runFinalSynthesis(orchestrator, {
                     const curKeyIdx = store ? store.currentKeyIndex : orchestrator.currentKeyIndex;
                     orchestrator.log(`🔄 Thử lại finalize với API Key dự phòng #${curKeyIdx + 1}...`);
                 }
+                if (externalSignal?.aborted) {
+                    return { quotaDeferred: false, clientAborted: true, text: sanitizeFinalAnswerFormatting(buildAbortFallbackText()), finModel };
+                }
                 finRes = await orchestrator._callModelApi({
                     modelName: finModel,
                     requestBody: retryBody,
                     externalSignal,
-                    timeoutMs: orchestrator?.config?.timeout || 600000,
+                    timeoutMs: SYNTHESIS_TIMEOUT_MS,
                     useCustomAi: isUsingCustomAi,
                     maxApiRetries: 0,
                     context: payload?.context
@@ -396,7 +574,7 @@ async function runFinalSynthesis(orchestrator, {
                         modelName: fallbackModel,
                         requestBody: retryBody,
                         externalSignal,
-                        timeoutMs: orchestrator?.config?.timeout || 600000,
+                        timeoutMs: SYNTHESIS_TIMEOUT_MS,
                         useCustomAi: isUsingCustomAi,
                         maxApiRetries: 0
                     });
@@ -435,6 +613,15 @@ async function runFinalSynthesis(orchestrator, {
             text = extractedFinText;
         }
     } catch (finErr) {
+        if (externalSignal?.aborted || finErr?.name === 'AbortError') {
+            orchestrator.log(`🔌 [FinalSynthesis AbortGuard] Ngắt kết nối (${finErr.message}) -> trả ngay tool output, không retry.`);
+            return {
+                quotaDeferred: false,
+                clientAborted: true,
+                text: sanitizeFinalAnswerFormatting(buildAbortFallbackText()),
+                finModel
+            };
+        }
         orchestrator.log(`⚠️ Finalize note: ${finErr.message}`);
     } finally {
         if (finSlot && orchestrator.modelRouter && typeof orchestrator.modelRouter.releaseDispatchSlot === 'function') {
@@ -448,5 +635,6 @@ async function runFinalSynthesis(orchestrator, {
 module.exports = {
     sanitizeFinalAnswerFormatting,
     buildSynthesisPrompt,
+    collectVerifiedDiskFilesForSynthesis,
     runFinalSynthesis
 };
