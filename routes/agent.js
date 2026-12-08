@@ -952,6 +952,77 @@ function registerAgentRoutes(app, ctx) {
             res.status(500).json({ success: false, error: err.message });
         }
     });
+
+    // =========================================================================
+    // AUTONOMOUS CAPABILITY ACQUISITION ENGINE ROUTES (/api/v2/capabilities/*)
+    // =========================================================================
+    app.get('/api/v2/capabilities', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const skills = globalOrchestrator.capabilityEngine.listAcquiredSkills({
+                status: req.query.status || null,
+                tenantId: req.query.tenantId || req.headers['x-tenant-id'] || null
+            });
+            res.json({ success: true, count: skills.length, skills });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/v2/capabilities/acquire', async (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const userRequest = String(req.body?.task || req.body?.userRequest || '').trim();
+            if (!userRequest) return res.status(400).json({ success: false, error: 'task is required' });
+            const out = await globalOrchestrator.capabilityEngine.acquireAndExecute({
+                userRequest,
+                taskInputs: req.body?.inputs || null,
+                tenantId: String(req.body?.tenantId || req.headers['x-tenant-id'] || 'default'),
+                permissions: Array.isArray(req.body?.permissions) ? req.body.permissions : undefined,
+                useLlm: req.body?.useLlm !== false
+            });
+            res.json({ success: out.status === 'ACTIVE', ...out });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/v2/capabilities/:skillId/rollback', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const rec = globalOrchestrator.capabilityEngine.rollbackSkillVersion(
+                req.params.skillId,
+                req.body?.targetVersion || null,
+                req.body?.reason || 'Manual API rollback'
+            );
+            res.json({ success: true, skill: rec });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/v2/capabilities/memory', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const episodes = globalOrchestrator.capabilityEngine.retrieveCapabilityMemory({
+                capabilityName: req.query.capabilityName || null,
+                query: req.query.q || ''
+            });
+            res.json({ success: true, count: episodes.length, episodes });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.get('/api/v2/capabilities/audit', (req, res) => {
+        try {
+            const { globalOrchestrator } = getOrchestrator();
+            const logs = globalOrchestrator.capabilityEngine.sandbox.readAuditLogs(Number(req.query.limit || 50));
+            res.json({ success: true, count: logs.length, logs });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
 }
 
 module.exports = { registerAgentRoutes };

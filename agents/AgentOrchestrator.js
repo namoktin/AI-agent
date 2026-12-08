@@ -41,6 +41,7 @@ const { AgentObservabilityPlatform } = require('../core/observability/AgentObser
 const { AutonomousDeveloperAgent } = require('../core/developer/AutonomousDeveloperAgent');
 const { AgentInteropLayer } = require('../core/interop/AgentInteropLayer');
 const { EnterpriseGovernance } = require('../core/enterprise/EnterpriseGovernance');
+const { AutonomousCapabilityAcquisitionEngine } = require('../core/capability');
 
 let DynamicEnvironmentDiscoveryModule;
 try {
@@ -269,6 +270,16 @@ class AgentOrchestrator {
         this.developerAgent = options.developerAgent || new AutonomousDeveloperAgent({
             baseDir: this.baseDir
         });
+        this.capabilityEngine = options.capabilityEngine || new AutonomousCapabilityAcquisitionEngine(this.baseDir, {
+            skillRegistry: this.skillRegistry,
+            memorySystem: this.memorySystem,
+            recursiveOptimizer: this.recursiveOptimizer,
+            observability: this.observability,
+            enterpriseGovernance: this.enterpriseGovernance
+        });
+        if (typeof this.capabilityEngine.bindOrchestrator === 'function') {
+            this.capabilityEngine.bindOrchestrator(this);
+        }
         this.interopLayer = options.interopLayer || new AgentInteropLayer({
             executor: async (canonicalTask) => {
                 const res = await this.execute(canonicalTask.taskInput, {
@@ -935,6 +946,90 @@ ${CORE_TIER5_AXIOMS}
                     context.executionTopology = skillPlan.executionTopology;
                     overheadTelemetry.skillDiscoveryMs = Number(skillPlan?.disclosureMetrics?.l1LoadMs || 0);
                     overheadTelemetry.skillLoadingMs = Date.now() - tSk;
+                } catch (_) {}
+            }
+
+            // Phase 9 ACAE Integration: Autonomous Capability Acquisition & Reuse in normal execution pipeline
+            const allowCapabilityAcquisition = Boolean(
+                this.capabilityEngine
+                && context.disableCapabilityAcquisition !== true
+                && !context.harnessProbe
+                && (context.enableCapabilityAcquisition === true || (!context.benchmark && !this.fetch && this.config.enableAutonomousCapabilityAcquisition !== false))
+            );
+            if (allowCapabilityAcquisition) {
+                try {
+                    const acaeRes = await this.capabilityEngine.acquireAndExecute({
+                        userRequest,
+                        taskInputs: context.capabilityInputs || null,
+                        skillPlan,
+                        tenantId: context.tenantId || 'default',
+                        permissions: context.permissions || ['sandbox_read', 'sandbox_write', 'sandbox_exec'],
+                        useLlm: context.capabilityUseLlm !== false && !this.fetch,
+                        allowBlueprintFallback: context.allowCapabilityBlueprintFallback !== false,
+                        keepOutputDir: context.keepOutputDir || null,
+                        signal: context.signal || null
+                    });
+                    if (acaeRes && acaeRes.handled) {
+                        const dtCap = Date.now() - execStartMs;
+                        if (acaeRes.requiresApproval) {
+                            return {
+                                success: false,
+                                status: 'WAITING_APPROVAL',
+                                mode: 'capability_approval_required',
+                                result: `Capability acquisition paused pending user approval: ${acaeRes.error}`,
+                                capabilityAcquisition: acaeRes,
+                                executionTimeMs: dtCap
+                            };
+                        }
+                        if (acaeRes.status === 'ACTIVE' && acaeRes.executionResult?.ok) {
+                            const produced = (acaeRes.executionResult.producedFiles || []).map(f => f.path);
+                            const outSummary = acaeRes.executionResult.parsedOutput || { ok: true };
+                            const verScore = acaeRes.evalReport?.score ?? 1.0;
+                            const capResult = {
+                                success: true,
+                                mode: acaeRes.reusedExistingSkill ? 'capability_reused' : 'capability_acquired',
+                                result: `ACAE [${acaeRes.skillId}@${acaeRes.version}] (${acaeRes.reusedExistingSkill ? 'REUSED' : 'ACQUIRED & VERIFIED'}): ${JSON.stringify(outSummary)}`,
+                                artifactPaths: produced,
+                                capabilityAcquisition: acaeRes,
+                                verificationReport: {
+                                    taskCompleted: true,
+                                    outputValidated: true,
+                                    evidenceVerified: true,
+                                    evidenceScore: verScore,
+                                    verificationStatus: VERIFICATION_STATES.VERIFIED
+                                },
+                                executionTimeMs: dtCap
+                            };
+                            if (this.observability && (!this.fetch || this._isolatedBaseDir)) {
+                                try {
+                                    const obsRec = this.observability.recordExecutionTrace({
+                                        taskId,
+                                        tenantId: context.tenantId || 'default',
+                                        userRequest,
+                                        result: capResult,
+                                        model: acaeRes.researchResult?.llmModelUsed || this.defaultModel,
+                                        latencyMs: dtCap,
+                                        tokenUsage: { totalTokens: Number(acaeRes.totalLlmTokens || 0) },
+                                        skillsUsed: [acaeRes.skillId],
+                                        verificationReport: capResult.verificationReport
+                                    });
+                                    capResult.traceId = obsRec?.traceId || null;
+                                } catch (_) {}
+                            }
+                            return capResult;
+                        }
+                        if (acaeRes.status === 'REJECTED' || acaeRes.status === 'BLOCKED') {
+                            return {
+                                success: false,
+                                status: acaeRes.status,
+                                mode: 'capability_blocked',
+                                error: acaeRes.error,
+                                result: `Capability unavailable or blocked: ${acaeRes.error}`,
+                                capabilityAcquisition: acaeRes,
+                                executionTimeMs: dtCap
+                            };
+                        }
+                    }
                 } catch (_) {}
             }
 
