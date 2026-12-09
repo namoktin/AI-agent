@@ -1,0 +1,42 @@
+{
+  "timestamp": "2026-12-09T04:15:09.516Z",
+  "platform": "win32",
+  "nodeVersion": "v22.21.0",
+  "ttsProvider": "google",
+  "keylessServerLive": {
+    "geminiKeyConfigured": false,
+    "addTaskSuccess": true,
+    "createdTaskTitle": "Live keyless task v6.1",
+    "briefingSuccess": true,
+    "briefingOpenTasks": 1,
+    "integrationsSuccess": true,
+    "gmailStatus": "GOOGLE_OAUTH_NOT_CONFIGURED",
+    "calendarStatus": "GOOGLE_OAUTH_NOT_CONFIGURED",
+    "messagingStatus": "MESSAGE_NOT_CONFIGURED",
+    "googleStatusEndpoint": "GOOGLE_OAUTH_NOT_CONFIGURED",
+    "gmailInboxHttpStatus": 503,
+    "gmailInboxCode": "GOOGLE_OAUTH_NOT_CONFIGURED",
+    "calendarTodayHttpStatus": 503,
+    "calendarTodayCode": "GOOGLE_OAUTH_NOT_CONFIGURED",
+    "messageHttpStatus": 503,
+    "messageCode": "MESSAGE_NOT_CONFIGURED",
+    "messageSent": false
+  },
+  "withKeyServerLive": {
+    "geminiKeyConfigured": true,
+    "integrationsSuccess": true,
+    "gmailStatus": "GOOGLE_OAUTH_NOT_CONFIGURED",
+    "calendarStatus": "GOOGLE_OAUTH_NOT_CONFIGURED",
+    "messagingStatus": "MESSAGE_NOT_CONFIGURED",
+    "googleStatusEndpoint": "GOOGLE_OAUTH_NOT_CONFIGURED",
+    "simpleQuestionLive": {
+      "success": true,
+      "mode": "simple_fast_path",
+      "answer": "The capital of France is Paris.",
+      "promptTokens": 15,
+      "latencyMs": 1242,
+      "qualityScore": 95,
+      "verificationStatus": "NOT_REQUIRED"
+    }
+  }
+}

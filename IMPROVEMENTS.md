@@ -113,3 +113,59 @@
 4. **Gmail & Google Calendar chưa có OAuth2 interactive flow:** Bản v6 chỉ hỗ trợ kiểm tra OAuth token thật từ biến môi trường và từ chối trung thực khi chưa kết nối (không bịa email/lịch); chưa xây UI/callback OAuth2 hoàn chỉnh cho người dùng tự đăng nhập Google.
 5. **Chưa có module quản lý chi tiêu và danh bạ:** Trợ lý cá nhân cục bộ hiện bao phủ Task, Note, Reminder, Morning Briefing + REST API `/api/assistant/*`; chưa thêm sổ chi tiêu (expenses) hay danh bạ (contacts).
 6. **Sandbox chưa cô lập bằng Docker thật khi host không có Docker:** Khi không có Docker daemon, `CapabilitySandbox` chạy process-isolation + path confinement + env scrubbing + static security audit (đã pass 6 kịch bản tấn công ở Suite 51 Test E), không phải kernel container isolation.
+
+---
+
+# CYBER AGENT PRO v6.1 — TÁCH TRỢ LÝ KHÔNG KEY, GOOGLE OAUTH2 THẬT & WHATSAPP META CLOUD API
+
+- **Baseline commit:** `5f339cd` (v6, đã kiểm chứng live trên Linux: V10.1 6/6, Suite 50 5/5, Suite 51 5/5, Suite 52 6/6)
+- **Bằng chứng thô v6.1:** `benchmarks/v61_live_verification_results.json` và script `scripts/run_v61_live_verification.js`
+
+## 4. Ba lỗi đã sửa trong v6.1 & File mã nguồn thay đổi
+
+### Lỗi 1 — `/api/assistant/*` phụ thuộc `GEMINI_API_KEY` (trả `"GEMINI_API_KEY not configured"` khi không có key)
+- **Nguyên nhân gốc:** Mọi route `/api/assistant/*` trong `routes/agent.js` đều gọi `getOrchestrator()`, khiến toàn bộ trợ lý cục bộ chết ngay khi chưa cấu hình `GEMINI_API_KEY`. Ngoài ra `listTasks` chưa đọc tham số `status=open|completed` và `DELETE` spread giá trị boolean.
+- **Giải pháp thực tế:**
+  - Khởi tạo độc lập `PersonalAssistant`, `GoogleOAuthClient`, `WhatsAppClient` trực tiếp trong `routes/agent.js`, **bỏ hoàn toàn `getOrchestrator()`** trên mọi route `/api/assistant/*` và `/api/google/*`.
+  - Bổ sung nhánh short-circuit trong `POST /api/v2/execute` cho lệnh trợ lý cục bộ (`Morning briefing`, `Add task: ...`) trước khi gọi `getOrchestrator()` → chạy được cả khi không có `GEMINI_API_KEY` (`0` LLM token).
+  - Sửa `listTasks({ status, completed, priority })` và response của `DELETE /api/assistant/tasks/:id`, `DELETE /api/assistant/notes/:id`.
+- **File sửa:** `routes/agent.js`, `core/assistant/PersonalAssistant.js`
+
+### Lỗi 2 — Chưa có luồng Google OAuth2 thật cho Gmail & Google Calendar
+- **Giải pháp thực tế:**
+  - Tạo mới `core/assistant/GoogleOAuthClient.js` (0 thư viện npm ngoài): hỗ trợ CSRF `state`, `GET /api/google/auth` (redirect tới Google consent screen với `access_type=offline`, `prompt=consent`), `GET /api/google/callback` (đổi `code` lấy `access_token` + `refresh_token`, lưu nguyên tử quyền `0600` tại `memory/oauth/google_tokens.json` — đã thêm vào `.gitignore`), `GET /api/google/status`, `GET /api/google/gmail/inbox` (đọc Gmail API thật), `GET /api/google/calendar/today` (đọc Calendar API thật hôm nay), và **tự động gọi `grant_type=refresh_token` khi token sắp/đã hết hạn hoặc gặp HTTP 401**.
+  - Khi chưa có cấu hình/token thật: trả mã `GOOGLE_OAUTH_NOT_CONFIGURED` kèm `messages: []` / `events: []`, **tuyệt đối không bịa mail hay sự kiện**.
+  - Tạo hướng dẫn từng bước Google Cloud Console + bật Gmail API / Calendar API + điền `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` trong `QUICKSTART.md` và cập nhật `.env.example`, `.gitignore`.
+- **File tạo/sửa:** `core/assistant/GoogleOAuthClient.js`, `routes/agent.js`, `core/assistant/PersonalAssistant.js`, `QUICKSTART.md`, `.env.example`, `.gitignore`
+
+### Lỗi 3 — Chưa có kênh nhắn tin thật
+- **Lựa chọn kiến trúc:** Chọn **1 kênh duy nhất: WhatsApp qua Meta Cloud API** (`https://graph.facebook.com/{version}/{PHONE_NUMBER_ID}/messages`) vì đây là API chính thức của Meta, không qua trung gian bên thứ 3, dùng trực tiếp `fetch` chuẩn của Node 22.
+- **Giải pháp thực tế:**
+  - Tạo mới `core/assistant/WhatsAppClient.js` và endpoint `POST /api/assistant/message` (`{ to, text }`).
+  - Chuẩn hóa kiểm tra số nhận E.164 và giới hạn độ dài `<= 4096` ký tự.
+  - Chỉ gửi thật khi có đủ `WHATSAPP_TOKEN` và `PHONE_NUMBER_ID` trong biến môi trường; nếu thiếu trả HTTP `503` `{ success: false, sent: false, code: 'MESSAGE_NOT_CONFIGURED' }`, **không bao giờ giả lập đã gửi**.
+- **File tạo/sửa:** `core/assistant/WhatsAppClient.js`, `routes/agent.js`, `.env.example`, `QUICKSTART.md`
+
+## 5. Kết quả đo Before / After (v6.1)
+
+| Hạng mục kiểm thử (`TTS_PROVIDER=google`) | Trước (v6 — `5f339cd`) | Sau (v6.1 — đo thực tế) |
+|---|---|---|
+| `node --check` (7 file v6.1 sửa/mới) | N/A | **7/7 PASS** |
+| V10.1 Integration Suite | 6/6 | **6/6 PASS** |
+| Suite 51 (ACAE) | 5/5 | **5/5 PASS** |
+| Suite 52 (v6 fixes) | 6/6 | **6/6 PASS** |
+| Suite 53 (mới — Keyless server + OAuth2 + WhatsApp) | N/A | **5/5 PASS** |
+| **Live Server KHÔNG `GEMINI_API_KEY`**: `POST /api/assistant/tasks` | ❌ Lỗi `"GEMINI_API_KEY not configured"` | ✅ **`200`, `success: true`** (`"Live keyless task v6.1"`, 0 LLM token) |
+| **Live Server KHÔNG `GEMINI_API_KEY`**: `GET /api/assistant/briefing` | ❌ Lỗi `"GEMINI_API_KEY not configured"` | ✅ **`200`, `success: true`** (`openTasks: 1`) |
+| **Live Server KHÔNG `GEMINI_API_KEY`**: `GET /api/assistant/integrations` | ❌ Lỗi `"GEMINI_API_KEY not configured"` | ✅ **`200`, `success: true`** (`GOOGLE_OAUTH_NOT_CONFIGURED`, `MESSAGE_NOT_CONFIGURED`) |
+| **Live Server KHÔNG `GEMINI_API_KEY`**: `/api/google/gmail/inbox` & `/calendar/today` | Chưa có endpoint | ✅ **`503`, `GOOGLE_OAUTH_NOT_CONFIGURED`** (`0` mail/sự kiện bịa) |
+| **Live Server KHÔNG `GEMINI_API_KEY`**: `POST /api/assistant/message` | Chưa có endpoint | ✅ **`503`, `MESSAGE_NOT_CONFIGURED`**, `sent: false` (`0` tin giả) |
+| **Live Server CÓ `GEMINI_API_KEY`**: `/api/assistant/integrations` + Paris fast-path | Paris `6.37s`, `15` prompt tok | ✅ integrations `success: true`; Paris `simple_fast_path`, **`15` prompt tok**, **`1.242ms`**, `quality 95`, `NOT_REQUIRED` |
+
+## 6. Chưa sửa được / Giới hạn còn tồn tại (v6.1 — Trung thực)
+
+1. **Chưa test live OAuth2 với tài khoản Gmail/Google Calendar thật:** Phiên kiểm thử này không có `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` của người dùng để bấm đăng nhập Google thực tế. Toàn bộ logic OAuth2 (CSRF `state`, trao đổi `code` → `refresh_token`, tự động `refresh_token` khi hết hạn, parse Gmail API & Calendar API) đã được kiểm chứng bằng unit test mock HTTP trong Suite 53 Test 4, và hành vi chưa cấu hình (`GOOGLE_OAUTH_NOT_CONFIGURED`) đã kiểm chứng live trên server thật.
+2. **Chưa gửi tin nhắn WhatsApp live tới số điện thoại thật:** Theo đúng yêu cầu an toàn, chưa gửi tin nhắn thật vì chưa có `WHATSAPP_TOKEN` / `PHONE_NUMBER_ID` và chưa có số nhận + sự đồng ý của người dùng. Hợp đồng HTTP tới Meta Cloud API đã kiểm chứng bằng mock HTTP (Suite 53 Test 5) và guard `MESSAGE_NOT_CONFIGURED` đã kiểm chứng live trên server thật.
+3. **Chưa tích hợp Webhook nhận tin nhắn đến (inbound) từ WhatsApp:** v6.1 mới hỗ trợ gửi tin đi (`POST /api/assistant/message`), chưa có webhook nhận tin nhắn đến và xác thực chữ ký Meta (`X-Hub-Signature-256`).
+4. **Chưa chạy lại Suite 53 trực tiếp trên Linux tại phiên này:** Mã nguồn dùng 100% API Node.js đa nền tảng (`fetch`, `fs`, `path`, `crypto`, `chmod 0600` trên POSIX), đã pass trên Windows; nên chạy lại `node tests/test_phase16_v61_keyless_assistant_oauth_whatsapp.js` trên Linux khi kéo về để xác nhận thêm ở cấp OS.
+

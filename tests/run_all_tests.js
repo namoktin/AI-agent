@@ -57,7 +57,8 @@ const suites = [
     { name: '49. Phase 12 Framework Interop (8 Protocols), Enterprise Multi-Tenant Governance (RBAC + 4 Memory Scopes + Quotas) & Node.js Commercial SDK + SSE', file: 'test_phase12_interop_enterprise_sdk.js' },
     { name: '50. Phase 13 Real DynamicLLMProposer Recursive Harness, Provenance, Identical-Output Guard, Pareto Rollback, Transfer Memory & 4-Split Benchmark CI', file: 'test_phase13_recursive_harness_llm_proposer.js' },
     { name: '51. Phase 14 Autonomous Capability Acquisition Engine (ACAE): Real VideoCreation+ffprobe, Reuse, Broken Skill Recovery, Cross-Domain Composition & Security', file: 'test_phase14_autonomous_capability_acquisition.js' },
-    { name: '52. Phase 15 Cyber Agent Pro v6 Fixes: Linux python3, Simple Fast-Path (<100 tok), Verifier, FinalSynthesis Lock+Anti-Fabrication, Self-Debug+Max-Steps & Local Personal Assistant', file: 'test_phase15_v6_fixes_and_assistant.js' }
+    { name: '52. Phase 15 Cyber Agent Pro v6 Fixes: Linux python3, Simple Fast-Path (<100 tok), Verifier, FinalSynthesis Lock+Anti-Fabrication, Self-Debug+Max-Steps & Local Personal Assistant', file: 'test_phase15_v6_fixes_and_assistant.js' },
+    { name: '53. Phase 16 Cyber Agent Pro v6.1: Keyless Local Personal Assistant (0 GEMINI_API_KEY), Google OAuth2 (Gmail+Calendar+Refresh) & Meta WhatsApp Cloud API', file: 'test_phase16_v61_keyless_assistant_oauth_whatsapp.js' }
 ];
 
 async function runSuite(suite) {

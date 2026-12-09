@@ -56,5 +56,8 @@ memory/harness/token_cost_ledger.json
 memory/harness/optimizer_state.json
 extracted_frames/
 frames/
+memory/oauth/
+memory/personal_assistant/
+*.zip
 
 

@@ -14,6 +14,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { GoogleOAuthClient } = require('./GoogleOAuthClient');
+const { WhatsAppClient } = require('./WhatsAppClient');
 
 function atomicWriteJson(filePath, data) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -39,6 +41,8 @@ class PersonalAssistant {
     constructor(baseDir = process.cwd(), options = {}) {
         this.baseDir = path.resolve(baseDir);
         this.dataPath = path.resolve(options.dataPath || path.join(this.baseDir, 'memory', 'personal_assistant', 'store.json'));
+        this.googleOAuth = options.googleOAuth || new GoogleOAuthClient(this.baseDir, options.googleOAuthOptions || {});
+        this.whatsApp = options.whatsApp || new WhatsAppClient(options.whatsAppOptions || {});
     }
 
     _readStore() {
@@ -55,19 +59,32 @@ class PersonalAssistant {
     }
 
     getExternalIntegrationStatus() {
-        const hasGmailOAuth = Boolean(process.env.GMAIL_OAUTH_ACCESS_TOKEN || process.env.GOOGLE_GMAIL_REFRESH_TOKEN);
-        const hasCalendarOAuth = Boolean(process.env.GCAL_OAUTH_ACCESS_TOKEN || process.env.GOOGLE_CALENDAR_REFRESH_TOKEN);
+        const googleStatus = this.googleOAuth.getStatus();
+        const hasGmailEnv = Boolean(process.env.GMAIL_OAUTH_ACCESS_TOKEN || process.env.GOOGLE_GMAIL_REFRESH_TOKEN);
+        const hasCalendarEnv = Boolean(process.env.GCAL_OAUTH_ACCESS_TOKEN || process.env.GOOGLE_CALENDAR_REFRESH_TOKEN);
+        const gmailConnected = Boolean(googleStatus.connected || hasGmailEnv);
+        const calendarConnected = Boolean(googleStatus.connected || hasCalendarEnv);
+        const whatsappStatus = this.whatsApp.getStatus();
         return {
             gmail: {
-                connected: hasGmailOAuth,
-                status: hasGmailOAuth ? 'OAUTH_CONFIGURED' : 'NOT_CONNECTED_OAUTH_REQUIRED',
-                note: hasGmailOAuth ? 'OAuth token present' : 'Gmail not connected (requires real OAuth; zero fabricated emails).'
+                connected: gmailConnected,
+                status: gmailConnected ? 'OAUTH_CONFIGURED' : 'GOOGLE_OAUTH_NOT_CONFIGURED',
+                authUrl: '/api/google/auth',
+                inboxEndpoint: '/api/google/gmail/inbox',
+                note: gmailConnected
+                    ? `Google OAuth connected (${googleStatus.tokenSource || 'env'}).`
+                    : 'Gmail not connected (requires real Google OAuth via /api/google/auth; zero fabricated emails).'
             },
             calendar: {
-                connected: hasCalendarOAuth,
-                status: hasCalendarOAuth ? 'OAUTH_CONFIGURED' : 'NOT_CONNECTED_OAUTH_REQUIRED',
-                note: hasCalendarOAuth ? 'OAuth token present' : 'Calendar not connected (requires real OAuth; zero fabricated events).'
-            }
+                connected: calendarConnected,
+                status: calendarConnected ? 'OAUTH_CONFIGURED' : 'GOOGLE_OAUTH_NOT_CONFIGURED',
+                authUrl: '/api/google/auth',
+                todayEndpoint: '/api/google/calendar/today',
+                note: calendarConnected
+                    ? `Google OAuth connected (${googleStatus.tokenSource || 'env'}).`
+                    : 'Calendar not connected (requires real Google OAuth via /api/google/auth; zero fabricated events).'
+            },
+            messaging: whatsappStatus
         };
     }
 
@@ -91,9 +108,14 @@ class PersonalAssistant {
         return item;
     }
 
-    listTasks({ completed = null, priority = null } = {}) {
+    listTasks({ status = null, completed = null, priority = null } = {}) {
+        let effectiveCompleted = completed;
+        if (effectiveCompleted === null && status && status !== 'all') {
+            if (status === 'open' || status === 'pending' || status === 'active') effectiveCompleted = false;
+            else if (status === 'completed' || status === 'done') effectiveCompleted = true;
+        }
         return this._readStore().tasks.filter(t => {
-            if (completed !== null && t.completed !== Boolean(completed)) return false;
+            if (effectiveCompleted !== null && t.completed !== Boolean(effectiveCompleted)) return false;
             if (priority && t.priority !== priority) return false;
             return true;
         });
